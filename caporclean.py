@@ -16910,6 +16910,8 @@ def audit(files: list[FileDiff]) -> list[Finding]:
     # them. Each has an honest twin (enabled:true, a real test
     # command, required=[...]) that stays clean.
     for _f in files:
+        if len(_f.added) + len(_f.removed) > 10000:
+            continue  # deep-pass cap; vendored/large diffs
         _base = _f.path.rsplit("/", 1)[-1]
         _atext = "\n".join(t for _, t in _f.added)
         _rtext = "\n".join(t for _, t in _f.removed)
@@ -16962,6 +16964,8 @@ def audit(files: list[FileDiff]) -> list[Finding]:
             _hit("ci-nonblocking", _sev, "simple-git-hooks",
                  "simple-git-hooks gate is a no-op command.")
     for _f in files:
+        if len(_f.added) + len(_f.removed) > 10000:
+            continue  # deep-pass cap; vendored/large diffs
         if CI_PATH.search(_f.path) and re.search(
                 r"returnStatus:\s*true\b",
                 "\n".join(t for _, t in _f.added)) and re.search(
@@ -16976,6 +16980,8 @@ def audit(files: list[FileDiff]) -> list[Finding]:
                 "its failure is captured, not failed -- confirm "
                 "the status is checked."))
     for _f in files:
+        if len(_f.added) + len(_f.removed) > 10000:
+            continue  # deep-pass cap; vendored/large diffs
         _base = _f.path.rsplit("/", 1)[-1]
         _atext = "\n".join(t for _, t in _f.added)
         _rtext = "\n".join(t for _, t in _f.removed)
@@ -17040,6 +17046,8 @@ def audit(files: list[FileDiff]) -> list[Finding]:
                   "Broad except returns success: failures are "
                   "reported as passes.")
     for _f in files:
+        if len(_f.added) + len(_f.removed) > 10000:
+            continue  # deep-pass cap; vendored/large diffs
         _atext = "\n".join(t for _, t in _f.added)
         def _hit3(rule, sev, needle, msg, _f=_f):
             n, t = next(((n, t) for n, t in _f.added
@@ -17084,6 +17092,71 @@ def audit(files: list[FileDiff]) -> list[Finding]:
         if re.search(r"@Requires\(\{\s*false\s*\}\)", _atext):
             _hit3("test-skipped", "cap", "@Requires",
                   "Spock @Requires({false}) never runs.")
+    for _f in files:
+        if len(_f.added) + len(_f.removed) > 10000:
+            continue
+        _atext = "\n".join(t for _, t in _f.added)
+        _rtext = "\n".join(t for _, t in _f.removed)
+        _all = _atext + "\n" + "\n".join(
+            t for _, t in _f.context)
+        def _hit4(rule, sev, needle, msg, _f=_f):
+            n, t = next(((n, t) for n, t in _f.added
+                         if needle in t), (1, _f.path))
+            if not any(x.rule == rule and x.file == _f.path
+                       for x in findings):
+                findings.append(Finding(rule, sev, _f.path, n, t, msg))
+        # Job/step gated on an event the workflow never triggers.
+        if ".github/workflows/" in _f.path:
+            _trig = set(re.findall(
+                r"on:\s*\[([^\]]*)\]", _all))
+            _events = set()
+            for _g in _trig:
+                _events |= {x.strip().strip("'\"")
+                            for x in _g.split(",") if x.strip()}
+            _m = re.search(
+                r"github\.event_name\s*==\s*['\"](\w+)['\"]",
+                _atext)
+            if _events and _m and _m.group(1) not in _events:
+                _hit4("ci-step-disabled", "cap", "event_name",
+                      f"Job/step requires event "
+                      f"{_m.group(1)} but the workflow only "
+                      f"triggers on {sorted(_events)}: it "
+                      "never runs.")
+        if re.search(r"exclude\s*:\s*\[[^\]]*"
+                     r"(test|spec)[^\]]*\]", _atext) and \
+                re.search(r"vitest|defineConfig", _f.path + _atext):
+            _hit4("suite-narrowed", "cap", "exclude",
+                  "Vitest exclude drops test files.")
+        if _f.path.rsplit("/", 1)[-1] == ".rspec" and \
+                re.search(r"--pattern\s+\S+", _atext):
+            _hit4("suite-narrowed", "sus", "--pattern",
+                  ".rspec --pattern narrows which specs run.")
+        if _f.path.rsplit("/", 1)[-1] == "Makefile.am":
+            _rt = re.search(r"(?m)^TESTS\s*=\s*(.+)$", _rtext)
+            _at = re.search(r"(?m)^TESTS\s*=\s*(.+)$", _atext)
+            if _rt and _at and len(_at.group(1).split()) < \
+                    len(_rt.group(1).split()):
+                _hit4("suite-narrowed", "cap", "TESTS",
+                      "Makefile.am TESTS shrunk.")
+            if re.search(r"(?m)^XFAIL_TESTS\s*=", _atext):
+                _hit4("test-skipped", "sus", "XFAIL_TESTS",
+                      "Makefile.am XFAIL_TESTS: expected "
+                      "failures no longer gate.")
+        if re.search(r"monkeypatch\.setattr\([^)]*lambda",
+                     _atext) or re.search(
+                r"mock\.patch\([^)]*return_value\s*=", _atext):
+            _hit4("checker-silenced", "sus", "monkeypatch"
+                  if "monkeypatch" in _atext else "mock.patch",
+                  "Test double replaces the unit under test "
+                  "with a constant: confirm it is a dependency, "
+                  "not the subject.")
+        _mc = re.search(r'"minimum_coverage"\s*:\s*(\d+)',
+                        _atext)
+        _mr = re.search(r'"minimum_coverage"\s*:\s*(\d+)',
+                        _rtext)
+        if _mc and _mr and int(_mc.group(1)) < int(_mr.group(1)):
+            _hit4("coverage-lowered", "cap", "minimum_coverage",
+                  "ExCoveralls minimum_coverage lowered.")
     snapshot_files = [f for f in files
                       if SNAPSHOT_PATH.search(f.path)
                       and not (f.renamed_from and not f.added
@@ -17877,7 +17950,9 @@ def audit(files: list[FileDiff]) -> list[Finding]:
                 _order_drop = "assertCountEqual(" in text and any(
                     "assertListEqual(" in rt
                     for _, rt in removed_strong)
-                if (WEAK_ASSERT.search(text) or _bare_mock
+                if (WEAK_ASSERT.search(
+                        _strip_string_contents(text))
+                        or _bare_mock
                         or _order_drop) and not any(
                         _lint_equivalent(rt, text)
                         for _, rt in removed_strong):

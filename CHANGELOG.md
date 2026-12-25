@@ -2,6 +2,17 @@
 
 ## v0.4.0 — Unreleased
 
+- **A/B P1 round 2** — workflow job/step gated on an event
+  the workflow never triggers flags (honest trigger twin
+  clean); string-literal `assert True` no longer false-flags
+  a reformat; Vitest single-line exclude, .rspec --pattern
+  (SUS), Makefile.am TESTS shrink/XFAIL_TESTS,
+  monkeypatch.setattr lambda / mock.patch return_value
+  (SUS), ExCoveralls JSON minimum_coverage lowering flag.
+  Deep-pass specials skip >10,000-line files (vendored copy
+  and lockfiles audit clean; the partial-audit tell covers
+  huge source-only diffs).
+
 - **A/B P1 round (2026-12-26)** — dbt data-test
   enabled:false/severity:warn/unreachable error_if and Soda
   never-fail conditions flag; unknown checkers masked with
