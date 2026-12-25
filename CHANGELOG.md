@@ -42,6 +42,12 @@
   `max_attempts`, and assertion handlers that only print/log.
   Duplicate parametrize rows and duplicate CI steps whose
   identical copy is retained stay clean.
+- Conftest `add_marker(skip)` / `call.excinfo = None`, jest
+  `testPathIgnorePatterns` beyond `node_modules`, main-only job
+  gates and `pytest --lf` (SUS), shellcheck/dependabot/
+  gitattributes silencing (SUS), and CODEOWNERS removal (SUS)
+  flag; inline duplicate parametrize rows and CI commands
+  extracted to an env var stay clean.
 - **Install-path smoke tests** — a Smoke workflow runs the
   Action with `strict: true` (and the push `event.before`
   fallback) and executes the pre-commit hook via

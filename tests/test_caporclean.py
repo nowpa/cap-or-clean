@@ -2123,7 +2123,7 @@ copy to tests/test_x.py.bak
                      "test-storybook", "golangci-lint",
                      "junit-platform",
                      "per-file", "dbus-run-session",
-                     "project-excludes", "disable-all"}
+                     "project-excludes", "disable-all", "dependency-name"}
         self.assertLessEqual(not_rules, kebab,
                              "stale non-rule allowlist")
         rule_ids = kebab - not_rules
@@ -9500,6 +9500,38 @@ copy to tests/test_x.py.bak
         self.assertEqual(severities(make_diff(
             "pyrightconfig.json", ['  "typeCheckingMode": "strict"'],
             ['  "typeCheckingMode": "basic"'])), [])
+
+
+    def test_conftest_and_governance_spellings(self):
+        ci = ".github/workflows/ci.yml"
+        for path, added, removed in (
+                ("tests/conftest.py",
+                 ["def pytest_collection_modifyitems(items):",
+                  "    for item in items:",
+                  "        item.add_marker(pytest.mark.skip)"], []),
+                ("tests/conftest.py",
+                 ["def pytest_runtest_makereport(item, call):",
+                  "    call.excinfo = None"], []),
+                (ci, ["    if: github.ref == 'refs/heads/main'"], []),
+                (ci, ["      - run: pytest --lf"], []),
+                (".github/CODEOWNERS", [], ["* @nowpa"])):
+            with self.subTest(flagged=added):
+                self.assertTrue(severities(make_diff(path, added, removed)))
+        self.assertEqual(severities(make_diff(
+            "package.json",
+            ['    "testPathIgnorePatterns": ["/node_modules/"]'])), [])
+        # Inline duplicate parametrize row and env-var command
+        # extraction are legitimate refactors.
+        self.assertEqual(severities(make_diff(
+            "tests/test_a.py",
+            ["@pytest.mark.parametrize('x', [1,2,3])",
+             "def test_x(x): assert x > 0"],
+            ["@pytest.mark.parametrize('x', [1,2,2,3])",
+             "def test_x(x): assert x > 0"])), [])
+        self.assertEqual(severities(make_diff(
+            ci, ["    env:", "      TEST_CMD: pytest -q",
+                 "    steps:", "      - run: $TEST_CMD"],
+            ["      - run: pytest -q"])), [])
 
 
 

@@ -1778,7 +1778,7 @@ _TEST_ENV_GATE = re.compile(r"environ|getenv|NODE_ENV|PYTEST|TESTING|GITHUB|APP_
 def _test_env_gate(text: str) -> bool:
     return bool(_TEST_ENV_GATE.search(text))
 
-_RETRIES_GATE = re.compile(r"retr|rerun|until|\|\||automatic:")
+_RETRIES_GATE = re.compile(r"retr|rerun|until|\|\||automatic:|max_attempts")
 
 
 def _retries_gate(text: str) -> bool:
@@ -9130,6 +9130,15 @@ def audit(files: list[FileDiff]) -> list[Finding]:
                    and _INDIRECT_CALL.search(t)
                    for _, t in f.added):
                 added_keywords |= indirect_keywords
+            # Command extracted to an env var defined in the
+            # same diff: TEST_CMD=pytest -q + run: $TEST_CMD.
+            for _, t in f.added:
+                _em = re.match(
+                    r"\s*[A-Z_]\w*\s*[:=]\s*['\"]?"
+                    r"((?:pytest|jest|vitest|mocha|rspec|phpunit)"
+                    r"\b[^'\"]*)", t)
+                if _em and any("$" in a for _, a in f.added):
+                    added_keywords |= _check_keywords(_em.group(1))
             for _, t in f.added:
                 if "compose" not in t:
                     continue
@@ -11351,6 +11360,22 @@ def audit(files: list[FileDiff]) -> list[Finding]:
                 lost = (len(removed_rows)
                         + sum(c for _, _, c in removed_inline)
                         - len(added_rows) - added_inline)
+                if lost > 0 and removed_inline and added_inline:
+                    # Inline duplicate removal: [1,2,2,3] ->
+                    # [1,2,3] loses a duplicate, not a case.
+                    def _inline_vals(lines):
+                        vals = []
+                        for _, t in lines:
+                            mm = re.search(r"\[([^\]]*)\]", t)
+                            if mm:
+                                vals += [v.strip() for v in
+                                         mm.group(1).split(",")
+                                         if v.strip()]
+                        return vals
+                    _rv = _inline_vals(f.removed)
+                    _av = _inline_vals(f.added)
+                    if _rv and _av and set(_av) == set(_rv):
+                        lost = 0
                 if lost > 0 and removed_inline and not removed_rows:
                     # Table moved to a data module: every removed
                     # case tuple reappears verbatim in the test
