@@ -116,9 +116,10 @@ exactly the staged / committed diff and nothing else.
 
 ```yaml
 # .pre-commit-config.yaml
-- repo: https://github.com/nowpa/cap-or-clean
-  rev: v0.3.0
-  hooks: [{ id: cap-or-clean }]
+repos:
+  - repo: https://github.com/nowpa/cap-or-clean
+    rev: v0.3.0
+    hooks: [{ id: cap-or-clean }]
 ```
 
 For pre-push, do not just add `stages: [pre-push]`: the hook's
