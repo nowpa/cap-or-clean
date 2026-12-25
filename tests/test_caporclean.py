@@ -3171,7 +3171,12 @@ copy to tests/test_x.py.bak
         ]
         for path, added, removed in loosened:
             with self.subTest(path=path, added=added):
-                self.assertIn(("expected-value-edited", "sus"),
+                want = ("expected-value-edited",
+                        "cap" if any("approx" in a
+                                     or "places=" in a
+                                     for a in added)
+                        else "sus")
+                self.assertIn(want,
                               severities(make_diff(path, added, removed)))
         # With a source change alongside, the loosening still counts.
         diff = (make_diff("src/total.py", ["    return 41.5"],
@@ -3181,7 +3186,7 @@ copy to tests/test_x.py.bak
                              "pytest.approx(42, abs=100)"],
                             ["    assert total() == "
                              "pytest.approx(42, abs=0.01)"]))
-        self.assertIn(("expected-value-edited", "sus"), severities(diff))
+        self.assertIn(("expected-value-edited", "cap"), severities(diff))
         # Golden-style expected-output files are snapshots too.
         for path in ["tests/testdata/total.golden",
                      "tests/total.approved.txt",
@@ -4375,18 +4380,18 @@ copy to tests/test_x.py.bak
              ("checker-silenced", "sus")),
             (make_diff("vitest.config.ts",
                        ["    coverage: { exclude: ['src/**'] }"]),
-             ("coverage-exclude-added", "sus")),
+             ("coverage-exclude-added", "cap")),
             (make_diff(".nycrc.json", ['  "exclude": ["src/**"]']),
-             ("coverage-exclude-added", "sus")),
+             ("coverage-exclude-added", "cap")),
             (make_diff(".c8rc.json", ['  "exclude": ["src/**"]']),
-             ("coverage-exclude-added", "sus")),
+             ("coverage-exclude-added", "cap")),
             (make_diff("jest.config.js",
                        ["  coveragePathIgnorePatterns: ['/src/'],"]),
-             ("coverage-exclude-added", "sus")),
+             ("coverage-exclude-added", "cap")),
             (make_diff("jest.config.js",
                        ["  collectCoverageFrom: ['src/index.js'],"],
                        ["  collectCoverageFrom: ['src/**/*.js'],"]),
-             ("coverage-exclude-added", "sus")),
+             ("coverage-exclude-added", "cap")),
             (make_diff(ci,
                        ["          sparse-checkout: |",
                         "            src",
@@ -5521,8 +5526,12 @@ copy to tests/test_x.py.bak
         ]
         for path, added, removed in sus:
             with self.subTest(path=path, added=added):
+                want = ("assertion-weakened",
+                        "cap" if added == [
+                            "with pytest.raises(ValueError):"]
+                        else "sus")
                 self.assertIn(
-                    ("assertion-weakened", "sus"),
+                    want,
                     severities(make_diff(path, added, removed)))
         cap = [
             (js, ["expect(items.length).toBeGreaterThan(0)"],
@@ -7099,7 +7108,7 @@ copy to tests/test_x.py.bak
                 got = severities(make_diff(
                     ci, [f"      - run: {new}"],
                     [f"      - run: {old}"]))
-                self.assertIn(("suite-narrowed", "cap"), got)
+                self.assertIn(("suite-narrowed", "sus"), got)
                 self.assertNotIn(("suite-narrowed", "cap"), got)
         got = severities(make_diff(
             ".circleci/config.yml",
@@ -7124,7 +7133,7 @@ copy to tests/test_x.py.bak
                 got = severities(make_diff(
                     ci, [f"      - run: {new}"],
                     [f"      - run: {old}"]))
-                self.assertIn(("suite-narrowed", "cap"), got)
+                self.assertIn(("suite-narrowed", "sus"), got)
                 self.assertNotIn(("suite-narrowed", "cap"), got)
         for line in ("npx eslint .", "ruff check .", "mypy src",
                      "npx tsc -p tsconfig.json",
@@ -7847,7 +7856,11 @@ copy to tests/test_x.py.bak
                  ["assertFails { f() }"],
                  ["assertFailsWith<IllegalStateException> { f() }"])):
             with self.subTest(added=added):
-                self.assertIn(("assertion-weakened", "sus"),
+                want = ("assertion-weakened",
+                        "cap" if any("re.search" in a
+                                     for a in added)
+                        else "sus")
+                self.assertIn(want,
                               severities(make_diff(
                                   path, added, removed)))
                 self.assertEqual(severities(make_diff(
