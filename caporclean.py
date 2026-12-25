@@ -398,7 +398,8 @@ TEST_PATH = re.compile(
 # they all keep it in a recognisable file. A generic config.yml is
 # deliberately not CI: its "command: pytest || true" may be anything.
 CI_PATH = re.compile(
-    r"\.(github|gitea|forgejo)/workflows/[^/]+\.ya?ml$"
+    r"\.(github|gitea|forgejo|argo)/workflows/[^/]+\.ya?ml$"
+    r"|(^|/)\.argo/.+\.ya?ml$"
     r"|(^|/)\.build\.ya?ml$|(^|/)\.builds/[^/]+\.ya?ml$"
     r"|(^|/)\.githooks/[^/]+$"
     r"|(^|/)\.gitlab-ci\.ya?ml$|(^|/)\.gitlab/.+\.ya?ml$"
