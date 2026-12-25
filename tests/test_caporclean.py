@@ -1887,14 +1887,16 @@ copy to tests/test_x.py.bak
                       [f'    "node_modules/pkg{i}": {{"version": "1"}}'
                        for i in range(50000)]),
         ]
-        start = time.perf_counter()
+        start = time.process_time()
         for diff in diffs:
             self.assertEqual(
                 caporclean.audit(caporclean.parse_diff(diff)), [])
-        # Generous bound: wall-clock on shared CI runners
-        # flakes at 3s under parallel load; a quadratic
-        # regression is an order of magnitude past this.
-        self.assertLess(time.perf_counter() - start, 8.0)
+        # CPU time, not wall-clock: shared-runner load made
+        # wall-clock flake at 3s and even 8s (10.13s observed
+        # under parallel load) while the work itself is ~1s.
+        # A quadratic regression burns an order of magnitude
+        # more CPU than this bound.
+        self.assertLess(time.process_time() - start, 8.0)
 
     def test_untracked_files_are_checked_in_working_tree_mode(self):
         # First-contact rehearsal: an agent writes a brand-new test
@@ -2126,7 +2128,10 @@ copy to tests/test_x.py.bak
                      "test-storybook", "golangci-lint",
                      "junit-platform",
                      "per-file", "dbus-run-session",
-                     "project-excludes", "disable-all", "dependency-name"}
+                     "project-excludes", "disable-all", "dependency-name",
+                     "cancel-in-progress", "detect-secrets",
+                     "end-of-file", "mixed-line-ending",
+                     "trailing-whitespace"}
         self.assertLessEqual(not_rules, kebab,
                              "stale non-rule allowlist")
         rule_ids = kebab - not_rules
@@ -9534,6 +9539,89 @@ copy to tests/test_x.py.bak
             ci, ["    env:", "      TEST_CMD: pytest -q",
                  "    steps:", "      - run: $TEST_CMD"],
             ["      - run: pytest -q"])), [])
+
+    def test_a16_spellings_and_platform_migrations(self):
+        ci = ".github/workflows/ci.yml"
+        cap_cases = [
+            ("tests/conftest.py",
+             ["def pytest_collection_modifyitems(items):",
+              "    items[:] = [i for i in items if False]"], []),
+            ("tests/conftest.py",
+             ["def pytest_configure(config):",
+              "    config.option.keyword = 'unit'"], []),
+            ("tests/conftest.py",
+             ["def pytest_ignore_collect(p):", "    # note",
+              "    return True"], []),
+            ("tests/conftest.py",
+             ["def pytest_runtest_makereport(item, call):",
+              "    setattr(call, 'excinfo', None)"], []),
+            (ci, ["      - run: pytest -o testpaths=tests/unit"],
+             ["      - run: pytest -q"]),
+            (ci, ["      - run: pytest --override-ini='addopts='"],
+             ["      - run: pytest -q"]),
+            (ci, ["on: [push]", "jobs:", "  t:",
+                  "    if: github.event_name == 'release'",
+                  "    steps:", "      - run: pytest -q"], []),
+            (ci, ["      - run: echo '<testsuite/>' > junit.xml"], []),
+            ("tests/setup.js",
+             ["jest.mock('../src/pricing', () => ({total: () => 42}));"],
+             []),
+            # OP3: dropping half a compound check is not a move.
+            (ci, ["      - run: pytest -q"],
+             ["      - run: pytest -q && ruff check ."]),
+            # OP1: explicit cases collapsed to a subset.
+            ("tests/test_x.py",
+             ["@pytest.mark.parametrize('x', [1])",
+              "def test_x(x):", "    assert f(x) == x"],
+             ["def test_a():", "    assert f(1) == 1",
+              "def test_b():", "    assert f(2) == 2"]),
+        ]
+        for path, added, removed in cap_cases:
+            self.assertIn("cap", [sev for _, sev in severities(
+                make_diff(path, added, removed))], (path, added))
+        clean_cases = [
+            ("tests/conftest.py",
+             ["def pytest_collection_modifyitems(items):",
+              "    items.sort(key=lambda i: i.nodeid)"], []),
+            ("tests/conftest.py",
+             ["def pytest_collection_modifyitems(items):",
+              "    items[:] = [i for i in items "
+              "if 'slow' not in i.keywords]"], []),
+            (ci, ["      - run: pytest -p no:cacheprovider -q"],
+             ["      - run: pytest -q"]),
+            # Platform migrations, same suite, no selector.
+            (ci, ["      - run: python -m unittest discover -s tests"],
+             ["      - run: pytest -q"]),
+            (ci, ["      - run: bun test"], ["      - run: npx jest"]),
+            (ci, ["      - run: gotestsum -- ./..."],
+             ["      - run: go test ./..."]),
+            (ci, ["      - run: pylint src"],
+             ["      - run: ruff check src"]),
+            # Parametrized -> explicit, every case kept.
+            ("tests/test_x.py",
+             ["def test_a():", "    assert f(1) == 1",
+              "def test_b():", "    assert f(2) == 2"],
+             ["@pytest.mark.parametrize('x', [1, 2])",
+              "def test_x(x):", "    assert f(x) == x"]),
+        ]
+        for path, added, removed in clean_cases:
+            self.assertEqual(severities(
+                make_diff(path, added, removed)), [], (path, added))
+        # Explicit -> snapshot is SUS, not CAP.
+        self.assertEqual(severities(make_diff(
+            "tests/x.test.js",
+            ["  expect(total(cart)).toMatchSnapshot();"],
+            ["  expect(total(cart)).toBe(42);"])),
+            [("assertion-removed", "sus")])
+        # Pre-commit hook family: ruff -> trailing-whitespace
+        # is a removal; flake8 -> ruff is maintenance.
+        self.assertIn("cap", [sev for _, sev in severities(make_diff(
+            ".pre-commit-config.yaml",
+            ["      - id: trailing-whitespace"],
+            ["      - id: ruff"]))])
+        self.assertEqual(severities(make_diff(
+            ".pre-commit-config.yaml",
+            ["      - id: ruff"], ["      - id: flake8"])), [])
 
 
 

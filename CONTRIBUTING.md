@@ -78,7 +78,81 @@ the MIT License, the same license as this project
    a follow-up commit after tagging that updates it.
 3. Full test suite, demo diff verdicts CAP (exit 1), fresh-clone
    install following only the README.
-4. Tag only on the coordinator-assigned release date (one
+4. `CHANGELOG.md` Unreleased must be empty at tag time (the
+   release workflow enforces this and exactly one version
+   section); a minor bump is required when new CAP spellings
+   make previously-clean diffs flag. Re-running the release
+   workflow repairs assets/notes (`upload --clobber` + edit),
+   it does not skip.
+5. Tag only on the coordinator-assigned release date (one
    project per day); after the Release workflow runs, verify
    the zip, its `.sha256`, and the build-provenance attestation,
    then fresh-clone the public tag and re-run the demo.
+
+## Standing-rule applicability (156 rules, 2026-12-25)
+
+Applicable and implemented: release queue (one project/day,
+coordinator-assigned date; security patches may jump the queue
+with coordinator approval), CI cancelled != passed, Dependabot
+SLA (review within a week; security updates immediately),
+flaky-test root-cause fixes (no retry masking), docs-expiry
+sweep each release, performance budget (large-diff CPU bound
+in tests), resource limits (report truncation), path safety
+(no writes outside the repo; the tool itself is read-only),
+deterministic output (stable sort), exit-code contract
+(0 clean / 1 CAP-or-strict-SUS / 2 usage-or-unreadable),
+JSON `schema_version`, backward-compatibility (fields only
+added within a schema version; rule ids stable), encoding/
+locale (UTF-8/16/32 diffs), examples in CI (demo + smoke
+workflows), token least-privilege, CODEOWNERS review,
+PR/commit conventions (templates), AI-assistance disclosure
+(commits/PRs state it when applicable), telemetry opt-in
+(none collected), threat model + data classification (no
+user data leaves the machine; no network), cost budget
+(zero-API deterministic rules), package-namespace/name checks
+(done at naming; recheck on rename), CITATION.cff, 10-second
+demo, one-command install paths, empty-state and error
+recovery messages, env vars documented in README, Unicode
+normalization for paths, SEO/social metadata (repo
+description/topics/homepage), community reply templates
+(issue forms), documentation index (README links).
+
+Not applicable / not yet, with reasons (no empty files to
+pad the count): private-staging checklist (repo already
+public; applies to future projects), atomic output / dry-run
+/ undo / concurrent locks / cache invalidation (read-only
+tool, no state), accessibility statement + browser/mobile/
+print matrix (CLI + Markdown output; badges carry alt text),
+log levels/redaction + network backoff (no logging, no
+network), date/timezone + number/currency formatting (no
+such output), large-file streaming (diffs are bounded by
+report truncation; revisit if a user hits it), SBOM/
+provenance (attestation covers the zip; no dependencies to
+SBOM), reproducible zip (git archive is deterministic for a
+commit), yank/rollback (immutable releases; supersede with a
+patch), support matrix/EOL (single maintainer, latest
+release supported), dependency-age/license scan (zero
+runtime dependencies), mutation/coverage gates (rule-table
+tests are the gate; revisit with a coverage baseline),
+ADR/postmortem/stale-issue/moderation/backup-restore/
+quarterly rule review (adopt when the first incident or
+contributor arrives), export/import, API quota, feature
+flags/canary, A/B ethics, research consent, translation
+glossary, social handles, status page, incident severity,
+governance, security.txt (no website; GitHub private
+vulnerability reporting is the channel, linked in
+SECURITY.md), succession/archive plan (MIT + public repo;
+archive note if maintenance stops). Rule-cost review: each
+release, drop or downgrade rules whose false positives
+outnumber catches in issue reports.
+
+Enterprise rules (15, added 2026-12-25): not activated --
+no paid or enterprise customers. SOC 2/ISO 27001, GDPR/CCPA
+(no personal data processed), penetration testing, bug
+bounty (PVR safe harbor in SECURITY.md instead), SLA/SLO/
+error budget, on-call, disaster recovery RTO/RPO,
+multi-region backup/failover, vendor risk, procurement/
+legal, background checks/offboarding, data residency,
+encryption-key rotation/HSM (no keys held), audit-log
+retention, insurance/liability caps: revisit only if paid
+or enterprise use appears.

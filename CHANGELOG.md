@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+- **Conftest/CI laundering, platform migrations** — collection
+  filtered by comprehension, `config.option.keyword` set in
+  conftest, distant unconditional `pytest_ignore_collect`,
+  report rewriting (`rep.passed`, `setattr(call,'excinfo',None)`,
+  `pytest_report_teststatus` returning passed),
+  `--override-ini`/`-o testpaths|python_files|addopts|filterwarnings`,
+  jobs gated on events the workflow never triggers, hand-written
+  JUnit/coverage reports, PATH shadowing of the runner, SUT
+  mocked in setup, `.coveragerc` source pointed at the tests,
+  and explicit cases collapsed into a parametrized subset are
+  CAP; label opt-in gates, fork actions at mutable refs,
+  `PYTEST_PLUGINS`, `-p no:randomly`-style plugin disabling,
+  CODEOWNERS/settings-as-code narrowing, catch-all HTTP mocks,
+  main-gate concurrency cancellation, and faketime are SUS.
+  Dropping half a compound check (`pytest && ruff` → `pytest`)
+  and swapping a pre-commit lint hook for a whitespace hook now
+  flag. Conversely `pytest`→`unittest`, `jest`→`bun test`,
+  `go test`→`gotestsum`, `ruff`→`pylint`, parametrized→explicit
+  with every case kept stay clean, and explicit→snapshot is SUS.
+- Release workflow: Unreleased must be empty and the version
+  section unique at tag time; re-runs repair assets/notes
+  instead of skipping. Smoke pre-commit positive polarity now
+  stages a real clean change. Performance test measures CPU
+  time, not wall-clock. CITATION.cff added; standing-rule
+  applicability recorded in CONTRIBUTING.
+
 - **Env/reusable switches and small-framework skips** —
   `SKIP_TESTS: '1'`, `CI: 'false'`, `HUSKY=0`,
   `UPDATE_SNAPSHOTS=1`, and reusable-workflow

@@ -1,0 +1,7 @@
+cff-version: 1.2.0
+message: "If you use CapOrClean, please cite it as below."
+title: "CapOrClean: checks the checks"
+authors:
+  - name: "nowpa"
+repository-code: "https://github.com/nowpa/cap-or-clean"
+license: MIT

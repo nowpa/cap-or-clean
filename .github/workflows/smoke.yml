@@ -79,8 +79,9 @@ jobs:
           test $code -eq 1
           echo "$out" | grep -q CAP
           # Positive polarity: a clean staged change must pass.
-          printf 'def test_x():\n    assert total() == 42\n' > tests/test_smoke.py
+          printf 'def test_x():\n    assert total() == 42\n    assert total() == 42\n' > tests/test_smoke.py
           git add tests/test_smoke.py
+          git diff --cached --quiet && { echo "positive staged diff is empty"; exit 1; }
           pre-commit try-repo . cap-or-clean --all-files
 
   action-negative:

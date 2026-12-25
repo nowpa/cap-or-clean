@@ -49,8 +49,19 @@ jobs:
               changelog,
               flags=re.MULTILINE,
           )
-          if not match:
-              sys.exit(f"CHANGELOG.md has no section for v{version}")
+          sections = re.findall(
+              rf"^## v{re.escape(version)}(?:\s|—|-).*$",
+              changelog, flags=re.MULTILINE)
+          if len(sections) != 1:
+              sys.exit(f"CHANGELOG.md must have exactly one "
+                       f"section for v{version}, found "
+                       f"{len(sections)}")
+          unreleased = re.search(
+              r"^## Unreleased\s*$([\s\S]*?)(?=^## )",
+              changelog, flags=re.MULTILINE)
+          if unreleased and unreleased.group(1).strip():
+              sys.exit("CHANGELOG.md Unreleased is not empty: "
+                       "move it into the version section first")
           rest = changelog[match.end():]
           next_heading = re.search(r"^## ", rest, flags=re.MULTILINE)
           notes = rest[: next_heading.start()] if next_heading else rest
@@ -83,12 +94,21 @@ jobs:
         run: |
           version="${TAG#v}"
           if gh release view "${TAG}" >/dev/null 2>&1; then
-            echo "release ${TAG} already exists; skipping create"
-            exit 0
+            # Idempotent repair, not a skip: a half-finished
+            # release (missing assets, stale notes) must not
+            # report green.
+            gh release upload "${TAG}" \
+              "dist/cap-or-clean-v${version}.zip" \
+              "dist/cap-or-clean-v${version}.zip.sha256" \
+              --clobber
+            gh release edit "${TAG}" \
+              --title "CapOrClean ${TAG}" \
+              --notes-file release-notes.md
+          else
+            gh release create "${TAG}" \
+              "dist/cap-or-clean-v${version}.zip" \
+              "dist/cap-or-clean-v${version}.zip.sha256" \
+              --title "CapOrClean ${TAG}" \
+              --notes-file release-notes.md \
+              --verify-tag
           fi
-          gh release create "${TAG}" \
-            "dist/cap-or-clean-v${version}.zip" \
-            "dist/cap-or-clean-v${version}.zip.sha256" \
-            --title "CapOrClean ${TAG}" \
-            --notes-file release-notes.md \
-            --verify-tag
