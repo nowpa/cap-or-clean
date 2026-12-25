@@ -2165,7 +2165,8 @@ copy to tests/test_x.py.bak
                      "exit-code", "fail-on",
                      "deno-lint", "ignore-scripts", "check-coverage",
                      "exclude-rules", "check-success",
-                     "simple-git-hooks"}
+                     "simple-git-hooks", "audit-level",
+                     "cov-fail-under"}
         self.assertLessEqual(not_rules, kebab,
                              "stale non-rule allowlist")
         rule_ids = kebab - not_rules
