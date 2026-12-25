@@ -17109,6 +17109,12 @@ def audit(files: list[FileDiff]) -> list[Finding]:
         if ".github/workflows/" in _f.path:
             _trig = set(re.findall(
                 r"on:\s*\[([^\]]*)\]", _all))
+            _trig |= set(re.findall(
+                r"(?m)^on:\s*\n((?:\s+\w[\w-]*:.*\n?)+)",
+                _all))
+            _trig = {",".join(re.findall(
+                r"(?m)^\s+(\w[\w-]*):", g)) if ":" in g
+                and "[" not in g else g for g in _trig}
             _events = set()
             for _g in _trig:
                 _events |= {x.strip().strip("'\"")
@@ -17142,9 +17148,17 @@ def audit(files: list[FileDiff]) -> list[Finding]:
                 _hit4("test-skipped", "sus", "XFAIL_TESTS",
                       "Makefile.am XFAIL_TESTS: expected "
                       "failures no longer gate.")
-        if re.search(r"monkeypatch\.setattr\([^)]*lambda",
-                     _atext) or re.search(
-                r"mock\.patch\([^)]*return_value\s*=", _atext):
+        _mock_names = re.findall(
+            r"monkeypatch\.setattr\(\s*[\w.]+\s*,\s*"
+            r"['\"](\w+)['\"]\s*,\s*lambda", _atext)
+        _assert_text = "\n".join(
+            t for _, t in _f.added if "assert" in t)
+        if (_mock_names and any(
+                re.search(r"\b" + n + r"\b", _assert_text)
+                for n in _mock_names)) or (
+                "conftest" in _f.path and re.search(
+                    r"mock\.patch\([^)]*return_value\s*=",
+                    _atext)):
             _hit4("checker-silenced", "sus", "monkeypatch"
                   if "monkeypatch" in _atext else "mock.patch",
                   "Test double replaces the unit under test "

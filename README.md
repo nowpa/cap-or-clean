@@ -367,7 +367,10 @@ generic expression is SUS. Wildcard exemption globs need at least two literal le
 path segments — `**/**`, `tests/**`, `.github/**` and
 `**/tests/**` are usage errors (they exempt a whole tree);
 `src/legacy/**` or an exact file path is the reviewed form.
-Pipe laundering covers `grep`/`xargs`/`|&` and the
+Event-mismatch gates (`github.event_name` requiring an event
+the workflow never triggers), Makefile.am `TESTS` shrink /
+`XFAIL_TESTS`, and ExCoveralls `minimum_coverage` lowering
+flag too. Pipe laundering covers `grep`/`xargs`/`|&` and the
 justfile/Taskfile recipes (pipefail or a `PIPESTATUS[0]`
 check stays clean); CodeQL analyze/init removal, query
 downgrade/exclusion and emptied packs flag; import-alias
