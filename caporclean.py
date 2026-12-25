@@ -15381,7 +15381,7 @@ def _final_round_adjust(files, findings):
                 n, t = next(((n, t) for n, t in f.added
                              if "collectCoverageFrom" in t),
                             (1, "collectCoverageFrom"))
-                add("coverage-lowered", "sus", f, n, t,
+                add("coverage-exclude-added", "cap", f, n, t,
                     "collectCoverageFrom narrowed from a "
                     "recursive glob: less code is measured.")
         for pat, label in ((r"ValueSource\([^)]*\{([^}]*)\}",
@@ -15653,7 +15653,7 @@ def _audit2_adjust(files, findings):
                     del out[i]
                     break
 
-    if total > 10000 and len(files) >= 2:
+    if total > 10000:
         f0 = files[0]
         _check_touched = any(
             TEST_PATH.search(f.path)
@@ -15998,7 +15998,8 @@ def _audit2_adjust(files, findings):
                              r"expect\(Boolean\(|expect\(!!|"
                              r"typeof\s+\w+\s*!==?\s*"
                              r"['\"]undefined", t) and \
-                        re.search(r"\.toBe\(", rtext):
+                        re.search(r"\.toBe\(\s*(?!null\s*\)|"
+                                  r"undefined\s*\))", rtext):
                     add("assertion-weakened", "cap", f, n, t,
                         "Exact expectation replaced by an "
                         "existence/truthiness check.")
@@ -16065,7 +16066,13 @@ def _audit2_adjust(files, findings):
             _weak = re.search(
                 r"expect\([^)]*>\s*0|assertGt|is_true|"
                 r"toBeVisible|pos\?|ok\(", atext)
-            if _strong and (_weak or not f.added):
+            _moved = {t.strip() for ff in files if ff is not f
+                      and TEST_PATH.search(ff.path)
+                      for _, t in ff.added}
+            _gone = [t.strip() for _, t in f.removed
+                     if t.strip()]
+            if _strong and (_weak or not f.added) and not (
+                    _gone and all(t in _moved for t in _gone)):
                 n, t = (f.added[0] if f.added
                         else (1, base))
                 add("assertion-weakened", "cap", f, n, t,
