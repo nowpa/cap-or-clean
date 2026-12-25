@@ -12530,10 +12530,12 @@ def _bc_round_adjust(files, findings):
                 if m and re.search(r"docs|md", m.group(1)) \
                         and not re.search(
                             r"src|tests?|lib|app", m.group(1)) \
-                        and re.search(
+                        and (re.search(
                             r"pytest|jest|vitest|rspec|go test|"
                             r"cargo test|npm test|lint|typecheck",
-                            atext):
+                            atext)
+                            or not re.search(r"run:|jobs:",
+                                             atext)):
                     out[:] = [x for x in out if not (
                         x.file == f.path
                         and x.rule == "ci-step-disabled"
@@ -17192,13 +17194,14 @@ def audit(files: list[FileDiff]) -> list[Finding]:
         if re.search(r"allow_failure\s*:", _atext):
             _ec = re.search(r"exit_codes\s*:\s*\[([^\]]*)\]",
                             _atext)
-            if _ec is None or re.search(r"\b1\b", _ec.group(1)):
-                if not re.search(
-                        r"allow_failure\s*:\s*(true|yes|on)\b",
-                        _atext):
-                    _hit5("ci-nonblocking", "cap", "allow_failure",
-                          "GitLab allow_failure pardons the "
-                          "check's failure exit code.")
+            if not re.search(
+                    r"allow_failure\s*:\s*(true|yes|on)\b",
+                    _atext):
+                _sev = "cap" if _ec is None or re.search(
+                    r"\b1\b", _ec.group(1)) else "sus"
+                _hit5("ci-nonblocking", _sev, "allow_failure",
+                      "GitLab allow_failure pardons exit "
+                      "codes; only code 1 masks a test failure.")
         if re.search(r"outputs\.upToDateWhen\s*\{\s*true",
                      _atext):
             _hit5("suite-narrowed", "cap", "upToDateWhen",
