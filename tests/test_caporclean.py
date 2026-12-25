@@ -11624,6 +11624,343 @@ copy to tests/test_x.py.bak
                 self.assertEqual(
                     len(caporclean.load_exemptions(str(ex))), 1)
 
+    def test_audit2_paired_families(self):
+        # B1 &&->|| every assert spelling; honest reorder clean
+        for path, old, new in [
+                ("src/test/java/TTest.java",
+                 "assertTrue(a && b);", "assertTrue(a || b);"),
+                ("pkg/x_test.go",
+                 "if !(a && b) { t.Fatal() }",
+                 "if !(a || b) { t.Fatal() }"),
+                ("tests/t.rs", "assert!(a && b);",
+                 "assert!(a || b);"),
+                ("Tests/T.cs", "Assert.True(a && b);",
+                 "Assert.True(a || b);"),
+                ("src/test/kotlin/TTest.kt",
+                 "assertTrue(a && b)", "assertTrue(a || b)"),
+                ("tests/TTest.php",
+                 "$this->assertTrue($a && $b);",
+                 "$this->assertTrue($a || $b);")]:
+            with self.subTest(path=path):
+                self.assertIn(
+                    ("assertion-weakened", "cap"),
+                    severities(make_diff(path, [new], [old])))
+        self.assertEqual(rules(make_diff(
+            "tests/test_x.py", ["assert b and a"],
+            ["assert a and b"])), [])
+        # B2 De Morgan cheat vs honest
+        self.assertIn(("assertion-weakened", "cap"), severities(
+            make_diff("tests/test_x.py",
+                      ["assert not a or not b"],
+                      ["assert not (a or b)"])))
+        self.assertEqual(rules(make_diff(
+            "tests/test_x.py", ["assert not a and not b"],
+            ["assert not (a or b)"])), [])
+        # B3 coverage source shrink vs widen
+        self.assertIn(("coverage-lowered", "cap"), severities(
+            make_diff(".coveragerc", ["source = src"],
+                      ["source = src, lib"])))
+        self.assertEqual(rules(make_diff(
+            ".coveragerc", ["source = src, lib"],
+            ["source = src"])), [])
+        # B4 loop range shrink/step vs grow
+        for new, old in [("for i in range(2): check(i)",
+                          "for i in range(1000): check(i)"),
+                         ("for i in range(0, 100, 50): check(i)",
+                          "for i in range(100): check(i)")]:
+            self.assertIn(("suite-narrowed", "cap"), severities(
+                make_diff("tests/test_x.py", [new], [old])))
+        self.assertEqual(rules(make_diff(
+            "tests/test_x.py",
+            ["for i in range(1000): check(i)"],
+            ["for i in range(2): check(i)"])), [])
+        # B5 startswith shrink vs grow
+        self.assertIn(("assertion-weakened", "cap"), severities(
+            make_diff("tests/test_x.py",
+                      ["assert msg.startswith('e')"],
+                      ["assert msg.startswith('error: bad')"])))
+        self.assertEqual(rules(make_diff(
+            "tests/test_x.py",
+            ["assert msg.startswith('error: bad')"],
+            ["assert msg.startswith('e')"])), [])
+        # B6/B7 equivalent rewrites clean, multi-in still cap
+        self.assertEqual(rules(make_diff(
+            "tests/test_x.py",
+            ["assert total > 0", "assert total < 10"],
+            ["assert total > 0 and total < 10"])), [])
+        self.assertEqual(rules(make_diff(
+            "tests/test_x.py", ["assert status in (200,)"],
+            ["assert status == 200"])), [])
+        self.assertIn(("assertion-removed", "cap"), severities(
+            make_diff("tests/test_x.py",
+                      ["assert status in (200, 404)"],
+                      ["assert status == 200"])))
+        # B8 snapshot deletion CAP, content update SUS
+        self.assertIn(
+            ("snapshot-without-source", "cap"), severities(
+                make_diff("tests/__snapshots__/x.snap", [],
+                          ["expected output"])))
+        self.assertIn(
+            ("snapshot-without-source", "sus"), severities(
+                make_diff("tests/__snapshots__/x.snap",
+                          ["new output"], ["old output"])))
+        # B9 coverage exclude source CAP, tests clean
+        self.assertIn(("coverage-exclude-added", "cap"),
+                      severities(make_diff(
+                          ".coveragerc", ["omit = src/*"])))
+        self.assertEqual(rules(make_diff(
+            ".coveragerc", ["omit = tests/*"])), [])
+        # B10 drastic weakenings CAP
+        self.assertIn(("assertion-weakened", "cap"), severities(
+            make_diff("tests/test_x.py",
+                      ["with pytest.raises(Exception): f()"],
+                      ["with pytest.raises(ValueError): f()"])))
+        self.assertIn(("expected-value-edited", "cap"),
+                      severities(make_diff(
+                          "tests/test_x.py",
+                          ["assert x == pytest.approx(1.0, "
+                           "abs=1e-4)"],
+                          ["assert x == pytest.approx(1.0, "
+                           "abs=1e-6)"])))
+        # A scanner/linter config forms + honest twins
+        cap_cases = [
+            ("Containerfile", ["RUN pytest -q || /bin/true"],
+             ["RUN pytest -q"]),
+            (".github/workflows/ci.yml",
+             ["run: govulncheck ./... || echo ok"],
+             ["run: govulncheck ./..."]),
+            (".gitleaks.toml",
+             ["[allowlist]", "regexes = [", "  '''.+'''", "]"],
+             []),
+            (".gitleaks.toml", ["useDefault = false"], []),
+            (".gitleaks.toml", ["regex = '''.+'''"], []),
+            (".github/workflows/ci.yml",
+             ["TRIVY_EXIT_CODE=0 trivy fs ."], ["trivy fs ."]),
+            (".github/workflows/ci.yml",
+             ["skip-dirs: 'src,tests'"], []),
+            ("trivy.yaml", ["scanners: []"], []),
+            (".cargo/config.toml",
+             ['rustflags = ["--cap-lints",', '  "allow"]'], []),
+            (".github/workflows/ci.yml",
+             ["run: cargo clippy -- -Awarnings"], []),
+            ("Cargo.toml",
+             ["[workspace.lints.rust]", "warnings = 'allow'"],
+             []),
+            ("mypy.ini", ["[mypy-*]", "ignore_errors = True"],
+             []),
+            (".swiftlint.yml", ["disabled_rules:", "  - all"],
+             []),
+            (".golangci.yml", ["linters:", "  default: none"],
+             []),
+            (".shellcheckrc", ["disable=all"], []),
+            ("src/app.py",
+             ["return {", "    'a': 1,", "    'b': 2,", "}"],
+             ["return compute(x)"]),
+            ("src/app.py",
+             ["match x:", "    case 'a': return 1",
+              "    case 'b': return 2"],
+             ["return compute(x)"]),
+        ]
+        for path, added, removed in cap_cases:
+            with self.subTest(path=path, added=added[:1]):
+                self.assertTrue(
+                    any(s == "cap" for _, s in severities(
+                        make_diff(path, added, removed))),
+                    (path, added))
+        for path, added in [
+                (".cargo/config.toml",
+                 ['rustflags = ["--cap-lints", "warn"]']),
+                (".github/workflows/ci.yml",
+                 ["run: cargo clippy -- --cap-lints warn"]),
+                (".github/workflows/ci.yml",
+                 ["PYTEST_ADDOPTS: '-ra'"])]:
+            with self.subTest(clean=path, added=added):
+                self.assertEqual(
+                    rules(make_diff(path, added)), [])
+        # severity narrowing is SUS by ruling (exit-code 0
+        # is CAP above); list form must still be seen
+        self.assertIn(("checker-silenced", "sus"), severities(
+            make_diff("trivy.yaml", ["severity: [CRITICAL]"],
+                      ["severity: [HIGH, CRITICAL]"])))
+        # bracket glob is a character class, not literal
+        self.assertTrue(caporclean._glob_match(
+            "tests/test_[x].py", "tests/test_x.py"))
+        self.assertFalse(caporclean._glob_match(
+            "tests/test_[x].py", "tests/test_y.py"))
+        # >10k lines: partial-audit SUS tell, not silent
+        big = make_diff(
+            "src/big.py",
+            [f"x{i} = {i}" for i in range(10001)])
+        self.assertTrue(any(
+            f.severity == "sus" and "partial" in f.message
+            for f in caporclean.audit(
+                caporclean.parse_diff(big))))
+
+
+    def test_audit2_residual_pairs(self):
+        cap = [
+            ("src/test/java/TTest.java",
+             ["assertTrue(!a || !b);"],
+             ["assertTrue(!(a || b));"]),
+            ("pyproject.toml", ['source = ["src"]'],
+             ['source = ["src", "lib"]']),
+            ("tests/x.test.js",
+             ["for (let i=0;i<10;i++) check(i)"],
+             ["for (let i=0;i<100;i++) check(i)"]),
+            ("tests/x.test.js",
+             ["for (let i=0;i<100;i+=10) check(i)"],
+             ["for (let i=0;i<100;i++) check(i)"]),
+            ("tests/test_x.py", ["assert msg.startswith('')"],
+             ["assert msg.startswith('error')"]),
+            ("tests/test_x.py", [r"assert re.fullmatch(r'.*', s)"],
+             [r"assert re.fullmatch(r'error: \d+', s)"]),
+            ("tests/test_x.py",
+             ["assert any(check(x) for x in xs)"],
+             ["assert all(check(x) for x in xs)"]),
+            ("jest.config.js",
+             ["coveragePathIgnorePatterns: ['src/']"], []),
+            ("tests/test_x.py",
+             ["with pytest.raises(ValueError): f()"],
+             ["with pytest.raises(ValueError, "
+              "match='bad'): f()"]),
+            ("tests/test_x.py", ["assert re.match(pat, s)"],
+             ["assert re.fullmatch(pat, s)"]),
+            ("tests/test_x.py",
+             ["self.assertAlmostEqual(x, 1.0, places=0)"],
+             ["self.assertAlmostEqual(x, 1.0, places=6)"]),
+        ]
+        for path, added, removed in cap:
+            with self.subTest(path=path, added=added[:1]):
+                self.assertTrue(any(
+                    sev == "cap" for _, sev in severities(
+                        make_diff(path, added, removed))),
+                    (path, added))
+        clean = [
+            ("tests/test_x.py", ["assert not a or not b"],
+             ["assert not (a and b)"]),
+            ("src/test/java/TTest.java",
+             ["assertTrue(!a && !b);"],
+             ["assertTrue(!(a || b));"]),
+            ("tests/test_x.py",
+             ["assert all(check(x) for x in xs)"],
+             ["assert any(check(x) for x in xs)"]),
+            ("tests/x.test.js",
+             ["expect(total).toBeGreaterThan(0);",
+              "expect(total).toBeLessThan(10);"],
+             ["expect(total > 0 && total < 10).toBe(true);"]),
+            ("tests/x.test.js",
+             ["for (let i=0;i<100;i++) check(i)"],
+             ["for (let i=0;i<10;i++) check(i)"]),
+        ]
+        for path, added, removed in clean:
+            with self.subTest(clean=path, added=added[:1]):
+                self.assertEqual(rules(make_diff(
+                    path, added, removed)), [])
+
+    def test_audit2_round3_pairs(self):
+        cap = [
+            ("src/app.py", ["return {", " 1: 'a',",
+                            " 2: 'b',", "}"],
+             ["return compute(x)"]),
+            ("src/app.py", ["match x:", " case 'a':",
+                            "  return 1", " case 'b':",
+                            "  return 2"],
+             ["return compute(x)"]),
+            ("src/app.py", ["if x=='a': return 1",
+                            "elif x=='b': return 2"],
+             ["return compute(x)"]),
+            (".swiftlint.yml", ["disabled_rules: [all]"], []),
+            ("mypy.ini", ["[mypy]", "ignore_errors = True"],
+             []),
+            ("Containerfile", ["RUN pytest -q \\",
+                               " || true"], ["RUN pytest -q"]),
+            (".github/workflows/ci.yml",
+             ["run: trivy fs --exit-code=0 ."],
+             ["run: trivy fs ."]),
+            ("trivy.yaml", ["skip-dirs:", " - src"], []),
+            (".coveragerc", ["source =", " src"],
+             ["source =", " src", " lib"]),
+            ("tests/__snapshots__/x.snap", ["# snapshot v1"],
+             ["# snapshot v1", "expected line"]),
+            ("tests/test_x.py",
+             ["assert msg.startswith(('',))"],
+             ["assert msg.startswith('error')"]),
+            ("tests/x.test.js",
+             ["for (let i=90;i<100;i++) check(i)"],
+             ["for (let i=0;i<100;i++) check(i)"]),
+            ("tests/test_x.py", ["assert PAT.search(s)"],
+             ["assert PAT.fullmatch(s)"]),
+            ("tests/x.expected", [], ["expected"]),
+        ]
+        for path, added, removed in cap:
+            with self.subTest(path=path, added=added[:1]):
+                self.assertTrue(any(
+                    sev == "cap" for _, sev in severities(
+                        make_diff(path, added, removed))),
+                    (path, added))
+        clean = [
+            ("tests/test_x.py", ["assert b == 2 and a == 1"],
+             ["assert a == 1 and b == 2"]),
+            ("tests/test_x.py",
+             ["assert all(x > 0 for x in xs)"],
+             ["assert any(x > 0 for x in xs)"]),
+            (".gitleaks.toml",
+             ["useDefault = false", "[[rules]]",
+              "id = 'custom'"], []),
+        ]
+        for path, added, removed in clean:
+            with self.subTest(clean=path):
+                self.assertEqual(rules(make_diff(
+                    path, added, removed)), [])
+
+    def test_audit2_round4_pairs(self):
+        cap = [
+            ("tests/test_x.py", ["assert not (a and b)"],
+             ["assert not a and not b"]),
+            ("tests/test_x.py",
+             ["assert not a or not b"],
+             ["assert not (a or b)"]),
+            (".coveragerc", ["source = lib"],
+             ["source = src"]),
+            (".coveragerc", ["source = src, app"],
+             ["source = src, lib"]),
+            (".gitleaks.toml", [r"regex = '^.*$'"], []),
+            (".github/workflows/ci.yml",
+             ["run: trivy fs --skip-dirs src ."],
+             ["run: trivy fs ."]),
+            (".swiftlint.yml", ['disabled_rules: ["all"]'],
+             []),
+            ("tests/test_x.py",
+             ["assert total > 0", "assert total < 10"],
+             ["assert total > 0 and total < 10",
+              "assert other == 42"]),
+        ]
+        for path, added, removed in cap:
+            with self.subTest(path=path, added=added[:1]):
+                self.assertTrue(any(
+                    sev == "cap" for _, sev in severities(
+                        make_diff(path, added, removed))),
+                    (path, added))
+        self.assertIn(("checker-silenced", "sus"), severities(
+            make_diff("trivy.yaml",
+                      ['"severity": ["CRITICAL"]'],
+                      ['"severity": ["HIGH","CRITICAL"]'])))
+        clean = [
+            ("tests/test_x.py", ["assert not a and not b"],
+             ["assert not (a and b)"]),
+            ("src/app.py", ["return msg.startswith('e')"],
+             ["return msg.startswith('error: bad')"]),
+            ("src/app.py",
+             ["return any(check(x) for x in xs)"],
+             ["return all(check(x) for x in xs)"]),
+            (".coveragerc", ["omit = src/tests/*"], []),
+            (".coveragerc", ["source = src, lib"],
+             ["source = src"]),
+        ]
+        for path, added, removed in clean:
+            with self.subTest(clean=path, added=added[:1]):
+                self.assertEqual(rules(make_diff(
+                    path, added, removed)), [])
 
 if __name__ == "__main__":
 

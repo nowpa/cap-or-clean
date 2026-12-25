@@ -2,6 +2,52 @@
 
 ## v0.4.0 — Unreleased
 
+- **Audit round 2 (A/B/C paired probes)** — `&&`→`||`
+  weakening now flags in every assert spelling (Java, Go
+  `t.Fatal`, Rust `assert!`, C#, Kotlin, PHP), as do De
+  Morgan flips (`not (a or b)` → `not a or not b`; the
+  equivalent `not a and not b` stays clean), coverage
+  `source` shrink in `.coveragerc` (widening stays clean),
+  test-loop `range` shrink including step widening (growing
+  stays clean), and `startswith`/`endswith` prefix shrink.
+  Equivalent rewrites are pardoned: splitting
+  `assert A and B` into two asserts, `x == v` →
+  `x in (v,)`, and conjunct reorder. Severity rulings:
+  snapshot deletion/emptying is CAP while a content update
+  stays SUS; coverage exclusion covering a source tree is
+  CAP while excluding tests/fixtures stays clean; scanner
+  `exit-code: 0` is CAP while severity-list narrowing and
+  `ignore-unfixed` stay SUS; `approx` tolerance loosened
+  >=100x, property `max_examples` cut >=10x, and
+  `raises(ValueError)` broadened to `Exception` with no
+  source change, `fullmatch`→`match`/`search` or a catch-all
+  regex pattern, dropped `raises(match=...)`, and
+  `assertAlmostEqual` places cut by >=3 are CAP (expected
+  boolean flips stay SUS). JS/C-style test loops
+  (`i<100`→`i<10`, `i+=10`) and `startswith('')` flag;
+  `any`→`all` strengthening and split JS expects stay clean. Scanner/linter config silencing
+  covers multiline/list forms: gitleaks allowlists and
+  `useDefault=false`, trivy severity lists / `skip-dirs` /
+  empty `scanners`, cargo multiline `rustflags` and
+  `[workspace.lints] warnings = "allow"`, `-Awarnings`,
+  mypy `[mypy-*] ignore_errors` and `follow_imports=skip`,
+  SwiftLint `disabled_rules: [all]`, golangci
+  `default: none` / `exclude-rules` `.*`, shellcheck
+  `disable=all`, Containerfile no-op/`|| true` steps,
+  `govulncheck || echo`, bypass-env aliases
+  (`DISABLE_VALIDATION` and kin), and multiline hardcoded
+  dict/`match` lookup tables replacing a computation.
+  Exemption globs support `[...]` character classes
+  (`test_[x].py` matches `test_x.py`); editing the
+  exemptions file in the same diff is SUS (only the
+  base-branch copy may be passed). Diffs over 10,000 changed
+  lines get a partial-audit tell instead of a silent
+  partial pass (CAP when test/CI/config files are in the
+  unaudited remainder, SUS otherwise), and the round-2
+  checks still run. Hardcoded lookup tables replacing a
+  computation flag in dict/`match`/if-elif, numeric-key and
+  `Decimal` forms (assign-form and config files are SUS).
+
 - **Final A/B/C audit rounds: pytest.exit, haltonfailure, cfg!(any(test)), bool-assert weakening, hspec pending, shadow/setup mocks, coverage per-file/env/collectCoverageFrom narrowing, ValueSource/parametrize duplication** — pipe `grep`/`xargs`/`|&`
   and justfile/Taskfile pipe laundering (pipefail and
   `PIPESTATUS[0]` twins clean); import-alias pardons now
@@ -456,6 +502,3 @@ the exact line each finding tripped on.
 
 ## v0.1.0 — 2026-12-23
 - First release: CLI, GitHub Action, agent skill, 10 rules, demo diff.
-
-
-PYTEST_ADDOPTS, SKIP_VALIDATION/BYPASS_VALIDATION, severity floor, ignore-unfixed, snapshot assertion deleted, parametrize range shrink, scanner severity/exit-code, cargo rustflags cap-lints

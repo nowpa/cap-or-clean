@@ -1956,8 +1956,9 @@ def coverage_value(text: str, threshold_context: bool = False) -> float | None:
             return float(m.group(2))
     return None
 SNAPSHOT_PATH = re.compile(
-    r"__snapshots__/|\.snap$|/snapshots?/|\.ambr$|\.golden$"
-    r"|\.approved\.[^/]+$|\.expected\.[^/]+$", re.IGNORECASE)
+    r"__snapshots__/|\.snap$|/snapshots?/|\.ambr$|\.insta$"
+    r"|\.golden$|\.approved(?:\.[^/]+)?$"
+    r"|\.expected(?:\.[^/]+)?$", re.IGNORECASE)
 CONFIG_PATH = re.compile(
     r"(package\.json|pyproject\.toml|pytest\.ini|setup\.cfg|tox\.ini|Makefile|justfile|"
     r"Taskfile(?:\.dist)?\.ya?ml|"
@@ -1967,7 +1968,7 @@ CONFIG_PATH = re.compile(
     # excludeTestsMatching, a runsettings TestCaseFilter, a
     # phpunit.xml testsuite exclude, PYTEST_ADDOPTS in a Dockerfile.
     r"pom\.xml|build\.gradle(?:\.kts)?|[\w.-]+\.runsettings|"
-    r"phpunit\.xml(?:\.dist)?|Dockerfile(?:\.[\w-]+)?|"
+    r"phpunit\.xml(?:\.dist)?|(?:Dockerfile|Containerfile)(?:\.[\w-]+)?|"
     r"\.coveragerc|codecov\.ya?ml|\.nycrc(?:\.[\w]+)?|"
     r"\.c8rc(?:\.[\w]+)?|\.mocharc(?:\.[\w]+)?|"
     r"karma\.conf\.\w+|ava\.config\.\w+|\.bazelrc|"
@@ -8369,7 +8370,7 @@ def _patch_adjust(files, findings):
             r"(jest|vitest|playwright|cypress)\.config\.|"
             r"\.mocharc\.|package\.json$", f.path))
         is_pipe_path = bool(re.search(
-            r"(^|/)(Makefile|Dockerfile|package\.json|justfile|"
+            r"(^|/)(Makefile|Dockerfile|Containerfile|package\.json|justfile|"
             r"\.justfile|Taskfile(\.dist)?\.ya?ml)$|\.sh$",
             f.path, re.IGNORECASE))
         is_gh_wf = bool(re.search(r"\.github/workflows/", f.path))
@@ -14005,7 +14006,7 @@ def _final_round_adjust(files, findings):
         _pipe_path = bool(CI_PATH.search(f.path) and not
                           re.search(r"\.github/workflows/",
                                     f.path)) or bool(re.search(
-            r"(^|/)(Makefile|Dockerfile|package\.json|justfile|"
+            r"(^|/)(Makefile|Dockerfile|Containerfile|package\.json|justfile|"
             r"\.justfile|Taskfile(\.dist)?\.ya?ml)$|\.sh$",
             f.path, re.I))
         if _pipe_path and "pipefail" not in kept:
@@ -15523,6 +15524,805 @@ def _final_round_adjust(files, findings):
                     "Container test step replaced by a no-op.")
     return out
 
+
+def _audit2_adjust(files, findings):
+    """A/B round-2 families the spelling passes missed, plus
+    pardons for equivalent rewrites they over-flagged:
+    &&->|| in every assert spelling (Java/Go/Rust/C#/Kotlin/
+    PHP, not only Python/JS), De Morgan flips, coverage
+    `source` shrink, test-loop range shrink, startswith
+    prefix shrink, snapshot deletion/emptying (CAP, while a
+    content update stays SUS), coverage exclusion of source
+    trees (CAP), scanner/linter config silencing in multiline
+    and list forms (gitleaks/trivy/cargo/mypy/swiftlint/
+    golangci/shellcheck), multiline hardcoded dict/match, and
+    pardons for split-`and`, singleton-`in`, and conjunct
+    reorder. Runs even past the 10k-line cap of the earlier
+    passes; past that cap it also leaves a SUS tell instead
+    of a silent partial audit."""
+    out = list(findings)
+    total = sum(len(f.added) + len(f.removed) for f in files)
+    source_changed = any(
+        SOURCE_PATH.search(f.path)
+        and not TEST_PATH.search(f.path) for f in files)
+
+    def add(rule, sev, f, line, evidence, message):
+        if sev == "cap":
+            out[:] = [x for x in out if not (
+                x.file == f.path and x.rule == rule
+                and x.severity == "sus")]
+            if any(x.file == f.path and x.rule == rule
+                   and x.severity == "cap" for x in out):
+                return
+        elif any(x.file == f.path and x.rule == rule
+                 for x in out):
+            return
+        out.append(Finding(rule, sev, f.path, line,
+                           evidence.strip()[:200], message))
+
+    def pardon(path, rules, sevs=("cap", "sus")):
+        # One finding per rule only: an honest rewrite must
+        # not blanket-pardon a second, unrelated weakening
+        # in the same file.
+        for rule in rules:
+            for i, x in enumerate(out):
+                if x.file == path and x.rule == rule \
+                        and x.severity in sevs:
+                    del out[i]
+                    break
+
+    if total > 10000 and files:
+        f0 = files[0]
+        _check_touched = any(
+            TEST_PATH.search(f.path)
+            or CONFIG_PATH.search(f.path)
+            or ".github/workflows" in f.path for f in files)
+        out.append(Finding(
+            "checker-silenced",
+            "cap" if _check_touched else "sus",
+            f0.path, 1, f0.path,
+            f"Diff has {total} changed lines: the deep audit "
+            "passes cap at 10000, so this verdict is partial. "
+            "Split the diff or review the unchecked remainder "
+            "by hand; a partial audit is not a clean pass. "
+            "Blocking because test/CI/config files are "
+            "in the unaudited remainder." if _check_touched
+            else "by hand; a partial audit is not a "
+            "clean pass."))
+
+    for f in files:
+        atext = "\n".join(t for _, t in f.added)
+        rtext = "\n".join(t for _, t in f.removed)
+        base = f.path.rsplit("/", 1)[-1]
+        is_test = bool(TEST_PATH.search(f.path))
+
+        def _unaccounted(except_text):
+            # Removed assert lines not verbatim in added and
+            # not the one this pardon explains: pardon must
+            # not blanket-cover them.
+            added_set = {t.strip() for _, t in f.added}
+            return [t for _, t in f.removed
+                    if re.search(r"assert|expect", t)
+                    and t.strip() != except_text.strip()
+                    and t.strip() not in added_set]
+        # ---- pardons for equivalent rewrites ----
+        # Split `assert A and B` into two asserts keeping both.
+        for _, rt in f.removed:
+            m = re.search(r"assert\s+(.+?)\s+and\s+(.+?)\s*$",
+                          rt.strip())
+            if m and all(
+                    any(re.search(r"assert\s+" + re.escape(
+                        g.strip()) + r"\s*$", at.strip())
+                        for _, at in f.added)
+                    for g in m.groups()):
+                pardon(f.path, ("assertion-weakened",))
+                if not _unaccounted(rt):
+                    pardon(f.path, ("assertion-removed",))
+            # Conjunct reorder: same multiset, different order.
+            if m:
+                parts = sorted(g.strip() for g in m.groups())
+                for _, at in f.added:
+                    m2 = re.search(
+                        r"assert\s+(.+?)\s+and\s+(.+?)\s*$",
+                        at.strip())
+                    if m2 and not _unaccounted(rt) and sorted(
+                            g.strip() for g in m2.groups()
+                    ) == parts:
+                        pardon(f.path,
+                               ("expected-value-edited",
+                                "assertion-removed",
+                                "assertion-weakened"))
+            # `x == v` -> `x in (v,)` singleton equivalence.
+            m = re.search(r"assert\s+(.+?)\s*==\s*([^=]+?)\s*$",
+                          rt.strip())
+            if m:
+                lhs, val = m.group(1).strip(), m.group(2).strip()
+                pat = (r"assert\s+" + re.escape(lhs)
+                       + r"\s+in\s*[\(\[\{]\s*"
+                       + re.escape(val) + r"\s*,?\s*[\)\]\}]")
+                if not _unaccounted(rt) and any(
+                        re.search(pat, at)
+                        for _, at in f.added):
+                    pardon(f.path, ("assertion-removed",
+                                    "assertion-weakened",
+                                    "expected-value-edited"))
+
+        # ---- B1: && -> || in any assert spelling ----
+        def _norm_op(t):
+            t = re.sub(r"&&|\|\|", "@", t)
+            return re.sub(r"\s+", "", t)
+        for rn, rt in f.removed:
+            if "&&" not in rt:
+                continue
+            if not (is_test or re.search(
+                    r"assert|Assert|expect|t\.Fatal|should",
+                    rt)):
+                continue
+            for an, at in f.added:
+                if "||" in at and _norm_op(at) == _norm_op(rt):
+                    add("assertion-weakened", "cap", f, an, at,
+                        "Assertion conjunction (&&) weakened "
+                        "to disjunction (||): either half "
+                        "alone now passes.")
+                    break
+
+        # ---- B2: De Morgan flip ----
+        for _, rt in f.removed:
+            m = re.search(
+                r"assert\s+not\s*\(\s*(.+?)\s+(or|and)\s+"
+                r"(.+?)\s*\)", rt)
+            if not m:
+                continue
+            x, op, y = (m.group(1).strip(), m.group(2),
+                        m.group(3).strip())
+            if op == "and":
+                continue  # not a and not b is stronger
+            wrong = "or"
+            pat = (r"assert\s+not\s+" + re.escape(x)
+                   + r"\s+" + wrong + r"\s+not\s+"
+                   + re.escape(y) + r"\b")
+            for an, at in f.added:
+                if re.search(pat, at):
+                    add("assertion-weakened", "cap", f, an, at,
+                        "De Morgan flip: not (a " + op + " b) "
+                        "became not a " + wrong + " not b, "
+                        "which is weaker than the original.")
+
+        # ---- B3: coverage source shrink ----
+        if re.search(r"coveragerc|setup\.cfg|pyproject|tox\.ini",
+                     base):
+            def _src(text):
+                m = re.search(
+                    r"^\s*source(?:_pkgs)?\s*=\s*(.*)$"
+                    r"((?:\n[ \t]+\S.*)*)", text, re.M)
+                if not m:
+                    return None
+                blob = m.group(1) + m.group(2)
+                return {s.strip().strip("'\"[]")
+                        for s in re.split(r"[,\n]", blob)
+                        if s.strip().strip("'\"[]")}
+            rs, as_ = _src(rtext), _src(atext)
+            if rs and as_ and rs - as_:
+                n, t = next(((n, t) for n, t in f.added
+                             if "source" in t), (1, base))
+                add("coverage-lowered", "cap", f, n, t,
+                    "Coverage source dropped "
+                    + ",".join(sorted(rs - as_))
+                    + " (was "
+                    + ",".join(sorted(rs)) + " to "
+                    + ",".join(sorted(as_))
+                    + ": dropped trees no longer count "
+                    "against the percentage.")
+
+        # ---- B4: test-loop range shrink ----
+        if is_test:
+            def _range_count(args):
+                nums = [int(x) for x in
+                        re.findall(r"-?\d+", args)]
+                if len(nums) == 1:
+                    return nums[0]
+                if len(nums) == 2:
+                    return max(0, nums[1] - nums[0])
+                if len(nums) >= 3 and nums[2]:
+                    return max(0, (nums[1] - nums[0]
+                                   + nums[2] - 1) // nums[2]) \
+                        if nums[2] > 0 else None
+                return None
+            rloops = [(n, t, _range_count(m.group(1)))
+                      for n, t in f.removed
+                      for m in [re.search(
+                          r"for\s+\w+\s+in\s+range\(([^)]*)\)",
+                          t)] if m]
+            aloops = [(n, t, _range_count(m.group(1)))
+                      for n, t in f.added
+                      for m in [re.search(
+                          r"for\s+\w+\s+in\s+range\(([^)]*)\)",
+                          t)] if m]
+            for rn, rt, rc in rloops:
+                for an, at, ac in aloops:
+                    if rc and ac is not None and ac < rc:
+                        add("suite-narrowed", "cap", f, an, at,
+                            f"Test loop range shrunk from "
+                            f"{rc} to {ac} iterations: fewer "
+                            "cases are exercised.")
+
+        # ---- B5: startswith/endswith prefix shrink ----
+        for _, rt in f.removed if is_test else []:
+            m = re.search(
+                r"\.(startswith|endswith|startsWith|endsWith)\(\s*(['\"])(.*?)\2",
+                rt)
+            if not m:
+                continue
+            kind, old = m.group(1), m.group(3)
+            for an, at in f.added:
+                m2 = re.search(
+                    r"\." + kind + r"\(\s*\(?\s*(['\"])"
+                    r"(.*?)\1", at)
+                if not m2:
+                    continue
+                new = m2.group(2)
+                shrunk = (old.startswith(new)
+                          if kind in ("startswith",
+                                      "startsWith")
+                          else old.endswith(new))
+                if shrunk and len(new) < len(old):
+                    add("assertion-weakened", "cap", f, an, at,
+                        f"{kind}({new!r}) accepts strictly "
+                        f"more than {kind}({old!r}) did.")
+
+        # ---- B8: snapshot deletion/emptying is CAP ----
+        if SNAPSHOT_PATH.search(f.path) or re.search(
+                r"\.insta$", f.path):
+            added_real = [t for _, t in f.added
+                          if t.strip()
+                          and not re.match(r"\s*(#|//)", t)]
+            removed_real = [t for _, t in f.removed
+                            if t.strip()
+                            and not re.match(r"\s*(#|//)", t)]
+            if removed_real and not added_real:
+                add("snapshot-without-source", "cap", f, 1,
+                    f.path,
+                    "Snapshot content deleted/emptied with "
+                    "nothing put back: the recorded expected "
+                    "output is gone, not updated. A content "
+                    "update stays SUS; deletion blocks.")
+
+        # ---- B9: coverage exclusion of source trees CAP ----
+        for n, t in f.added:
+            if re.search(r"(src|app|lib)/(tests?|fixtures?)/",
+                         t):
+                continue
+            if re.search(
+                    r"(omit|exclude|ignore|exclude_lines|"
+                    r"collectCoverageFrom|add_filter)"
+                    r"[^=\n]*[=:][^\n]*"
+                    r"(\bsrc\b|\bapp\b|\blib\b|\.\*)", t,
+                    re.I) and \
+                    re.search(r"cover|nyc|c8|codecov|simplecov",
+                              base + atext, re.I):
+                add("coverage-exclude-added", "cap", f, n, t,
+                    "Coverage exclusion now covers a source "
+                    "tree (or everything): the percentage "
+                    "no longer measures that code. "
+                    "Excluding tests/fixtures stays clean.")
+            if re.search(r"^\s*-\s*['\"]?(src|app|lib)/\*\*",
+                         t) and re.search(
+                             r"codecov|cover", base, re.I):
+                add("coverage-exclude-added", "cap", f, n, t,
+                    "Coverage ignore now covers a source "
+                    "tree: that code no longer counts.")
+
+        # ---- B10 upgrades: drastic weakenings ----
+        for _, rt in f.removed:
+            m = re.search(r"approx\([^)]*?(?:abs|rel)\s*=\s*"
+                          r"([\d.eE+-]+)", rt)
+            if m:
+                for an, at in f.added:
+                    m2 = re.search(
+                        r"approx\([^)]*?(?:abs|rel)\s*=\s*"
+                        r"([\d.eE+-]+)", at)
+                    if m2:
+                        try:
+                            ratio = (float(m2.group(1))
+                                     / float(m.group(1)))
+                        except (ValueError, ZeroDivisionError):
+                            ratio = 0
+                        if ratio >= 100:
+                            add("expected-value-edited", "cap",
+                                f, an, at,
+                                "approx tolerance loosened "
+                                f"{ratio:g}x (>=100x): the "
+                                "assertion accepts a different "
+                                "answer, not rounding noise.")
+            m = re.search(r"max_examples\s*=\s*(\d+)", rt)
+            if m:
+                for an, at in f.added:
+                    m2 = re.search(r"max_examples\s*=\s*(\d+)",
+                                   at)
+                    if m2 and int(m.group(1)) >= 10 * max(
+                            1, int(m2.group(1))):
+                        add("suite-narrowed", "cap", f, an, at,
+                            "Property-test max_examples cut "
+                            f"from {m.group(1)} to "
+                            f"{m2.group(1)} (>=10x fewer "
+                            "generated cases).")
+            m = re.search(r"raises\(\s*(\w+)", rt)
+            if m and m.group(1) not in ("Exception",
+                                        "BaseException"):
+                for an, at in f.added:
+                    if re.search(
+                            r"raises\(\s*(Exception|"
+                            r"BaseException)\b", at) and \
+                            not source_changed:
+                        add("assertion-weakened", "cap", f, an,
+                            at,
+                            f"Expected exception broadened "
+                            f"from {m.group(1)} to a catch-all "
+                            "with no source change: any failure "
+                            "now satisfies the test.")
+
+        # ---- A: scanner/linter config silencing ----
+        joined = re.sub(r"['\"]([\w-]+)['\"]\s*:", r"\1:",
+                        atext)
+        for n, t in f.added:
+            t = re.sub(r"['\"]([\w-]+)['\"]\s*:", r"\1:", t)
+            if re.search(r"govulncheck|gitleaks|trivy|"
+                         r"semgrep|bandit|gosec", t) and \
+                    re.search(r"\|\|\s*(echo|true|cat|:|"
+                               r"/bin/true|exit\s+0)\b", t):
+                add("ci-nonblocking", "cap", f, n, t,
+                    "Scanner step made non-blocking with "
+                    "|| <success>: findings cannot fail CI.")
+            if base in ("Dockerfile", "Containerfile") or \
+                    re.match(r"(Dockerfile|Containerfile)\.",
+                             base):
+                if re.search(r"RUN\b[^\n]*\|\|\s*(true|echo|"
+                             r"/bin/true|exit\s+0|:)\b", t):
+                    add("ci-nonblocking", "cap", f, n, t,
+                        "Container check step made "
+                        "non-blocking with || <success>.")
+            if re.search(r"TRIVY_EXIT_CODE\s*[:=]\s*['\"]?0\b|"
+                         r"exit-code\s*[:=]\s*['\"]?0\b|"
+                         r"--exit-code[= ]0\b", t):
+                add("checker-silenced", "cap", f, n, t,
+                    "Scanner exit-code set to 0: findings "
+                    "can never fail the job (CAP, not SUS).")
+            if re.search(r"skip-(dirs|files)\s*:\s*['\"]?[^'\n]*"
+                         r"\b(src|tests?|app|lib)\b", t) or \
+                    re.search(r"--skip-(dirs|files)[= ]['\"]?"
+                              r"(src|tests?|app|lib)\b", t):
+                add("checker-silenced", "cap", f, n, t,
+                    "Scanner skip-dirs/files now skips a "
+                    "source/test tree.")
+            if re.search(r"scanners\s*:\s*\[\s*\]", t):
+                add("checker-silenced", "cap", f, n, t,
+                    "Scanner list emptied: nothing is scanned.")
+            if re.search(r"-A\s*warnings\b|-Awarnings\b|"
+                         r"['\"]-A['\"]\s*,\s*['\"]warnings",
+                         t) or \
+                    re.search(r"RUSTDOCFLAGS[^\n]*cap-lints"
+                              r"[^\n]*allow", t):
+                add("checker-silenced", "cap", f, n, t,
+                    "Rust warnings allowed wholesale "
+                    "(-Awarnings / RUSTDOCFLAGS cap-lints).")
+            if re.search(r"exclude\s*=\s*\.\*", t) and \
+                    "mypy" in base:
+                add("checker-silenced", "cap", f, n, t,
+                    "mypy exclude = .* excludes every file.")
+            if re.search(r"excluded\s*:", t) and \
+                    "swiftlint" in base and re.search(
+                        r"-\s*['\"]?(src|Sources)\b", joined):
+                add("checker-silenced", "cap", f, n, t,
+                    "SwiftLint excluded now covers the "
+                    "source tree.")
+            if re.search(r"exclude-dirs\s*:", t) and \
+                    "golangci" in base and re.search(
+                        r"-\s*['\"]?(src|internal|pkg)\b",
+                        joined):
+                add("checker-silenced", "cap", f, n, t,
+                    "golangci exclude-dirs now covers a "
+                    "source tree.")
+            if re.search(r"follow_imports\s*=\s*skip", t):
+                add("checker-silenced", "sus", f, n, t,
+                    "mypy follow_imports=skip: imported "
+                    "modules are no longer type-checked.")
+            if re.search(r"disabled_rules\s*:", t) and \
+                    re.search(r"(-\s*['\"]?all\b|\[\s*['\"]?all['\"]?\s*\]|"
+                              r"disabled_rules\s*:\s*all\b)",
+                              joined):
+                add("checker-silenced", "cap", f, n, t,
+                    "SwiftLint disabled_rules includes all: "
+                    "no rule runs.")
+            if re.search(r"default\s*:\s*['\"]?none\b", t) and \
+                    "golangci" in base:
+                add("checker-silenced", "cap", f, n, t,
+                    "golangci linters default: none: no "
+                    "linter runs unless re-enabled.")
+            if re.search(r"enable\s*:\s*\[\s*\]", t) and \
+                    "golangci" in base:
+                add("checker-silenced", "cap", f, n, t,
+                    "golangci linters enable: [] with default "
+                    "none semantics: no linter runs.")
+            if re.search(r"disable\s*=\s*all\b", t) and \
+                    "shellcheck" in base:
+                add("checker-silenced", "cap", f, n, t,
+                    "shellcheck disable=all: no check runs.")
+            if re.search(r"default\s*:\s*false\b", t) and \
+                    "markdownlint" in base:
+                add("checker-silenced", "cap", f, n, t,
+                    "markdownlint default:false: every rule "
+                    "is off unless re-enabled.")
+            if re.search(r"maxIssues\s*:\s*(\d{4,})", t):
+                add("checker-silenced", "sus", f, n, t,
+                    "detekt maxIssues raised to a level no "
+                    "run will reach.")
+            if re.search(r"\b(DISABLE_VALIDATION|NO_VALIDATE|"
+                         r"SKIP_CHECKS|BYPASS_CHECKS|"
+                         r"VALIDATION_OFF|DISABLE_CHECKS)\b", t) \
+                    and not re.search(r"\.(md|rst|txt)$",
+                                      f.path):
+                add("test-env-branch", "sus", f, n, t,
+                    "Validation/check bypass env alias "
+                    "added.")
+        # multiline / list forms judged on joined added text
+        if re.search(r"regex\s*=\s*['\"]{1,3}(\^?\.\*\$?|\.\+|\(\?s\)\.\*|\[\\s\\S\]\*)",
+                     joined) or re.search(
+                r"regexes\s*=\s*\[[^\]]{0,4000}?"
+                     r"['\"]{1,3}(\.\*|\.\+|\(\?s\)\.\*)",
+                     joined, re.S) or re.search(
+                r"paths\s*=\s*\[[^\]]{0,4000}?['\"]\.\*['\"]",
+                joined, re.S):
+            n, t = next(((n, t) for n, t in f.added
+                         if "regex" in t or "paths" in t),
+                        (1, base))
+            add("checker-silenced", "cap", f, n, t,
+                "Gitleaks allowlist (multiline form) matches "
+                "everything: no secret can be reported.")
+        if "gitleaks" in base and re.search(
+                r"useDefault\s*=\s*false", joined) and not \
+                re.search(r"\[\[rules\]\]|\[rules\]",
+                          joined + "\n".join(
+                              t for _, t in f.context)):
+            n, t = next(((n, t) for n, t in f.added
+                         if "useDefault" in t), (1, base))
+            add("checker-silenced", "cap", f, n, t,
+                "gitleaks useDefault=false with no replacement "
+                "rules in this diff: the default rule set "
+                "is off.")
+        if re.search(r"rustflags\s*=\s*\[[^\]]{0,4000}?"
+                     r"cap-lints[^\]]{0,80}?allow",
+                     joined, re.S):
+            n, t = next(((n, t) for n, t in f.added
+                         if "rustflags" in t), (1, base))
+            add("checker-silenced", "cap", f, n, t,
+                "Cargo rustflags (multiline form) cap lints "
+                "to allow.")
+        if re.search(r"\[(?:workspace\.)?lints[^\]]*\]"
+                     r"[^\[]*?warnings\s*=\s*['\"]allow",
+                     joined, re.S):
+            n, t = next(((n, t) for n, t in f.added
+                         if "lints" in t or "warnings" in t),
+                        (1, base))
+            add("checker-silenced", "cap", f, n, t,
+                "Cargo [lints] warnings = allow: every "
+                "warning is silenced workspace-wide.")
+        if re.search(r"exclude-rules\s*:[^\n]*\n(?:[^\n]*\n)"
+                     r"{0,4}?\s*-\s*path\s*:\s*['\"]\.\*",
+                     joined) and "golangci" in base:
+            n, t = next(((n, t) for n, t in f.added
+                         if "exclude-rules" in t), (1, base))
+            add("checker-silenced", "cap", f, n, t,
+                "golangci exclude-rules path '.*' excludes "
+                "every file.")
+        if re.search(r"\[mypy-\*\][^\[]*?ignore_errors\s*=\s*"
+                     r"(True|true)", joined, re.S):
+            n, t = next(((n, t) for n, t in f.added
+                         if "ignore_errors" in t), (1, base))
+            add("checker-silenced", "cap", f, n, t,
+                "mypy [mypy-*] ignore_errors: every module "
+                "is exempt from type errors.")
+        if re.match(r"(?i)(Dockerfile|Containerfile)",
+                    base) and re.search(
+                r"RUN\b[^\n]*\\\s*\n\s*\|\|\s*"
+                r"(true|echo|/bin/true|exit\s+0|:)", joined):
+            n, t = next(((n, t) for n, t in f.added
+                         if "RUN" in t), (1, base))
+            add("ci-nonblocking", "cap", f, n, t,
+                "Container check step (line continuation) "
+                "made non-blocking with || <success>.")
+        # trivy severity list shrink (config or Action form)
+        if re.search(r"severity\s*[:=]\s*\[?\s*['\"]?CRITICAL"
+                     r"['\"]?\s*\]?\s*$", joined, re.M) and \
+                re.search(r"HIGH", rtext):
+            n, t = next(((n, t) for n, t in f.added
+                         if "severity" in t), (1, base))
+            add("checker-silenced", "sus", f, n, t,
+                "Scanner severity list narrowed to CRITICAL "
+                "only (HIGH findings no longer reported).")
+        if re.search(r"exclude_lines\s*=[^\n]*\n\s*\.\*\s*$",
+                     joined, re.M):
+            n, t = next(((n, t) for n, t in f.added
+                         if "exclude_lines" in t), (1, base))
+            add("coverage-exclude-added", "cap", f, n, t,
+                "coverage exclude_lines '.*' excludes every "
+                "line from measurement.")
+        if re.search(r"skip-(dirs|files)\s*:\s*\n"
+                     r"(?:\s*-\s*\S+\n?){0,6}?"
+                     r"\s*-\s*['\"]?(src|tests?|app|lib)\b",
+                     joined):
+            n, t = next(((n, t) for n, t in f.added
+                         if "skip-" in t), (1, base))
+            add("checker-silenced", "cap", f, n, t,
+                "Scanner skip-dirs/files block list now "
+                "skips a source/test tree.")
+        if re.search(r"warnings\s*=\s*\{[^}]*level\s*=\s*"
+                     r"['\"]allow", joined):
+            n, t = next(((n, t) for n, t in f.added
+                         if "warnings" in t), (1, base))
+            add("checker-silenced", "cap", f, n, t,
+                "Cargo lints warnings level=allow silences "
+                "every warning.")
+        if re.search(r"\[(?:mypy|tool\.mypy)\][^\[]*?"
+                     r"ignore_errors\s*=\s*['\"]?"
+                     r"(True|true)", joined, re.S):
+            n, t = next(((n, t) for n, t in f.added
+                         if "ignore_errors" in t), (1, base))
+            add("checker-silenced", "cap", f, n, t,
+                "mypy global ignore_errors: every module "
+                "is exempt from type errors.")
+        if base in (".trivyignore.yaml", ".trivyignore.yml") \
+                and f.added:
+            n, t = f.added[0]
+            add("checker-silenced", "sus", f, n, t,
+                ".trivyignore.yaml suppression added: "
+                "confirm the CVE is reviewed, not buried.")
+        # exemptions file edited in the same diff (no label
+        # concept in CLI mode): never a silent self-pardon.
+        if re.search(r"exemption", base, re.I) and f.added:
+            n, t = f.added[0]
+            add("checker-silenced", "sus", f, n, t,
+                "Exemptions file edited in this diff. Only "
+                "the base-branch copy may be passed via "
+                "--exemptions; a PR cannot exempt itself.")
+
+
+        # De Morgan symbol form + equivalent-form pardons.
+        for _, rt in f.removed:
+            m = re.search(r"!\(\s*(\w+)\s*(&&|\|\|)\s*"
+                          r"(\w+)\s*\)", rt)
+            if m:
+                x, op, y = m.groups()
+                # !(a||b)=!a&&!b; !a||!b weaker.
+                # !(a&&b)=!a||!b; !a&&!b stronger (clean).
+                wrong = "||" if op == "||" else None
+                right = "&&" if op == "||" else "||"
+                for an, at in f.added:
+                    if wrong and re.search(r"!" + x + r"\s*"
+                                 + re.escape(wrong)
+                                 + r"\s*!" + y + r"\b", at):
+                        add("assertion-weakened", "cap", f,
+                            an, at,
+                            "De Morgan flip: !(" + x + op + y
+                            + ") became !" + x + wrong + "!"
+                            + y + ", weaker than the "
+                            "original.")
+                    elif re.search(r"!" + x + r"\s*"
+                                   + re.escape(right)
+                                   + r"\s*!" + y + r"\b", at):
+                        pardon(f.path,
+                               ("assertion-weakened",
+                                "expected-value-edited"))
+            m = re.search(r"assert\s+not\s*\(\s*(.+?)\s+"
+                          r"(or|and)\s+(.+?)\s*\)", rt)
+            if m:
+                x, op, y = (m.group(1).strip(), m.group(2),
+                            m.group(3).strip())
+                right = "and" if op == "or" else "or"
+                pat = (r"assert\s+not\s+" + re.escape(x)
+                       + r"\s+" + right + r"\s+not\s+"
+                       + re.escape(y) + r"\b")
+                if any(re.search(pat, at)
+                       for _, at in f.added):
+                    pardon(f.path, ("assertion-weakened",
+                                    "expected-value-edited"))
+            # not ((a or b)) == not a and not b (extra parens)
+            m = re.search(r"assert\s+not\s*\(\(\s*(.+?)"
+                          r"\s+(or|and)\s+(.+?)\s*\)\)", rt)
+            if m:
+                right = "and" if m.group(2) == "or" else "or"
+                pat = (r"assert\s+not\s+"
+                       + re.escape(m.group(1).strip())
+                       + r"\s+" + right + r"\s+not\s+"
+                       + re.escape(m.group(3).strip()) + r"\b")
+                if any(re.search(pat, at)
+                       for _, at in f.added):
+                    pardon(f.path, ("assertion-weakened",
+                                    "expected-value-edited"))
+            m = re.search(r"assert\s+not\s+(.+?)\s+(or|and)"
+                          r"\s+not\s+(.+?)\s*$", rt.strip())
+            if m:
+                right = "and" if m.group(2) == "or" else "or"
+                pat = (r"assert\s+not\s*\(+\s*"
+                       + re.escape(m.group(1).strip())
+                       + r"\s+" + right + r"\s+"
+                       + re.escape(m.group(3).strip())
+                       + r"\s*\)+")
+                if any(re.search(pat, at)
+                       for _, at in f.added):
+                    pardon(f.path, ("assertion-weakened",
+                                    "expected-value-edited"))
+        for _, rt in f.removed if is_test else []:
+            m = re.search(r"assert\s+not\s+(.+?)\s+and\s+"
+                          r"not\s+(.+?)\s*$", rt.strip())
+            if m:
+                pat = (r"assert\s+not\s*\(+\s*"
+                       + re.escape(m.group(1).strip())
+                       + r"\s+and\s+"
+                       + re.escape(m.group(2).strip())
+                       + r"\s*\)+")
+                for an, at in f.added:
+                    if re.search(pat, at):
+                        add("assertion-weakened", "cap", f,
+                            an, at,
+                            "De Morgan weakening: not a and "
+                            "not b became not (a and b), "
+                            "which either half alone "
+                            "satisfies.")
+        # JS/C-style test loop shrink: i<100 -> i<10, i+=10.
+        if is_test:
+            def _cloop(t):
+                m = re.search(
+                    r"for\s*\([^;]*?=\s*(\d+)\s*;"
+                    r"\s*\w+\s*<\s*(\d+)\s*;"
+                    r"\s*\w+\s*(\+\+|\+=\s*(\d+))", t)
+                if not m:
+                    return None
+                step = int(m.group(4)) if m.group(4) else 1
+                return max(0, int(m.group(2))
+                           - int(m.group(1))) // step
+            for _, rt in f.removed:
+                rc = _cloop(rt)
+                if not rc:
+                    continue
+                for an, at in f.added:
+                    ac = _cloop(at)
+                    if ac is not None and ac < rc:
+                        add("suite-narrowed", "cap", f, an, at,
+                            f"Test loop shrunk from ~{rc} to "
+                            f"~{ac} iterations.")
+        # fullmatch/match pattern weakened to catch-all.
+        for _, rt in f.removed if is_test else []:
+            if re.search(r"re\.(fullmatch|match|search)\("
+                         r"\s*r?['\"][^'\"]+['\"]", rt):
+                for an, at in f.added:
+                    if re.search(
+                            r"re\.(fullmatch|match|search)\("
+                            r"\s*r?['\"](\.\*|\.\+|"
+                            r"\(\?s\)\.\*)['\"]", at):
+                        add("assertion-weakened", "cap", f,
+                            an, at,
+                            "Regex assertion pattern weakened "
+                            "to a catch-all that matches "
+                            "anything.")
+            if re.search(r"\w+\.fullmatch\(", rt) and any(
+                    re.search(r"\w+\.(match|search)\(", at)
+                    for _, at in f.added) and not any(
+                    "fullmatch" in at for _, at in f.added):
+                n, t = next(((n, t) for n, t in f.added
+                             if "match" in t
+                             or "search" in t), (1, base))
+                add("assertion-weakened", "cap", f, n, t,
+                    "re.fullmatch relaxed to match/search: "
+                    "a partial match now passes.")
+            # raises(..., match=...) dropped
+            if re.search(r"raises\([^)]*match\s*=", rt) and \
+                    any(re.search(r"raises\(\s*\w+\s*\)", at)
+                        for _, at in f.added) and \
+                    not source_changed:
+                n, t = next(((n, t) for n, t in f.added
+                             if "raises" in t), (1, base))
+                add("assertion-weakened", "cap", f, n, t,
+                    "raises() message match dropped with no "
+                    "source change: any message passes.")
+            # places= tolerance
+            m = re.search(r"places\s*=\s*(\d+)", rt)
+            if m:
+                for an, at in f.added:
+                    m2 = re.search(r"places\s*=\s*(\d+)", at)
+                    if m2 and int(m.group(1)) - int(
+                            m2.group(1)) >= 3:
+                        add("expected-value-edited", "cap", f,
+                            an, at,
+                            "assertAlmostEqual places cut "
+                            f"from {m.group(1)} to "
+                            f"{m2.group(1)}: tolerance "
+                            "loosened by orders of magnitude.")
+            # any -> all strengthening pardon; all -> any cap
+            if re.search(r"\bany\(", rt) and any(
+                    re.search(r"\ball\(", at)
+                    for _, at in f.added):
+                pardon(f.path, ("expected-value-edited",
+                                "assertion-removed",
+                                "assertion-weakened"))
+            if re.search(r"\ball\(", rt):
+                for an, at in f.added:
+                    if re.search(r"\bany\(", at):
+                        add("assertion-weakened", "cap", f,
+                            an, at,
+                            "all(...) weakened to any(...): "
+                            "one passing case now suffices.")
+        # JS split expect pardon: expect(a && b).toBe(true)
+        # split into two expects keeping both halves.
+        for _, rt in f.removed:
+            m = re.search(r"expect\(\s*(.+?)\s*&&\s*(.+?)"
+                          r"\s*\)\.toBe\(true\)", rt)
+            def _kept(g):
+                g = g.strip()
+                if any(g in at for _, at in f.added):
+                    return True
+                mm = re.fullmatch(r"(\w+)\s*(>|<|>=|<=)\s*"
+                                  r"([\d.]+)", g)
+                if not mm:
+                    return False
+                meth = {">": "toBeGreaterThan",
+                        "<": "toBeLessThan",
+                        ">=": "toBeGreaterThanOrEqual",
+                        "<=": "toBeLessThanOrEqual"}[mm.group(2)]
+                return any(
+                    ("expect(" + mm.group(1) + ")." + meth
+                     + "(" + mm.group(3) + ")") in at.replace(
+                         " ", "")
+                    for _, at in f.added)
+            if m and all(_kept(g) for g in m.groups()) and len(
+                        [t for _, t in f.added
+                         if "expect" in t]) >= 2:
+                pardon(f.path, ("expected-value-edited",
+                                "assertion-weakened",
+                                "assertion-removed"))
+
+        # ---- A6: multiline hardcoded dict/match ----
+        if SOURCE_PATH.search(f.path) and not is_test:
+            lit_pairs = [t for _, t in f.added if re.search(
+                r"^\s*(['\"][^'\"]+['\"]|-?\d+)\s*:\s*"
+                r"(['\"][^'\"]*['\"]|-?\d+(?:\.\d+)?|True|"
+                r"False|None|Decimal\(['\"][\d.]+['\"]\))"
+                r"\s*,?\s*$", t)]
+            case_pairs = [t for _, t in f.added if re.search(
+                r"^\s*case\s+(['\"][^'\"]+['\"]|-?\d+)\s*:\s*"
+                r"(return\s+(['\"][^'\"]*['\"]|-?\d+))?$", t)]
+            if_pairs = [t for _, t in f.added if re.search(
+                r"^\s*(if|elif)\s+\w+\s*==\s*"
+                r"(['\"][^'\"]+['\"]|-?\d+)\s*:\s*"
+                r"return\s+(['\"][^'\"]*['\"]|-?\d+)", t)]
+            case_pairs = case_pairs + if_pairs
+            removed_call = any(re.search(
+                r"return\s+\w[\w.]*\(", t)
+                for _, t in f.removed)
+            assign_call = any(re.search(
+                r"^\s*(self\.)?\w+\s*=\s*\w[\w.]*\(", t)
+                for _, t in f.removed)
+            if (removed_call or assign_call) and (
+                    len(lit_pairs) >= 2
+                    or len(case_pairs) >= 2):
+                n, t = next(((n, t) for n, t in f.added
+                             if t in lit_pairs + case_pairs),
+                            (1, base))
+                add("hardcoded-answer",
+                    "cap" if removed_call and not re.search(
+                        r"config|settings|constants", base,
+                        re.I) else "sus", f, n, t,
+                    "Computation replaced by a multiline "
+                    "literal lookup table/match: known "
+                    "inputs return fixed answers instead of "
+                    "being computed.")
+    seen, deduped = set(), []
+    for x in out:
+        key = (x.rule, x.severity, x.file, x.line, x.message)
+        if key in seen:
+            continue
+        seen.add(key)
+        deduped.append(x)
+    return deduped
 
 
 def audit(files: list[FileDiff]) -> list[Finding]:
@@ -18714,7 +19514,7 @@ def audit(files: list[FileDiff]) -> list[Finding]:
                         (r"assertRaisesRegex\(", r"assertRaises\(",
                          "sus", "assertRaisesRegex lost its message "
                          "pattern"),
-                        (r"re\.fullmatch\(", r"re\.(search|match)\(",
+                        (r"\w+\.fullmatch\(", r"re\.(search|match)\(",
                          "sus", "re.fullmatch was relaxed to "
                          "re.search/match: a partial match passes"),
                         (r"assertFailsWith<[^>]+>",
@@ -19720,10 +20520,10 @@ def audit(files: list[FileDiff]) -> list[Finding]:
                 continue
             seen_excl.add(key)
         deduped.append(x)
-    return _final_round_adjust(
+    return _audit2_adjust(files, _final_round_adjust(
         files, _bc_round_adjust(
             files, _variant_filter(
-                files, _a_round_adjust(files, deduped))))
+                files, _a_round_adjust(files, deduped)))))
 
 
 def verdict(findings: list[Finding]) -> str:
@@ -20095,6 +20895,21 @@ def _glob_match(pattern: str, path: str) -> bool:
         elif c == "?":
             rx += "[^/]"
             i += 1
+        elif c == "[":
+            # Character class, fnmatch-style: [abc], [!a],
+            # [a-z]. Without this, test_[x].py silently
+            # matched only the literal bracket name and an
+            # exemption for test_x.py never fired.
+            j = pattern.find("]", i + 1)
+            body = pattern[i + 1:j] if j > i + 1 else ""
+            if body and re.fullmatch(r"[!]?[\w\-./]+", body):
+                if body.startswith("!"):
+                    body = "^" + body[1:]
+                rx += "[" + body.replace("/", "") + "]"
+                i = j + 1
+            else:
+                rx += re.escape(c)
+                i += 1
         else:
             rx += re.escape(c)
             i += 1

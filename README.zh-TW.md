@@ -29,5 +29,15 @@ Markdown、`--plain`（純 ASCII）、JSON、SARIF 2.1.0；
 [README.md](README.md)。被標記的改動可能是故意的——在 PR 裡
 說明即可；沉默才是唯一的破綻。
 
-
-PYTEST_ADDOPTS, SKIP_VALIDATION/BYPASS_VALIDATION, severity floor, ignore-unfixed, snapshot assertion deleted, parametrize range shrink, scanner severity/exit-code, cargo rustflags cap-lints
+判定方式舉例：`assert a and b` 改成 `assert a or b`
+（Java/Go/Rust/C#/Kotlin/PHP 的 `&&`→`||` 同樣）是 CAP，
+拆成兩行 assert 或交換順序則乾淨；snapshot 斷言或檔案
+被刪除是 CAP，只更新內容而無 source 變更為 SUS；
+parametrize／迴圈 `range` 縮小使案例變少是 CAP，放大
+乾淨；coverage `source` 縮小或排除範圍蓋到 source 樹
+是 CAP，排除 tests/fixtures 乾淨；scanner `exit-code: 0`
+使 findings 永遠無法讓 CI 失敗是 CAP，severity 只剩
+CRITICAL 或 `ignore-unfixed` 為 SUS；`PYTEST_ADDOPTS`
+帶 `--ignore`/`--deselect` 縮小收集是 CAP，只帶 `-ra`
+等報告選項乾淨；`SKIP_VALIDATION` 類環境開關被受測
+程式讀取為 SUS。完整規則表與嚴重度裁決見英文 README。

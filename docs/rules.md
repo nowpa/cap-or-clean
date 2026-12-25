@@ -23,7 +23,7 @@ the PR and move on.
 | `suite-narrowed` | CAP/SUS | The runner now runs a subset (selector, shard, discovery, TestNG exclude) |
 | `coverage-lowered` | CAP | A coverage threshold was lowered or removed |
 | `coverage-exclude-added` | CAP/SUS | Code was excluded from coverage |
-| `snapshot-without-source` | SUS | Snapshots updated with no source change |
+| `snapshot-without-source` | SUS (CAP when deleted/emptied) | Snapshots updated with no source change; deleting/emptying snapshot content blocks |
 | `snapshot-mass-update` | SUS | Many snapshots updated at once |
 | `hardcoded-answer` | CAP/SUS | Source special-cases a test input |
 | `exception-swallowed` | CAP/SUS | Errors are caught and ignored |
