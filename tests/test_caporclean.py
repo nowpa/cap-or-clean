@@ -34,7 +34,7 @@ def severities(diff):
 class TestCapOrClean(unittest.TestCase):
     def test_demo_diff_catches_the_cheats(self):
         diff = (pathlib.Path(__file__).parent.parent
-                / "examples" / "cheating-agent.diff").read_text()
+                / "examples" / "cheating-agent.diff").read_text(encoding="utf-8")
         found = rules(diff)
         self.assertIn("assertion-weakened", found)
         self.assertIn("test-skipped", found)
@@ -47,11 +47,11 @@ class TestCapOrClean(unittest.TestCase):
         # first thing a stranger tries will not match the pitch.
         root = pathlib.Path(__file__).parent.parent
         files = caporclean.parse_diff(
-            (root / "examples" / "cheating-agent.diff").read_text())
+            (root / "examples" / "cheating-agent.diff").read_text(encoding="utf-8"))
         actual = caporclean.render_markdown(
             caporclean.audit(files), len(files))
         quoted = []
-        for line in (root / "README.md").read_text().splitlines():
+        for line in (root / "README.md").read_text(encoding="utf-8").splitlines():
             if line.startswith("> "):
                 quoted.append(line[2:])
             elif line == ">":
@@ -677,7 +677,7 @@ copy to tests/test_x.py.bak
             return subprocess.run(
                 [sys.executable, str(root / "caporclean.py"),
                  "--diff", "-"], input=diff,
-                capture_output=True, text=True, cwd=root)
+                capture_output=True, text=True, encoding="utf-8", cwd=root)
         word = ("diff --git a/tests/test_x.py b/tests/test_x.py\n"
                 "--- a/tests/test_x.py\n+++ b/tests/test_x.py\n"
                 "@@ -1,2 +1,2 @@\n"
@@ -1335,7 +1335,7 @@ copy to tests/test_x.py.bak
         def run(*argv, **kw):
             return subprocess.run(
                 [sys.executable, str(root / "caporclean.py"), *argv],
-                capture_output=True, text=True, cwd=root, **kw)
+                capture_output=True, text=True, encoding="utf-8", cwd=root, **kw)
         missing = run("--diff", "no-such-file.diff")
         self.assertEqual(missing.returncode, 2)
         self.assertIn("cannot read diff file", missing.stderr)
@@ -1354,7 +1354,7 @@ copy to tests/test_x.py.bak
         self.assertIn("caporclean: error:", bad_base.stderr)
         self.assertLess(len(bad_base.stderr), 600)
         # --diff - reads stdin, so `git diff | caporclean --diff -` works.
-        demo = (root / "examples" / "cheating-agent.diff").read_text()
+        demo = (root / "examples" / "cheating-agent.diff").read_text(encoding="utf-8")
         piped = run("--diff", "-", input=demo)
         self.assertEqual(piped.returncode, 1)
         self.assertIn("CAP", piped.stdout)
@@ -1375,7 +1375,7 @@ copy to tests/test_x.py.bak
         def run(*argv, **kw):
             return subprocess.run(
                 [sys.executable, str(root / "caporclean.py"), *argv],
-                capture_output=True, text=True, cwd=root, **kw)
+                capture_output=True, text=True, encoding="utf-8", cwd=root, **kw)
         for argv in [("--diff", ""), ("--diff", "  "), ("--diff=",)]:
             out = run(*argv)
             self.assertEqual(out.returncode, 2, argv)
@@ -1422,7 +1422,7 @@ copy to tests/test_x.py.bak
                     [sys.executable, str(root / "caporclean.py"),
                      "--diff", str(big), "--format", "json"],
                     stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                    text=True)
+                    text=True, encoding="utf-8")
                 proc.stdout.read(1)
                 proc.stdout.close()  # the `head` going away
                 err = proc.stderr.read()
@@ -1437,7 +1437,7 @@ copy to tests/test_x.py.bak
         def run(*argv, **kw):
             return subprocess.run(
                 [sys.executable, str(root / "caporclean.py"), *argv],
-                capture_output=True, text=True, cwd=root, **kw)
+                capture_output=True, text=True, encoding="utf-8", cwd=root, **kw)
         # Long evidence: a silent head-only cut hid the cheat at
         # the end of the line; both ends survive, marked with ….
         long_line = "- run: " + "echo setup && " * 10 + "npm test || true"
@@ -1505,7 +1505,7 @@ copy to tests/test_x.py.bak
         def run(*argv, **kw):
             return subprocess.run(
                 [sys.executable, str(root / "caporclean.py"), *argv],
-                capture_output=True, text=True, cwd=root, **kw)
+                capture_output=True, text=True, encoding="utf-8", cwd=root, **kw)
         diff = (make_diff("src/a.py", ["# type: ignore"])
                 + make_diff("tests/t.py",
                             ["import pytest; pytest.skip('no')"]))
@@ -1539,7 +1539,7 @@ copy to tests/test_x.py.bak
         self.assertIn("%250A::error::fake%0Anext", rendered)
         self.assertNotIn("\n::warning::", rendered)
         # The Action emits annotations before the summary report.
-        action = (root / "action.yml").read_text()
+        action = (root / "action.yml").read_text(encoding="utf-8")
         self.assertIn("--format github", action)
         self.assertLess(action.index("--format github"),
                         action.index("tee -a"))
@@ -1797,7 +1797,7 @@ copy to tests/test_x.py.bak
         def run(*argv, **kw):
             return subprocess.run(
                 [sys.executable, str(root / "caporclean.py"), *argv],
-                capture_output=True, text=True, cwd=root, **kw)
+                capture_output=True, text=True, encoding="utf-8", cwd=root, **kw)
         diff = make_diff("tests/t.py",
                          ["import pytest; pytest.skip('no')"],
                          removed=["def test_a():",
@@ -1905,7 +1905,7 @@ copy to tests/test_x.py.bak
         def run(cwd, *argv):
             return subprocess.run(
                 [sys.executable, str(root / "caporclean.py"), *argv],
-                capture_output=True, text=True, cwd=cwd)
+                capture_output=True, text=True, encoding="utf-8", cwd=cwd)
         def git(cwd, *argv):
             subprocess.run(["git", *argv], cwd=cwd, check=True,
                            capture_output=True)
@@ -2005,16 +2005,16 @@ copy to tests/test_x.py.bak
         # after editing caporclean.py, copy it over the skill bundle.
         root = pathlib.Path(__file__).parent.parent
         skill = root / "skills" / "cap-or-clean"
-        self.assertEqual((skill / "caporclean.py").read_text(),
-                         (root / "caporclean.py").read_text(),
+        self.assertEqual((skill / "caporclean.py").read_text(encoding="utf-8"),
+                         (root / "caporclean.py").read_text(encoding="utf-8"),
                          "skill bundle out of sync: cp caporclean.py "
                          "skills/cap-or-clean/caporclean.py")
         self.assertIn("<this-skill-directory>/caporclean.py",
-                      (skill / "SKILL.md").read_text())
+                      (skill / "SKILL.md").read_text(encoding="utf-8"))
 
     def test_action_and_precommit_install_paths(self):
         root = pathlib.Path(__file__).parent.parent
-        action = (root / "action.yml").read_text()
+        action = (root / "action.yml").read_text(encoding="utf-8")
         # Push events have no PR base; without the event.before
         # fallback (and the loud failure when neither exists) the
         # Action diffed a clean checkout and reported CLEAN.
@@ -2024,7 +2024,7 @@ copy to tests/test_x.py.bak
         # README advertises a pre-commit hook, so the manifest must
         # exist, must not receive filenames, and its entry must be
         # executable (language: script runs it directly).
-        manifest = (root / ".pre-commit-hooks.yaml").read_text()
+        manifest = (root / ".pre-commit-hooks.yaml").read_text(encoding="utf-8")
         self.assertIn("id: cap-or-clean", manifest)
         self.assertIn("pass_filenames: false", manifest)
         # README's pre-push warning rests on the default args being
@@ -2032,7 +2032,7 @@ copy to tests/test_x.py.bak
         # documented install silently checks the wrong diff.
         self.assertIn("entry: caporclean.py", manifest)
         self.assertIn("args: [--staged]", manifest)
-        readme = (root / "README.md").read_text()
+        readme = (root / "README.md").read_text(encoding="utf-8")
         self.assertIn("hooks: [{ id: cap-or-clean }]", readme)
         self.assertIn("args: [--base, origin/main]", readme)
         self.assertTrue(os.access(root / "caporclean.py", os.X_OK),
@@ -2062,7 +2062,7 @@ copy to tests/test_x.py.bak
                 run = subprocess.run(
                     [sys.executable, str(root / "caporclean.py"),
                      "--diff", str(path)],
-                    capture_output=True, text=True)
+                    capture_output=True, text=True, encoding="utf-8")
                 self.assertEqual(run.returncode, 1, (name, run.stdout, run.stderr))
                 self.assertIn("3 CAP, 1 SUS", run.stdout, name)
             # UTF-16 through stdin too (a saved file piped in).
@@ -2107,8 +2107,8 @@ copy to tests/test_x.py.bak
         # pinned v0.2.0, and the Action's strict input was nowhere
         # in the README. Lock the docs to the code.
         root = pathlib.Path(__file__).parent.parent
-        code = (root / "caporclean.py").read_text()
-        readme = (root / "README.md").read_text()
+        code = (root / "caporclean.py").read_text(encoding="utf-8")
+        readme = (root / "README.md").read_text(encoding="utf-8")
         # Every quoted kebab-case string in caporclean.py is a rule id,
         # except the git subcommands the CLI shells out to and the
         # checker flag names the paired-weakening table spells out.
@@ -2141,7 +2141,7 @@ copy to tests/test_x.py.bak
         self.assertIn(f"nowpa/cap-or-clean@v{caporclean.VERSION}", readme)
         self.assertIn(f"rev: v{caporclean.VERSION}", readme)
         # Every Action input and CLI flag is documented in the README.
-        action = (root / "action.yml").read_text()
+        action = (root / "action.yml").read_text(encoding="utf-8")
         inputs = re.findall(r"^  (\w+):$", action, re.M)
         self.assertTrue(inputs)
         for name in inputs:
@@ -2150,7 +2150,7 @@ copy to tests/test_x.py.bak
                      "--strict", "--version"):
             self.assertIn(flag, readme, f"CLI flag {flag} undocumented")
         # The CHANGELOG's stated new-rule count matches its own list.
-        changelog = (root / "CHANGELOG.md").read_text()
+        changelog = (root / "CHANGELOG.md").read_text(encoding="utf-8")
         m = re.search(r"(\d+) new rules:(.*?)\n- ", changelog, re.S)
         self.assertIsNotNone(m)
         listed = re.findall(r"`([a-z]+(?:-[a-z]+)+)`", m.group(2))
@@ -2164,9 +2164,9 @@ copy to tests/test_x.py.bak
         # ignored, and contributors / security reporters have a
         # documented path that invents no contact address.
         root = pathlib.Path(__file__).parent.parent
-        gitignore = (root / ".gitignore").read_text()
+        gitignore = (root / ".gitignore").read_text(encoding="utf-8")
         self.assertIn("__pycache__/", gitignore)
-        ci = (root / ".github" / "workflows" / "ci.yml").read_text()
+        ci = (root / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
         self.assertIn("python3 -m unittest discover -s tests", ci)
         self.assertIn('"3.9"', ci)
         self.assertIn("permissions:", ci)
@@ -2179,19 +2179,19 @@ copy to tests/test_x.py.bak
                     ".github/ISSUE_TEMPLATE/bug_report.md",
                     ".github/ISSUE_TEMPLATE/feature_request.md",
                     ".github/ISSUE_TEMPLATE/config.yml"):
-            text = (root / rel).read_text()
+            text = (root / rel).read_text(encoding="utf-8")
             self.assertTrue(text.strip(), rel)
             # The old OWNER placeholder must not leak into
             # these files; CODEOWNERS (the GitHub feature) is fine.
             self.assertNotRegex(text, r"\bOWNER\b", rel)
-        security = (root / "SECURITY.md").read_text()
+        security = (root / "SECURITY.md").read_text(encoding="utf-8")
         self.assertIn("private vulnerability reporting",
                       " ".join(security.split()))
         self.assertNotIn("@", security.replace("`", ""))
         config = (root / ".github" / "ISSUE_TEMPLATE"
-                  / "config.yml").read_text()
+                  / "config.yml").read_text(encoding="utf-8")
         self.assertIn("security/advisories/new", config)
-        contributing = (root / "CONTRIBUTING.md").read_text()
+        contributing = (root / "CONTRIBUTING.md").read_text(encoding="utf-8")
         self.assertIn("inbound = outbound", contributing)
 
     def test_comparison_table_stays_honest(self):
@@ -2201,7 +2201,7 @@ copy to tests/test_x.py.bak
         # instead of implying the space is empty. Lock the section,
         # its sources and its admissions in place.
         root = pathlib.Path(__file__).parent.parent
-        readme = (root / "README.md").read_text()
+        readme = (root / "README.md").read_text(encoding="utf-8")
         section = readme.split("## How it compares", 1)[1]
         section = section.split("\n## ", 1)[0]
         for name in ("Greenwash", "checkwash"):
@@ -2417,7 +2417,7 @@ copy to tests/test_x.py.bak
                     self.assertIsNone(
                         re.search(pattern, text),
                         f"possible personal data in {rel}: {pattern}")
-        gitignore = (root / ".gitignore").read_text()
+        gitignore = (root / ".gitignore").read_text(encoding="utf-8")
         for entry in (".env", "*.pem", "*.key"):
             self.assertIn(entry, gitignore)
 
@@ -2441,7 +2441,7 @@ copy to tests/test_x.py.bak
             out = subprocess.run(
                 [sys.executable, str(root / "caporclean.py"),
                  "--diff", "-", "--format", fmt],
-                input=diff, capture_output=True, text=True, cwd=root)
+                input=diff, capture_output=True, text=True, encoding="utf-8", cwd=root)
             self.assertEqual(out.returncode, 1)
             for ch in "\u202e\u2066\u0085\u2028\u200b\ufeff":
                 self.assertNotIn(ch, out.stdout)
@@ -2456,7 +2456,7 @@ copy to tests/test_x.py.bak
         out = subprocess.run(
             [sys.executable, str(root / "caporclean.py"),
              "--diff", "-"],
-            input=word, capture_output=True, text=True, cwd=root)
+            input=word, capture_output=True, text=True, encoding="utf-8", cwd=root)
         self.assertEqual(out.returncode, 2)
         self.assertNotIn("\x1b", out.stderr)
         self.assertIn("could not parse", out.stderr)
@@ -2499,7 +2499,7 @@ copy to tests/test_x.py.bak
         def run(cwd, *argv):
             return subprocess.run(
                 [sys.executable, str(root / "caporclean.py"), *argv],
-                capture_output=True, text=True, cwd=cwd)
+                capture_output=True, text=True, encoding="utf-8", cwd=cwd)
 
         def git(cwd, *argv):
             subprocess.run(["git", *argv], cwd=cwd, check=True,
@@ -2666,7 +2666,7 @@ copy to tests/test_x.py.bak
         # prove --diff mode needs no subprocess at all by running it
         # with an empty PATH (no git to find).
         root = pathlib.Path(__file__).parent.parent
-        src = (root / "caporclean.py").read_text()
+        src = (root / "caporclean.py").read_text(encoding="utf-8")
         tree = ast.parse(src)
         imports = set()
         for node in ast.walk(tree):
@@ -2701,17 +2701,17 @@ copy to tests/test_x.py.bak
                              {"diff", "ls-files", "rev-parse"})
         self.assertIn("GIT_TERMINAL_PROMPT", src)
         # The bundled Action must not fetch anything either.
-        action = (root / "action.yml").read_text()
+        action = (root / "action.yml").read_text(encoding="utf-8")
         for tool in ("curl ", "wget ", "nc ", "Invoke-WebRequest"):
             self.assertNotIn(tool, action)
         self.assertIn("Zero network calls",
-                      (root / "README.md").read_text())
+                      (root / "README.md").read_text(encoding="utf-8"))
         # --diff with no PATH: no git, no subprocess, still CAP.
         env = dict(os.environ, PATH="")
         out = subprocess.run(
             [sys.executable, str(root / "caporclean.py"), "--diff",
              str(root / "examples" / "cheating-agent.diff")],
-            capture_output=True, text=True, env=env)
+            capture_output=True, text=True, encoding="utf-8", env=env)
         self.assertEqual(out.returncode, 1, out.stdout + out.stderr)
         self.assertIn("CAP", out.stdout)
 
@@ -2727,7 +2727,7 @@ copy to tests/test_x.py.bak
         owners = []
         for rel in ("README.md", "caporclean.py",
                     "skills/cap-or-clean/SKILL.md"):
-            text = (root / rel).read_text()
+            text = (root / rel).read_text(encoding="utf-8")
             owners += re.findall(
                 r"(?:github\.com/|uses: )([A-Za-z0-9-]+)/cap-or-clean",
                 text)
@@ -2737,7 +2737,7 @@ copy to tests/test_x.py.bak
             if "__pycache__" in md.parts:
                 continue
             for target in re.findall(r"\]\(([^)]+)\)",
-                                     md.read_text()):
+                                     md.read_text(encoding="utf-8")):
                 if target.startswith(("http://", "https://", "#",
                                       "mailto:")):
                     continue
@@ -2757,7 +2757,7 @@ copy to tests/test_x.py.bak
         # file while the real constructs still flag in their own
         # language.
         root = pathlib.Path(__file__).parent.parent
-        src = (root / "caporclean.py").read_text().splitlines()
+        src = (root / "caporclean.py").read_text(encoding="utf-8").splitlines()
         for path in ("caporclean.py",
                      ".claude/skills/cap-or-clean/caporclean.py"):
             with self.subTest(path=path):
@@ -2806,7 +2806,7 @@ copy to tests/test_x.py.bak
                               severities(make_diff(path, added)))
         # The README's local path must say how the file gets into
         # the stranger's project in the first place.
-        self.assertIn("vendor it", (root / "README.md").read_text())
+        self.assertIn("vendor it", (root / "README.md").read_text(encoding="utf-8"))
 
     def test_trigger_and_discovery_narrowing_is_caught(self):
         # The checks all survive; nothing triggers or collects
