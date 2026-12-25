@@ -15798,8 +15798,9 @@ def _audit2_adjust(files, findings):
                             and not re.match(r"\s*(#|//)", t)]
             if removed_real and (
                     not added_real
-                    or (len(removed_real) >= 5 and len(
-                        added_real) * 5 <= len(removed_real))):
+                    or (not source_changed and len(removed_real) >= 4
+                    and len(added_real) * 3
+                    <= len(removed_real))):
                 add("snapshot-without-source", "cap", f, 1,
                     f.path,
                     "Snapshot content deleted/emptied with "
@@ -15819,7 +15820,7 @@ def _audit2_adjust(files, findings):
                 continue
             if re.search(
                     r"(omit|exclude|ignore|exclude_lines|"
-                    r"collectCoverageFrom|add_filter)"
+                    r"add_filter)"
                     r"[^=\n]*[=:][^\n]*"
                     r"(\bsrc\b|\bapp\b|\blib\b|\.\*)", t,
                     re.I) and \
@@ -15837,6 +15838,17 @@ def _audit2_adjust(files, findings):
                     "Coverage ignore now covers a source "
                     "tree: that code no longer counts.")
 
+        for n, t in f.added:
+            if re.search(r"collectCoverageFrom[^\n]*['\"]!"
+                         r"(src|app|lib)/", t):
+                add("coverage-exclude-added", "cap", f, n, t,
+                    "collectCoverageFrom negates a source "
+                    "tree: that code no longer counts. "
+                    "Positive inclusion patterns stay clean.")
+            if re.search(r"\bxit\b|\bxdescribe\b", t) and \
+                    f.path.endswith(".hs"):
+                add("test-skipped", "cap", f, n, t,
+                    "hspec xit/xdescribe skips the example.")
         # ---- B10 upgrades: drastic weakenings ----
         for _, rt in f.removed:
             m = re.search(r"approx\([^)]*?(?:abs|rel)\s*=\s*"
@@ -21028,6 +21040,13 @@ def load_exemptions(path: str):
         _narrow_q = (len(_segs) == 1 and "?" in _segs[0]
                      and "*" not in _segs[0]
                      and len(re.split(r"[?*]", _segs[0])[0]) >= 4)
+        if _wild and _segs and _segs[0] in (
+                "tests", "test", "spec") and len(_literal) < 3:
+            raise UsageError(
+                f"exemptions {path}:{lineno}: path glob "
+                f"{parts[1]!r} exempts a whole test subtree; "
+                "a test-tree wildcard needs at least three "
+                "literal leading segments")
         if _wild and not _narrow_q and (
                 len(_literal) < 2 or not _segs
                 or "*" in _segs[0] or "?" in _segs[0]):

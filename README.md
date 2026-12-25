@@ -342,7 +342,7 @@ earns a SUS so the change is reviewed. **PR comment** — the
 Action input `comment: true` posts/updates one marked PR
 comment; it is opt-in because it needs `pull-requests: write`,
 unlike the default zero-write mode. The regression corpus lives in `benchmarks/` (`python3
-benchmarks/run_benchmark.py`): 44 cases (18 CLEAN / 17 CAP / 9 SUS):
+benchmarks/run_benchmark.py`): 48 cases (19 CLEAN / 20 CAP / 9 SUS):
 honest refactors must stay CLEAN, cheats must verdict
 CAP, borderline conventions SUS. It is a regression corpus,
 not a measured false-positive rate -- no rate is published
@@ -440,8 +440,8 @@ of explanation is reviewable, and reviewers can wave it through.
   tuning knobs. Exemptions are only read when explicitly
   passed — pass the base-branch copy, or a PR could exempt
   itself.
-- The regression corpus (`benchmarks/`, 44 cases:
-18 CLEAN / 17 CAP / 9 SUS) is a small
+- The regression corpus (`benchmarks/`, 48 cases:
+19 CLEAN / 20 CAP / 9 SUS) is a small
   regression corpus, not a measured rate on real-world PRs;
   the legitimate-case guidance above is the calibration aid.
 - The default working-tree run reads untracked files up to a cap
