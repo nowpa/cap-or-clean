@@ -1,5 +1,7 @@
 # 🧢 CapOrClean
 
+[![CI](https://github.com/nowpa/cap-or-clean/actions/workflows/ci.yml/badge.svg)](https://github.com/nowpa/cap-or-clean/actions/workflows/ci.yml)
+
 **Your agent says all tests pass. Did it fix the code, or the tests?**
 
 CapOrClean checks the checks. It reads a diff and catches the ways a
