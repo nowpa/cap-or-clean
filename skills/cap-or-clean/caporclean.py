@@ -15977,6 +15977,8 @@ def _audit2_adjust(files, findings):
                 add("checker-silenced", "sus", f, n, t,
                     "Semgrep rule severity downgraded from "
                     "ERROR.")
+        if re.search(r"cov-fail-under=\$\{\{", atext):
+            pardon(f.path, ("coverage-lowered",))
         # ---- B10 upgrades: drastic weakenings ----
         for _, rt in f.removed:
             m = re.search(r"approx\([^)]*?(?:abs|rel)\s*=\s*"
