@@ -78,6 +78,10 @@ jobs:
           echo "hook exit: $code"
           test $code -eq 1
           echo "$out" | grep -q CAP
+          # Positive polarity: a clean staged change must pass.
+          printf 'def test_x():\n    assert total() == 42\n' > tests/test_smoke.py
+          git add tests/test_smoke.py
+          pre-commit try-repo . cap-or-clean --all-files
 
   action-negative:
     timeout-minutes: 10

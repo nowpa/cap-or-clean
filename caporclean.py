@@ -8971,6 +8971,8 @@ def audit(files: list[FileDiff]) -> list[Finding]:
                 def _vals(lines):
                     out = []
                     for _, t in lines:
+                        if key not in t or "[" not in t:
+                            continue
                         mm = re.match(
                             r"\s*" + key + r"\s*:\s*\[([^\]]*)\]",
                             t)
@@ -9137,7 +9139,9 @@ def audit(files: list[FileDiff]) -> list[Finding]:
                     r"\s*[A-Z_]\w*\s*[:=]\s*['\"]?"
                     r"((?:pytest|jest|vitest|mocha|rspec|phpunit)"
                     r"\b[^'\"]*)", t)
-                if _em and any("$" in a for _, a in f.added):
+                if _em and any(
+                        re.search(r"run:\s*\$\{?\w", a)
+                        for _, a in f.added):
                     added_keywords |= _check_keywords(_em.group(1))
             for _, t in f.added:
                 if "compose" not in t:
