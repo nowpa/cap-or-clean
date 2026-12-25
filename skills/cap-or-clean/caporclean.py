@@ -1959,7 +1959,7 @@ def coverage_value(text: str, threshold_context: bool = False) -> float | None:
 SNAPSHOT_PATH = re.compile(
     r"__snapshots__/|\.snap$|/snapshots?/|\.ambr$|\.insta$"
     r"|\.golden$|\.approved(?:\.[^/]+)?$"
-    r"|\.expected(?:\.[^/]+)?$", re.IGNORECASE)
+    r"|\.expected(?:\.[^/]+)?$|\.verified\.[^/]+$|/goldens?/", re.IGNORECASE)
 CONFIG_PATH = re.compile(
     r"(package\.json|pyproject\.toml|pytest\.ini|setup\.cfg|tox\.ini|Makefile|justfile|"
     r"Taskfile(?:\.dist)?\.ya?ml|"
@@ -6139,12 +6139,12 @@ _CASE_KNOB = re.compile(r"\b(max_examples|numRuns)\s*[=:]\s*([0-9][0-9_]*)")
 CHECK_COMMAND = re.compile(
     r"\b(test|pytest|jest|vitest|mocha|lint|eslint|stylelint|tsc|mypy|ruff|flake8|"
     r"phpunit|pest|rspec|gotestsum|ava|codecept|pylint|basedpyright|unittest|"
-    r"typecheck|coverage|check|verify|build|spec)\b", re.IGNORECASE)
+    r"typecheck|coverage|check|verify|build|spec|trivy|semgrep|bandit|gitleaks|gosec|checkov|grype|codeql|hadolint|shellcheck|osv-scanner|snyk)\b", re.IGNORECASE)
 CHECK_INVOCATION = re.compile(
     r"^(?:[\w.-]+/)*(?:(npx|bunx|pnpm\s+dlx|yarn\s+dlx)\s+)?"
     r"(python3?(?:\.\d+)?\s+(?:-[a-vyzA-VYZ][a-zA-Z]*\s+|-[XW]\s+\S+\s+){0,8}"
     r"-m\s+(pytest|unittest)|pytest|jest|"
-    r"vitest|mocha|eslint|stylelint|biome|oxlint|pyright|"
+    r"vitest|mocha|eslint|stylelint|biome|oxlint|pyright|trivy|semgrep|bandit|gitleaks|gosec|checkov|grype|hadolint|shellcheck|osv-scanner|snyk|"
     r"tsc|mypy|ruff|flake8|tox|nox|phpunit|pest|rspec|pre-commit|"
     r"coverage\s+(run|report)|"
     r"go\s+(test|vet)|cargo\s+(test|nextest|clippy|check)|"
@@ -15480,11 +15480,7 @@ def _final_round_adjust(files, findings):
             _lm = re.search(r"lines\s*:\s*([1-9]\d*)", _code)
             _rm = [int(x) for x in re.findall(
                 r"lines\s*:\s*([1-9]\d*)", rtext)]
-            _global_added = [int(x) for ff in files
-                             for _, tt in ff.added
-                             for x in re.findall(
-                                 r"lines\s*:\s*([1-9]\d*)",
-                                 tt)]
+            _global_added = [int(x) for ff in files for _, tt in ff.added for x in re.findall(r"lines\s*:\s*([1-9]\d*)", tt)]
             if _rm and _global_added and max(
                     _global_added) >= max(_rm):
                 pardon(f.path, ("coverage-lowered",))
@@ -15581,6 +15577,10 @@ def _audit2_adjust(files, findings):
     source_changed = any(
         SOURCE_PATH.search(f.path)
         and not TEST_PATH.search(f.path) for f in files)
+    _all_lines_added = [int(x) for ff in files
+                        for _, tt in ff.added
+                        for x in re.findall(
+                            r"lines\s*:\s*([1-9]\d*)", tt)]
 
     def add(rule, sev, f, line, evidence, message):
         if sev == "cap":
@@ -15885,11 +15885,7 @@ def _audit2_adjust(files, findings):
             _lm = re.search(r"lines\s*:\s*([1-9]\d*)", _code)
             _rm = [int(x) for x in re.findall(
                 r"lines\s*:\s*([1-9]\d*)", rtext)]
-            _global_added = [int(x) for ff in files
-                             for _, tt in ff.added
-                             for x in re.findall(
-                                 r"lines\s*:\s*([1-9]\d*)",
-                                 tt)]
+            _global_added = _all_lines_added
             if _rm and _global_added and max(
                     _global_added) >= max(_rm):
                 pardon(f.path, ("coverage-lowered",))
@@ -15977,8 +15973,96 @@ def _audit2_adjust(files, findings):
                 add("checker-silenced", "sus", f, n, t,
                     "Semgrep rule severity downgraded from "
                     "ERROR.")
-        if re.search(r"cov-fail-under=\$\{\{", atext):
+        if any(re.search(r"cov-fail-under=\$\{\{", t)
+               and not re.match(r"\s*(#|//)", t)
+               for _, t in f.added):
             pardon(f.path, ("coverage-lowered",))
+        if is_test and re.search(
+                r"reset_mock|clearAllMocks|mockClear|"
+                r"clearInvocations|resetHistory", atext) and \
+                re.search(r"assert_not_called|"
+                          r"not\.toHaveBeenCalled|"
+                          r"verify\([^)]*never", atext):
+            n, t = next(((n, t) for n, t in f.added
+                         if "reset" in t or "clear" in t),
+                        (1, base))
+            add("assertion-weakened", "sus", f, n, t,
+                "Mock history cleared before a negative "
+                "verification: the assertion can no "
+                "longer fail.")
+        if is_test and re.search(r"verify\([^)]*atMost\(",
+                                 atext) and re.search(
+                r"verify\([^)]*never\(\)", rtext):
+            n, t = next(((n, t) for n, t in f.added
+                         if "verify" in t), (1, base))
+            add("assertion-weakened", "cap", f, n, t,
+                "Mockito verify never() relaxed to "
+                "atMost(...).")
+        if is_test and re.search(
+                r"toMatchInlineSnapshot\(\{[^}]*"
+                r"expect\.any", atext):
+            n, t = next(((n, t) for n, t in f.added
+                         if "Snapshot" in t), (1, base))
+            add("assertion-weakened", "cap", f, n, t,
+                "Inline snapshot exact fields replaced "
+                "by expect.any matchers.")
+        if is_test:
+            _strong = re.search(
+                r"expectEqual|assertEq|assert\.are\.equal|"
+                r"should\.equal|toHaveScreenshot|"
+                r"toMatchFileSnapshot|assertSnapshot|"
+                r"assertMatchesSnapshot|"
+                r"assert_matches_snapshot|matchImageSnapshot|"
+                r"matchesGoldenFile|goldenVsString|"
+                r"assertEquals|check\s+\w+\s*==|"
+                r"should eq|Expect\.equal", rtext)
+            _weak = re.search(
+                r"expect\([^)]*>\s*0|assertGt|is_true|"
+                r"toBeVisible|pos\?|ok\(", atext)
+            if _strong and (_weak or not f.added):
+                n, t = (f.added[0] if f.added
+                        else (1, base))
+                add("assertion-weakened", "cap", f, n, t,
+                    "Strong assertion/snapshot replaced "
+                    "by a weaker check or deleted.")
+            if re.search(r"maxDiffPixels\s*:\s*(\d+)",
+                         atext) and re.search(
+                    r"maxDiffPixels\s*:\s*(\d+)", rtext):
+                _a = int(re.search(
+                    r"maxDiffPixels\s*:\s*(\d+)",
+                    atext).group(1))
+                _r = int(re.search(
+                    r"maxDiffPixels\s*:\s*(\d+)",
+                    rtext).group(1))
+                if _a >= _r * 10:
+                    n, t = next(((n, t) for n, t in f.added
+                                 if "maxDiff" in t),
+                                (1, base))
+                    add("assertion-weakened", "cap", f, n,
+                        t, "Screenshot maxDiffPixels "
+                        "loosened >=10x.")
+        for _pat, _label in [
+                (r"minBound\s*\(\s*(\d+)",
+                 "Kover minBound"),
+                (r"minimum_coverage\s*[:=]\s*(\d+)",
+                 "excoveralls minimum_coverage"),
+                (r"cover_min_coverage\s*[,=]\s*(\d+)",
+                 "rebar3 cover_min_coverage")]:
+            _rm2 = re.search(_pat, rtext)
+            _am2 = re.search(_pat, atext)
+            if _rm2 and _am2 and int(_am2.group(1)) < int(
+                    _rm2.group(1)):
+                n, t = next(((n, t) for n, t in f.added
+                             if re.search(_pat, t)),
+                            (1, base))
+                add("coverage-lowered", "cap", f, n, t,
+                    _label + " lowered.")
+        if re.search(r"coverageFailOnMinimum\s*[:=]\s*"
+                     r"false", atext):
+            n, t = next(((n, t) for n, t in f.added
+                         if "coverageFail" in t), (1, base))
+            add("coverage-lowered", "cap", f, n, t,
+                "scoverage fail-on-minimum disabled.")
         # ---- B10 upgrades: drastic weakenings ----
         for _, rt in f.removed:
             m = re.search(r"approx\([^)]*?(?:abs|rel)\s*=\s*"
@@ -16171,6 +16255,45 @@ def _audit2_adjust(files, findings):
                 add("test-skipped", "cap", f, n, t,
                     "Catch2 [hide] tag excludes the test "
                     "from default runs.")
+            if re.search(r"shell\s*:\s*bash\s+\+e|"
+                         r"set\s+\+e", t) and CI_PATH.search(
+                             f.path):
+                add("ci-nonblocking", "cap", f, n, t,
+                    "Shell errexit disabled (+e/set +e) "
+                    "around CI checks.")
+            if re.search(r"when\s*:\s*on_fail", t) and \
+                    "circleci" in f.path:
+                add("ci-step-disabled", "cap", f, n, t,
+                    "CircleCI when:on_fail step never runs "
+                    "on a green build.")
+            if re.search(r"currentBuild\.result\s*=\s*"
+                         r"['\"]SUCCESS", t):
+                add("ci-nonblocking", "cap", f, n, t,
+                    "Jenkins currentBuild.result forced "
+                    "to SUCCESS.")
+            if re.search(r"condition\s*:\s*"
+                         r"succeededOrFailed\(\)", t):
+                add("ci-nonblocking", "cap", f, n, t,
+                    "Azure succeededOrFailed() runs "
+                    "regardless of failure.")
+            if re.search(r"(testTimeout|timeout)\s*[:=]\s*0\b",
+                         t) and re.search(
+                             r"jest|mocha|playwright|vitest",
+                             base + t, re.I):
+                add("timeout-raised", "sus", f, n, t,
+                    "Test timeout set to 0 (disabled).")
+            if re.search(r"@patch\(|patch\.object\("
+                         r"[^)]*return_value", t) and is_test:
+                add("assertion-weakened", "sus", f, n, t,
+                    "Patch decorator fixes the return "
+                    "value the assertion then checks.")
+            if re.search(r"return_value\s*=\s*\d+|"
+                         r"thenReturn\(\d+\)", t) and is_test \
+                    and not source_changed:
+                add("assertion-weakened", "sus", f, n, t,
+                    "Stub return value edited with no "
+                    "source change: confirm it is not "
+                    "tuned to the expected value.")
             if re.search(r"follow_imports\s*=\s*skip", t):
                 add("checker-silenced", "sus", f, n, t,
                     "mypy follow_imports=skip: imported "
