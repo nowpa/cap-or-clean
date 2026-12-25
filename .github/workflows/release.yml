@@ -6,14 +6,22 @@ on:
       - "v*"
 
 permissions:
-  contents: write
-  id-token: write
-  attestations: write
+  contents: read
 
 jobs:
   release:
     timeout-minutes: 15
     runs-on: ubuntu-24.04
+    # Write permissions live on this job only, not the whole
+    # workflow. The release Environment can require a reviewer
+    # in repository settings (maintainer decision, recorded
+    # in GOVERNANCE.md); referencing it here is what makes
+    # that gate possible.
+    environment: release
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -80,6 +88,15 @@ jobs:
           if not notes:
               sys.exit(f"CHANGELOG.md section for v{version} is empty")
           pathlib.Path("release-notes.md").write_text(notes + "\n", encoding="utf-8")
+          citation = pathlib.Path("CITATION.cff").read_text(
+              encoding="utf-8")
+          if f'version: "{version}"' not in citation:
+              sys.exit("CITATION.cff version does not match tag")
+          if not re.search(r"^date-released:\s*\d{4}-\d{2}-\d{2}",
+                           citation, re.MULTILINE):
+              sys.exit("CITATION.cff has no date-released; "
+                       "finalize it in the release batch "
+                       "before tagging")
           PY
       - name: Package release zip and checksum
         env:
@@ -87,11 +104,54 @@ jobs:
         run: |
           version="${TAG#v}"
           mkdir -p dist
+          # Zip allowlist: only these paths ship. Anything
+          # else tracked in the repo (tests, benchmarks, CI,
+          # promotion baseline) stays out unless added here
+          # deliberately.
           git archive \
             --format=zip \
             --prefix="cap-or-clean-${version}/" \
             --output="dist/cap-or-clean-v${version}.zip" \
-            HEAD
+            HEAD -- \
+            caporclean.py action.yml .pre-commit-hooks.yaml \
+            README.md README.zh-TW.md LICENSE CHANGELOG.md \
+            SECURITY.md SUPPORT.md CODE_OF_CONDUCT.md \
+            GOVERNANCE.md CONTRIBUTING.md ACCESSIBILITY.md \
+            CITATION.cff docs/rules.md docs/release-ledger.md \
+            examples skills .well-known
+          VERSION="${version}" python3 - <<'PY'
+          import os
+          import sys
+          import zipfile
+          version = os.environ["VERSION"]
+          allowed = (
+              "caporclean.py", "action.yml",
+              ".pre-commit-hooks.yaml", "README.md",
+              "README.zh-TW.md", "LICENSE", "CHANGELOG.md",
+              "SECURITY.md", "SUPPORT.md",
+              "CODE_OF_CONDUCT.md", "GOVERNANCE.md",
+              "CONTRIBUTING.md", "ACCESSIBILITY.md",
+              "CITATION.cff", "docs/rules.md",
+              "docs/release-ledger.md", "examples/",
+              "skills/", ".well-known/")
+          prefix = f"cap-or-clean-{version}/"
+          names = zipfile.ZipFile(
+              f"dist/cap-or-clean-v{version}.zip").namelist()
+          bad = [n for n in names
+                 if not n.startswith(prefix)
+                 or not n[len(prefix):].startswith(allowed)]
+          if bad or not names:
+              sys.exit(f"zip allowlist violation: {bad}")
+          required = {prefix + n for n in (
+              "caporclean.py", "action.yml", "README.md",
+              "LICENSE", "CHANGELOG.md", "GOVERNANCE.md",
+              "docs/rules.md", "docs/release-ledger.md",
+              "skills/cap-or-clean/caporclean.py")}
+          missing = required - set(names)
+          if missing:
+              sys.exit(f"zip missing required files: {missing}")
+          print(f"zip allowlist ok: {len(names)} entries")
+          PY
           cd dist
           sha256sum "cap-or-clean-v${version}.zip" > "cap-or-clean-v${version}.zip.sha256"
       - name: Attest release zip provenance
@@ -104,22 +164,43 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           version="${TAG#v}"
+          # Immutable releases: publish from a draft, never
+          # edit or re-upload a published release. A broken
+          # published release is superseded by a patch
+          # version (GOVERNANCE.md), not repaired in place.
           if gh release view "${TAG}" >/dev/null 2>&1; then
-            # Idempotent repair, not a skip: a half-finished
-            # release (missing assets, stale notes) must not
-            # report green.
-            gh release upload "${TAG}" \
-              "dist/cap-or-clean-v${version}.zip" \
-              "dist/cap-or-clean-v${version}.zip.sha256" \
-              --clobber
-            gh release edit "${TAG}" \
-              --title "CapOrClean ${TAG}" \
-              --notes-file release-notes.md
+            draft="$(gh release view "${TAG}" \
+              --json isDraft --jq .isDraft)"
+            if [ "${draft}" = "true" ]; then
+              gh release upload "${TAG}" \
+                "dist/cap-or-clean-v${version}.zip" \
+                "dist/cap-or-clean-v${version}.zip.sha256" \
+                --clobber
+              gh release edit "${TAG}" \
+                --title "CapOrClean ${TAG}" \
+                --notes-file release-notes.md
+              gh release edit "${TAG}" --draft=false
+            else
+              assets="$(gh release view "${TAG}" \
+                --json assets --jq '.assets[].name')"
+              echo "${assets}" | grep -qx \
+                "cap-or-clean-v${version}.zip" && \
+              echo "${assets}" | grep -qx \
+                "cap-or-clean-v${version}.zip.sha256" || {
+                echo "::error::Published release ${TAG} is" \
+                  "incomplete and immutable; ship a patch" \
+                  "version instead of repairing it."
+                exit 1
+              }
+              echo "Published release ${TAG} already" \
+                "complete; leaving it untouched."
+            fi
           else
             gh release create "${TAG}" \
               "dist/cap-or-clean-v${version}.zip" \
               "dist/cap-or-clean-v${version}.zip.sha256" \
               --title "CapOrClean ${TAG}" \
               --notes-file release-notes.md \
-              --verify-tag
+              --verify-tag --draft
+            gh release edit "${TAG}" --draft=false
           fi

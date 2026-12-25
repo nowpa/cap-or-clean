@@ -8,7 +8,21 @@
 - [ ] `README.md` rule table updated if rules changed
 - [ ] `CHANGELOG.md` updated under the `## vX.Y.Z — Unreleased` section
 - [ ] `skills/cap-or-clean/caporclean.py` re-copied if
-      `caporclean.py` changed
+      `caporclean.py` changed (byte-identical)
+- [ ] `docs/rules.md` updated if rule severities changed
+- [ ] Docs-expiry sweep: README/CHANGELOG/CITATION pins,
+      promotion baseline, and release ledger still accurate
+- [ ] AI assistance disclosed below (tool + what it wrote),
+      or "none"
+- [ ] Breaking / severity classification below: new CAP
+      spelling (minor), false-positive fix (patch), or neither
+- [ ] Exemption changes (if any) approved by a reviewer who
+      is not the PR author, with expiry + reason
+
+## AI assistance / classification
+
+AI assistance:
+Breaking or severity change:
 
 ## If CapOrClean flags this PR
 

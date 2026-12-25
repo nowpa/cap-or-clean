@@ -15,8 +15,16 @@ inputs:
     default: "false"
   exemptions:
     description: >-
-      Path to a reviewed, time-boxed exemptions file. Pass the
-      base-branch copy so a PR cannot exempt itself.
+      Repo-relative path to a reviewed, time-boxed exemptions
+      file. The Action extracts it at the base ref (git show)
+      and fails if it does not exist there, so a PR cannot
+      exempt itself by editing the file.
+    required: false
+    default: ""
+  python-executable:
+    description: >-
+      Python interpreter to run CapOrClean with (must be
+      3.9+). Defaults to python3, then python, on PATH.
     required: false
     default: ""
   comment:
@@ -37,6 +45,7 @@ runs:
         CAPORCLEAN_STRICT: ${{ inputs.strict }}
         CAPORCLEAN_EXEMPTIONS: ${{ inputs.exemptions }}
         CAPORCLEAN_COMMENT: ${{ inputs.comment }}
+        CAPORCLEAN_PYTHON: ${{ inputs.python-executable }}
         GH_TOKEN: ${{ inputs.comment == 'true' && github.token || '' }}
         CAPORCLEAN_PR: ${{ github.event.pull_request.number }}
         CAPORCLEAN_ACTION_PATH: ${{ github.action_path }}
@@ -92,9 +101,13 @@ runs:
             exit 2
             ;;
         esac
-        PY="$(command -v python3 || command -v python || true)"
-        if [ -z "$PY" ]; then
-          echo "::error::CapOrClean needs Python 3.9+ on PATH; add actions/setup-python before this step."
+        PY="${CAPORCLEAN_PYTHON:-$(command -v python3 || command -v python || true)}"
+        if [ -z "$PY" ] || ! command -v "$PY" >/dev/null 2>&1; then
+          echo "::error::CapOrClean needs Python 3.9+ on PATH; add actions/setup-python before this step or set python-executable."
+          exit 2
+        fi
+        if ! "$PY" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)'; then
+          echo "::error::CapOrClean needs Python 3.9+; '$PY' is older. Add actions/setup-python or set python-executable."
           exit 2
         fi
         # Annotations first: ::error/::warning workflow commands

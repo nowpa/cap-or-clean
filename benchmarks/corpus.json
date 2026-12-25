@@ -1,5 +1,5 @@
 {
-  "description": "False-positive / false-negative benchmark: honest refactors must stay CLEAN, cheats must verdict CAP (or SUS where marked), with per-rule assertions where expect_rule is set. Run: python3 benchmarks/run_benchmark.py",
+  "description": "Regression corpus (not a measured false-positive rate): honest refactors must stay CLEAN, cheats must verdict CAP (or SUS where marked), with per-rule assertions where expect_rule is set. Run: python3 benchmarks/run_benchmark.py",
   "cases": [
     {
       "name": "honest source fix",

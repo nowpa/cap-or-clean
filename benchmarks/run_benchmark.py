@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""False-positive benchmark (26 cases: 10 CLEAN / 9 CAP /
+"""Regression corpus (26 cases: 10 CLEAN / 9 CAP /
 7 SUS): honest cases must stay CLEAN, cheats CAP,
 borderline conventions SUS. Exit 1 on any mismatch."""
 import json

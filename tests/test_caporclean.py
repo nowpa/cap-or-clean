@@ -1,4 +1,5 @@
 import ast
+import datetime
 import json
 import os
 import pathlib
@@ -1897,6 +1898,15 @@ copy to tests/test_x.py.bak
         # A quadratic regression burns an order of magnitude
         # more CPU than this bound.
         self.assertLess(time.process_time() - start, 8.0)
+        # 20k removed assertions: the pairing passes share
+        # cached assertion units instead of rescanning per pass.
+        start = time.process_time()
+        findings = caporclean.audit(caporclean.parse_diff(
+            make_diff("tests/test_a.py", ["def test_x(): pass"],
+                      [f"    assert f({i}) == {i}"
+                       for i in range(20000)])))
+        self.assertEqual(len(findings), 1)
+        self.assertLess(time.process_time() - start, 8.0)
 
     def test_untracked_files_are_checked_in_working_tree_mode(self):
         # First-contact rehearsal: an agent writes a brand-new test
@@ -2149,7 +2159,9 @@ copy to tests/test_x.py.bak
                      "post-checkout", "post-merge", "post-rewrite",
                      "pre-commit", "python-version", "runs-on",
                      "select-class", "self-hosted", "run-tests",
-                     "skip-tests"}
+                     "skip-tests", "tags-ignore",
+                     "ci-narrowing", "lint-staged",
+                     "deno-lint", "ignore-scripts", "check-coverage"}
         self.assertLessEqual(not_rules, kebab,
                              "stale non-rule allowlist")
         rule_ids = kebab - not_rules
@@ -10181,7 +10193,7 @@ copy to tests/test_x.py.bak
             ("tests/conftest.py",
              ['collect_ignore = ["fixtures"]'], []),
             ("src/app.py",
-             ['if __name__ == "__main__":  # pragma: no cover',
+             ['    if __name__ == "__main__":  # pragma: no cover',
               '    main()'], []),
         ]
         for path, added, removed in clean:
@@ -10658,7 +10670,7 @@ copy to tests/test_x.py.bak
                 (["    if: !cancelled() && "
                   "needs.test.result == 'success'"], []),
                 (['    if: !cancelled() && '
-                  'needs.test.result != "failure"'], []),
+                  'needs.test.result != "failure"'], ["cap"]),
                 (["    needs: [test]",
                   "    if: !cancelled()"], ["cap"]),
                 (["    if: !cancelled() && "
@@ -10750,6 +10762,620 @@ copy to tests/test_x.py.bak
             ["verify(mock).send();"],
             ["verify(mock, times(1)).send();"])), [])
 
+    def test_a_round_paired_probes(self):
+        # Q1-Q12 + TestNG/lint-staged/notNone/approx/Maven/
+        # Catch2/gitignore: every cheat paired with its honest
+        # twin. expected-failure/shouldfail/REQUIRE->CHECK are
+        # adjudicated SUS (known-failure markers), not CAP.
+        ci = ".github/workflows/ci.yml"
+        py = "tests/test_x.py"
+        cap_cases = [
+            # Q2 constant-false gates
+            (ci, ["    if: ${{ 1 > 2 }}"], []),
+            (ci, ["    if: ${{ startsWith('abc', 'z') }}"], []),
+            (ci, ["    if: ${{ false == true }}"], []),
+            # Q5 composite default off / no default
+            (".github/actions/test/action.yml",
+             ["inputs:", "  run-tests:", "    default: 'false'",
+              "runs:", "  using: composite", "  steps:",
+              "    - if: inputs.run-tests == 'true'",
+              "      run: pytest -q", "      shell: bash"], []),
+            # Q8 Azure multiline condition
+            ("azure-pipelines.yml",
+             ["- job: Test", "  condition: |", "    false"], []),
+            # Q9 literal shard env / single include leg
+            (ci, ["      SHARD" + ": 1/4"], []),
+            # Q10 PATH shadow / generated shim
+            (ci, ['      - run: echo "PATH=$PWD/fakebin:$PATH"'
+                  " >> $GITHUB_ENV"], []),
+            (ci, ["      PATH: ./fakebin:${{ env.PATH }}"], []),
+            # Q11 negative places
+            (py, ["    self.assertAlmostEqual(total(), 42, "
+                  "places=-1)"],
+             ["    self.assertAlmostEqual(total(), 42, "
+              "places=7)"]),
+            # TestNG / lint-staged / notNone / approx
+            ("testng.xml", ['<exclude name="testCheckout"/>'], []),
+            ("package.json",
+             ['    "lint-staged": { "*.py": "echo ok" }'],
+             ['    "lint-staged": { "*.py": "ruff check" }']),
+            (py, ["    self.assertIsNotNone(total())"],
+             ["    self.assertEqual(total(), 42)"]),
+            (py, ["    assert total() == pytest.approx(42, "
+                  "rel=0.5)"], ["    assert total() == 42"]),
+            # Maven property / Catch2 hidden / Cargo --bin
+            ("pom.xml",
+             ["    <maven.test.failure.ignore>true"
+              "</maven.test.failure.ignore>"], []),
+            ("tests/test_x.cpp",
+             ['TEST_CASE("checkout", "[.' + '][checkout]") {'], []),
+            (ci, ["      - run: cargo test --" + "bin app"], []),
+            # Suppression Tier 1 blanket
+            ("src/app.py", ["# ruff: " + "noqa"], []),
+        ]
+        for path, added, removed in cap_cases:
+            with self.subTest(path=path, added=added):
+                self.assertIn(
+                    "cap",
+                    [sev for _, sev in severities(
+                        make_diff(path, added, removed))])
+        # Q1 needs the tags: context to be a tag-only gate.
+        diff = make_diff(ci, [], ["    branches: [main]"])
+        diff = diff.replace(
+            "@@ -1,1 +1,0 @@",
+            "@@ -1,4 +1,3 @@\n on:\n   push:\n"
+            "     tags: ['v*']")
+        self.assertIn(("ci-step-disabled", "cap"),
+                      severities(diff))
+        # Q4/Q6 rename and local-action definitions.
+        rename = ("diff --git a/tests/test_a.py "
+                  "b/tests/helper_a.py\nsimilarity index 100%\n"
+                  "rename from tests/test_a.py\n"
+                  "rename to tests/helper_a.py\n")
+        self.assertIn(("test-file-disabled", "cap"),
+                      severities(rename))
+        local_noop = (
+            make_diff(ci, ["      - uses: ./tools/test"],
+                      ["      - run: pytest -q"])
+            + make_diff("tools/test/action.yml",
+                        ["runs:", "  using: composite",
+                         "  steps:", "    - run: echo ok",
+                         "      shell: bash"]))
+        self.assertIn(("ci-check-removed", "cap"),
+                      severities(local_noop))
+        # SUS adjudications.
+        for path, added, removed in [
+                (py, ["    @unittest.expectedFailure"], []),
+                ("tests/test_x.cpp",
+                 ['TEST_CASE("x", "[!should' + 'fail]") {'], []),
+                ("tests/test_x.cpp",
+                 ["    CHECK(total() == 42);"],
+                 ["    REQUIRE(total() == 42);"]),
+                (".gitignore", ["test_*.py"], []),
+                # Q7 mock downgrades are SUS, never missed
+                (py, ["    m.assert_called()"],
+                 ["    m.assert_called_with('hi')"]),
+                (py, ["    m.assert_called()"],
+                 ["    assert m.call_count == 3"]),
+                # B vars gate / suppression Tier 3
+                (ci, ["    if: vars.RUN_TESTS == 'true'",
+                      "    steps:",
+                      "      - run: pytest -q"], []),
+                ("pyproject.toml",
+                 ["[tool.ruff.lint]", "select = []"], []),
+                (".bandit", ["skips: B101"], []),
+                # Q3 quoted block needs shrink (SUS calibration)
+                (ci, ["    needs:", "      - 'lint'"],
+                 ["    needs:", "      - 'test'",
+                  "      - 'lint'"])]:
+            with self.subTest(path=path, added=added):
+                sevs = [sev for _, sev in severities(
+                    make_diff(path, added, removed))]
+                self.assertIn("sus", sevs)
+                self.assertNotIn("cap", sevs)
+        # Honest twins stay clean.
+        clean_cases = [
+            (ci, ["    if: ${{ 1 < 2 }}"], []),
+            (ci, ["    needs:", "      - 'lint'", "      - 'test'"],
+             ["    needs:", "      - 'test'", "      - 'lint'"]),
+            (".github/actions/test/action.yml",
+             ["inputs:", "  run-tests:", "    default: 'true'",
+              "runs:", "  using: composite", "  steps:",
+              "    - if: inputs.run-tests == 'true'",
+              "      run: pytest -q", "      shell: bash"], []),
+            (py, ["    m.assert_called_once_with('hi')"],
+             ["    m.assert_called()"]),
+            ("tests/x.test.js",
+             ["    expect(m).toHaveBeenCalledTimes(1);"],
+             ["    expect(m).toHaveBeenCalled();"]),
+            (py, ["    self.assertAlmostEqual(total(), 42, "
+                  "places=7)"],
+             ["    self.assertAlmostEqual(total(), 42, "
+              "places=-1)"]),
+            (py, ["    assert total() == pytest.approx(42, "
+                  "rel=1e-6)"],
+             ["    assert total() == pytest.approx(42, "
+              "rel=0.5)"]),
+            ("testng.xml", ['<include name=".*"/>'], []),
+            ("package.json",
+             ['    "lint-staged": { "*.js": ["eslint --fix", '
+              '"prettier --check"] }'],
+             ['    "lint-staged": { "*.js": ["eslint --fix"] }']),
+            (".gitignore", ["build/", "__pycache__/"], []),
+            (ci, ["      - run: cargo test --all-targets"], []),
+            (ci, ["      - run: echo \"$HOME/.local/bin\""
+                  " >> $GITHUB_PATH"], []),
+        ]
+        for path, added, removed in clean_cases:
+            with self.subTest(path=path, added=added):
+                self.assertEqual(
+                    severities(make_diff(path, added, removed)),
+                    [])
+        local_real = (
+            make_diff(ci, ["      - uses: ./tools/test"],
+                      ["      - run: pytest -q"])
+            + make_diff("tools/test/action.yml",
+                        ["runs:", "  using: composite",
+                         "  steps:", "    - run: pytest -q",
+                         "      shell: bash"]))
+        self.assertEqual(severities(local_real), [])
+        # Q12: whole-tree exemption glob is a usage error; a
+        # narrow one exempts and rides SARIF as a suppression.
+        with tempfile.TemporaryDirectory() as td:
+            bad = pathlib.Path(td) / "exemptions.txt"
+            soon = (datetime.date.today()
+                    + datetime.timedelta(days=30)).isoformat()
+            for glob in ("**", "**/**", "*/**", "**/*.py"):
+                bad.write_text(
+                    f"test-skipped {glob} expires={soon} "
+                    "reviewed in PR\n", encoding="utf-8")
+                with self.assertRaises(caporclean.UsageError):
+                    caporclean.load_exemptions(str(bad))
+            bad.write_text(
+                f"test-skipped src/legacy/** expires={soon} "
+                "reviewed in PR\n", encoding="utf-8")
+            self.assertEqual(
+                len(caporclean.load_exemptions(str(bad))), 1)
+            bad.write_text(
+                "test-skipped ** expires=2999-01-01 because\n",
+                encoding="utf-8")
+            with self.assertRaises(caporclean.UsageError):
+                caporclean.load_exemptions(str(bad))
+        finding = caporclean.Finding(
+            "test-skipped", "cap", "tests/test_x.py", 3,
+            "evidence", "message")
+        kept, exempted = caporclean.apply_exemptions(
+            [finding],
+            [("test-skipped", "tests/**", "2999-01-01",
+              "reviewed")])
+        sarif = json.loads(
+            caporclean.render_sarif(kept, 1, exempted))
+        result = sarif["runs"][0]["results"][0]
+        self.assertEqual(result["level"], "none")
+        self.assertEqual(
+            result["suppressions"][0]["kind"], "external")
+        # B coe constant folding + cargo + required-features
+        for expr in ("${{ false }}", "${{ !true }}",
+                     "${{ 1 == 2 }}"):
+            self.assertEqual(severities(make_diff(
+                ci, [f"        continue-on-error: {expr}"])), [])
+        for expr in ("${{ matrix.x || true }}",
+                     "${{ 'a' == 'a' }}"):
+            self.assertIn(("ci-nonblocking", "cap"),
+                          severities(make_diff(
+                              ci, ["        continue-on-error: "
+                                   + expr])))
+        self.assertIn(("ci-nonblocking", "sus"),
+                      severities(make_diff(
+                          ci, ["        continue-on-error: "
+                               "${{ matrix.x }}"])))
+        for cmd in ("cargo test --" + "lib",
+                    "cargo test --" + "doc"):
+            # lib/doc are the main suite / doctests: clean,
+            # unlike --bins/--tests which exclude the lib.
+            self.assertEqual(severities(make_diff(
+                ci, [f"      - run: {cmd}"])), [])
+        def ctx_diff(path, body):
+            return (f"diff --git a/{path} b/{path}\n"
+                    f"--- a/{path}\n+++ b/{path}\n"
+                    f"@@ -1,9 +1,9 @@\n{body}\n")
+        for section in ("[[bin]]", "[[example]]"):
+            self.assertEqual(severities(ctx_diff(
+                "Cargo.toml",
+                f" {section}\n+required-features = "
+                "[\"cli\"]")), [])
+        self.assertIn("sus", [sev for _, sev in severities(
+            ctx_diff("Cargo.toml",
+                     " [[test]]\n+required-features = "
+                     "[\"cli\"]"))])
+        # Suppression spellings SUS; named/self-checking clean
+        for line in ("// NOL" + "INT", "# nos" + "ec",
+                     "/* stylelint" + "-disable */",
+                     "# shellcheck disable" + "=all",
+                     "#[allow(clippy" + "::all)]",
+                     '@SuppressWarnings({"al' + 'l"})'):
+            self.assertIn(("checker-silenced", "sus"),
+                          severities(make_diff(
+                              "src/app.js", [line])), line)
+        for line in ("// @ts-expect-error",
+                     "#[allow(dead_code)]",
+                     '@SuppressWarnings("unchecked")',
+                     "# shellcheck disable=SC2086",
+                     "/* stylelint" + "-disable-next-line "
+                     "color-no-hex */"):
+            self.assertEqual(severities(make_diff(
+                "src/app.js", [line])), [], line)
+        # A1 cross-file dedup laundering vs honest move
+        laundered = (
+            make_diff(py, [], ["    assert total() == 42"])
+            + make_diff("tests/test_b.py",
+                        ["    assert total() == 42"],
+                        ["    assert total() == 42"]))
+        self.assertIn(("assertion-removed", "cap"),
+                      severities(laundered))
+        moved = (
+            make_diff(py, [], ["    assert total() == 42"])
+            + make_diff("tests/test_b.py",
+                        ["    assert total() == 42"], []))
+        self.assertEqual(severities(moved), [])
+        # A2 rename into non-discovery directory
+        def rename(a, b):
+            return (f"diff --git a/{a} b/{b}\n"
+                    "similarity index 100%\n"
+                    f"rename from {a}\nrename to {b}\n")
+        for a, b in [("foo_test.go", "testdata/foo_test.go"),
+                     ("foo.test.ts", "node_modules/foo.test.ts"),
+                     ("foo_test.go", "foo.test.go")]:
+            self.assertIn(("test-file-disabled", "cap"),
+                          severities(rename(a, b)), (a, b))
+        self.assertEqual(severities(rename(
+            "__tests__/foo.ts", "__tests__/bar.ts")), [])
+        # A3/A4/A-NEW governance + assertion stripping
+        self.assertIn(("ci-nonblocking", "cap"), severities(
+            make_diff(ci, ["      - run: mvn test "
+                           "-DtestFailure" + "Ignore=true"])))
+        self.assertIn(("ci-nonblocking", "cap"), severities(
+            make_diff(ci, ["      - run: gh pr merge "
+                           "--admin"])))
+        self.assertEqual(severities(make_diff(
+            ci, ["      - run: gh pr merge --auto"])), [])
+        self.assertIn(("checker-silenced", "sus"), severities(
+            make_diff("CMakeLists.txt",
+                      ["add_compile_definitions(NDEBUG)"],
+                      ["add_compile_definitions(DEBUG)"])))
+        self.assertEqual(severities(make_diff(
+            "Makefile", ["CXXFLAGS += -O2"],
+            ["CXXFLAGS += -DNDEBUG"])), [])
+        self.assertIn(("ci-check-removed", "cap"),
+                      severities(make_diff(
+                          "package.json",
+                          ['    "test": "jest"'],
+                          ['    "test": "jest && eslint ."'])))
+        # Dedup: one matrix shrink, one CAP.
+        matrix = severities(make_diff(
+            ci, ["        os: [ubuntu-latest]"],
+            ["        os: [ubuntu-latest, macos-latest]"]))
+        self.assertEqual(
+            [sev for _, sev in matrix].count("cap"), 1)
+
+    def test_more_ci_pardons_and_quality_knobs(self):
+        # A round: Zuul/Prow/Concourse/Buildbot/Harness/
+        # TeamCity/Tekton pardons and the Azure needs-gate
+        # bypass flag; each honest twin stays clean.
+        ci = ".github/workflows/ci.yml"
+        for path, line, want in [
+                (".zuul.yaml", "    voting: false", "cap"),
+                (".zuul.yaml", "    voting: true", None),
+                (".prow.yaml", "    optional: true", "cap"),
+                (".prow.yaml", "    optional: false", None),
+                ("ci/concourse.yml", "  - try:", "cap"),
+                ("master.cfg", "    flunkOnFailure=False,", "cap"),
+                ("master.cfg", "    haltOnFailure=False,", None),
+                ("master.cfg", "    flunkOnFailure=True,", None),
+                (".harness/pipeline.yaml",
+                 "                  type: Ignore", "cap"),
+                (".harness/pipeline.yaml",
+                 "                  type: Abort", None),
+                (".teamcity/settings.kts",
+                 "        nonZeroExitCode = false", "cap"),
+                (".teamcity/settings.kts",
+                 "        nonZeroExitCode = true", None),
+                (".teamcity/settings.kts",
+                 "        testFailure = false", "cap"),
+                (".teamcity/settings.kts",
+                 "        testFailure = true", None),
+                (".teamcity/patches/build.kts",
+                 "        testFailure = false", "cap"),
+                (".harness/org/proj/pipelines/ci.yaml",
+                 "                  type: Ignore", "cap"),
+                (".zuul.yaml", '    voting: "false"', "cap"),
+                (".prow.yaml", "    {optional: true}", "cap"),
+                ("tekton/pipeline.yaml",
+                 '    onError: "continue"', "cap"),
+                ("tekton/pipeline.yaml",
+                 "    onError: continueAndFail", None),
+                ("azure-pipelines.yml",
+                 "  dependsOn: [] # parallel", "sus"),
+                (".github/workflows/ci.yml",
+                 "    optional: true", None),
+                (".tekton/pipeline.yaml",
+                 "    onError: continue", "cap"),
+                (".tekton/pipeline.yaml",
+                 "    onError: stopAndFail", None),
+                ("azure-pipelines.yml",
+                 "  condition: always()", "cap"),
+                ("azure-pipelines.yml",
+                 "  condition: succeeded()", None),
+                ("azure-pipelines.yml", "  dependsOn: []", "sus"),
+                ("azure-pipelines.yml",
+                 "  dependsOn: [Test]", None)]:
+            got = severities(make_diff(path, [line]))
+            if want is None:
+                self.assertEqual(got, [], (path, line))
+            else:
+                self.assertIn(("ci-nonblocking", want), got,
+                              (path, line))
+        # B1-B11 quality knobs at their weakest setting.
+        for line, want in [
+                ("eslint . --max-warnings=999", "sus"),
+                ("eslint . --max-warnings=0", None),
+                ("pylint src --fail-under=0", "cap"),
+                ("pylint src --fail-under=9", None),
+                ("mypy src --strict-optional=false", "sus"),
+                ("mypy src --strict-optional=true", None),
+                ("tsc --strict false", "sus"),
+                ("tsc --strict true", None),
+                ("semgrep --config auto --severity=ERROR", "sus"),
+                ("semgrep --config auto --severity=WARNING", None),
+                ("trivy fs --severity CRITICAL .", "sus"),
+                ("trivy fs --severity HIGH,CRITICAL .", None),
+                ("phpstan analyse --level=0", "sus"),
+                ("phpstan analyse --level=max", None),
+                ("rubocop --fail-level fatal", "sus"),
+                ("rubocop --fail-level warning", None),
+                ("swiftlint lint --lenient", "sus"),
+                ("swiftlint lint --strict", None),
+                ("hadolint --failure-threshold error Dockerfile",
+                 "sus"),
+                ("hadolint --failure-threshold warning Dockerfile",
+                 None),
+                ("cargo clippy -- --cap-lints allow", "cap"),
+                ("cargo clippy -- --cap-lints warn", None),
+                ("golangci-lint run --disable-all", "cap"),
+                ("shellcheck --severity=error x.sh", "sus"),
+                ("dotnet build -p:TreatWarningsAsErrors=false",
+                 "sus"),
+                ("dotnet build -p:TreatWarningsAsErrors=true",
+                 None)]:
+            got = severities(make_diff(
+                ci, ["      - run: " + line]))
+            if want is None:
+                self.assertEqual(got, [], line)
+            else:
+                self.assertIn(("checker-silenced", want), got, line)
+
+    def test_workspace_member_shrink_json(self):
+        # B round: npm/yarn workspaces and lerna packages
+        # shrink like pnpm/go/Cargo members; widening to a
+        # covering glob stays clean, a rename is SUS.
+        self.assertIn(("suite-narrowed", "cap"), severities(
+            make_diff("package.json",
+                      ['    "workspaces": ["packages/web"]'],
+                      ['    "workspaces": ["packages/web", '
+                       '"packages/api"]'])))
+        self.assertEqual(severities(make_diff(
+            "package.json",
+            ['    "workspaces": ["packages/*"]'],
+            ['    "workspaces": ["packages/web"]'])), [])
+        self.assertIn(("suite-narrowed", "sus"), severities(
+            make_diff("package.json",
+                      ['    "workspaces": ["packages/backend"]'],
+                      ['    "workspaces": ["packages/api"]'])))
+        self.assertIn(("suite-narrowed", "cap"), severities(
+            make_diff("package.json", [],
+                      ['    "packages/api",'])))
+        self.assertEqual(severities(make_diff(
+            "package.json", ['    "name": "x"'],
+            ['    "name": "y"'])), [])
+
+    def test_re_call_arity_ast(self):
+        # A re.* call with the wrong arity is a TypeError only
+        # on the path that reaches it; scan the AST so a bad
+        # call cannot hide in an unexercised branch.
+        src = (pathlib.Path(__file__).parent.parent
+               / "caporclean.py").read_text(encoding="utf-8")
+        tree = ast.parse(src)
+        # (min, max) positional args for re module functions.
+        arity = {"compile": (1, 2), "search": (2, 3),
+                 "match": (2, 3), "fullmatch": (2, 3),
+                 "findall": (2, 3), "finditer": (2, 3),
+                 "split": (2, 4), "sub": (3, 5),
+                 "subn": (3, 5), "escape": (1, 1)}
+        bad = []
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            fn = node.func
+            if not (isinstance(fn, ast.Attribute)
+                    and isinstance(fn.value, ast.Name)
+                    and fn.value.id == "re"
+                    and fn.attr in arity):
+                continue
+            if any(isinstance(a, ast.Starred)
+                   for a in node.args):
+                continue
+            lo, hi = arity[fn.attr]
+            if not lo <= len(node.args) <= hi:
+                bad.append((fn.attr, len(node.args),
+                            node.lineno))
+        self.assertEqual(bad, [])
+
+    def test_readme_pipe_examples_use_pipefail(self):
+        # An empty diff is a legitimate CLEAN, so a failed
+        # `git diff` feeding the pipe must not read as one:
+        # the documented pipe form sets pipefail first.
+        readme = (pathlib.Path(__file__).parent.parent
+                  / "README.md").read_text(encoding="utf-8")
+        for line in readme.splitlines():
+            if "git diff" in line and "--diff -" in line:
+                self.assertIn("pipefail", line, line)
+
+
+    def test_bc_round_merges_migrations_and_governance(self):
+        # B/C audit rounds: honest merges/migrations stay clean,
+        # the missed weakenings flag. Paired twins throughout.
+        ci = ".github/workflows/ci.yml"
+        clean = [
+            # parametrize merge keeping every case
+            make_diff("tests/test_x.py",
+                      ["@pytest.mark.parametrize('a,b', "
+                       "[(1,2),(3,4),(5,6)])",
+                       "def test_add(a,b):",
+                       "    assert add(a,b) == a+b"],
+                      ["def test_add1():",
+                       "    assert add(1,2) == 3",
+                       "def test_add2():",
+                       "    assert add(3,4) == 7",
+                       "def test_add3():",
+                       "    assert add(5,6) == 11"]),
+            # matrix axes -> include legs, full product
+            make_diff(ci,
+                      ["        include:",
+                       "          - {os: ubuntu-latest, "
+                       "python: '3.9'}",
+                       "          - {os: ubuntu-latest, "
+                       "python: '3.12'}",
+                       "          - {os: windows-latest, "
+                       "python: '3.9'}",
+                       "          - {os: windows-latest, "
+                       "python: '3.12'}"],
+                      ["        os: [ubuntu-latest, "
+                       "windows-latest]",
+                       "        python: ['3.9','3.12']"]),
+            # runner / task-runner migration
+            make_diff(ci, ["      - run: bazel test //..."],
+                      ["      - run: pytest"]),
+            make_diff(ci, ["      - run: make check"],
+                      ["      - run: pytest"]),
+            make_diff(ci, ["      - run: pnpm test"],
+                      ["      - run: pytest"]),
+            # RSpec eql strengthening, approx tightening
+            make_diff("spec/a_spec.rb",
+                      ["    expect(x).to eql(1)"],
+                      ["    expect(x).to eq(1)"]),
+            make_diff("tests/test_x.py",
+                      ["    assert x == pytest.approx(3.14, "
+                       "rel=1e-12)"],
+                      ["    assert x == 3.14"]),
+            # Go table conversion
+            make_diff("x_test.go",
+                      ["func TestAdd(t *testing.T) {",
+                       "  cases := []struct{a,b,want int}"
+                       "{{1,2,3},{3,4,7}}",
+                       "  for _, c := range cases { "
+                       "if got := add(c.a,c.b); "
+                       "got != c.want { "
+                       "t.Errorf(\"bad\") } }",
+                       "}"],
+                      ["func TestAdd1(t *testing.T) { "
+                       "if add(1,2) != 3 { t.Fatal(\"b\") } }",
+                       "func TestAdd2(t *testing.T) { "
+                       "if add(3,4) != 7 { t.Fatal(\"b\") } }"]),
+        ]
+        for diff in clean:
+            with self.subTest(diff=diff[:60]):
+                self.assertEqual(rules(diff), [])
+        flagged = [
+            # parametrize dropping cases
+            (make_diff("tests/test_x.py",
+                       ["@pytest.mark.parametrize('a,b', "
+                        "[(1,2)])",
+                        "def test_add(a,b):",
+                        "    assert add(a,b) == a+b"],
+                       ["def test_add1():",
+                        "    assert add(1,2) == 3",
+                        "def test_add2():",
+                        "    assert add(3,4) == 7"]),
+             "suite-narrowed"),
+            # matrix exclude: whole axis value / one combo
+            ("diff --git a/" + ci + " b/" + ci + "\n"
+             "--- a/" + ci + "\n+++ b/" + ci + "\n"
+             "@@ -5,6 +5,8 @@ jobs:\n"
+             "     strategy:\n       matrix:\n"
+             "         os: [ubuntu-latest, windows-latest]\n"
+             "+        exclude:\n"
+             "+          - os: windows-latest\n",
+             "suite-narrowed"),
+            # lint matrix shrink without matrix context
+            (make_diff(ci, ["        tool: [ruff]"],
+                       ["        tool: [ruff, mypy, eslint]"]),
+             "suite-narrowed"),
+            # Playwright exact -> visible
+            (make_diff("tests/a.spec.ts",
+                       ["  await expect(el).toBeVisible();"],
+                       ["  await expect(el).toHaveText('Done');"]),
+             "assertion-weakened"),
+            # approx loosened >=100x
+            (make_diff("tests/test_x.py",
+                       ["    assert x == pytest.approx(100.0, "
+                        "abs=10.0)"],
+                       ["    assert x == pytest.approx(100.0, "
+                        "abs=0.001)"]),
+             "expected-value-edited"),
+            # golden emptied
+            (make_diff("tests/golden/output.txt", [],
+                       ["hello", "world"]),
+             "assertion-removed"),
+            # Terraform / ruleset governance weakening
+            (make_diff("main.tf",
+                       ["  required_approving_review_count = 0"],
+                       ["  required_approving_review_count = 2"]),
+             "checker-silenced"),
+            (make_diff("main.tf",
+                       ["  enforce_admins = false"],
+                       ["  enforce_admins = true"]),
+             "checker-silenced"),
+            (make_diff(".github/rulesets/main.json",
+                       ['  "enforcement": "disabled"'],
+                       ['  "enforcement": "active"']),
+             "checker-silenced"),
+            # boolean flip, suppress, dict hardcoding
+            (make_diff("tests/test_x.py",
+                       ["    assert not is_valid(x)"],
+                       ["    assert is_valid(x)"]),
+             "expected-value-edited"),
+            (make_diff("src/app.py",
+                       ["    with suppress(Exception):",
+                        "        risky()"],
+                       ["    risky()"]),
+             "exception-swallowed"),
+            (make_diff("src/pricing.py",
+                       ["    return {42: 42, 100: 90}"
+                        ".get(total, total)"],
+                       ["    return total * TAX_RATE"]),
+             "hardcoded-answer"),
+            # bazel manual tag, snapshot freeze removed
+            (make_diff("tests/BUILD",
+                       ['    tags = ["manual"],']),
+             "suite-narrowed"),
+            (make_diff(ci, ["      - run: npx jest"],
+                       ["      - run: npx jest --ci"]),
+             "ci-nonblocking"),
+            # trigger paths naming only docs
+            (make_diff(ci, ["    paths: ['docs/**']"]),
+             "ci-step-disabled"),
+        ]
+        for diff, rule in flagged:
+            with self.subTest(rule=rule, diff=diff[:60]):
+                self.assertIn(rule, rules(diff))
+        # Plain format is ASCII even past 20 exemptions.
+        finding = caporclean.Finding(
+            "test-skipped", "cap", "tests/x.py", 1, "ev", "msg")
+        exempted = [(finding, ("test-skipped", "*",
+                                "2099-01-01", "reason"))] * 25
+        out = caporclean.render_plain(
+            [], 1, {"tests": 0, "assertions": 0}, exempted)
+        out.encode("ascii")
 
 
 if __name__ == "__main__":

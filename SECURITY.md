@@ -45,6 +45,19 @@ not a live security.txt. The effective reporting paths are
 private vulnerability reporting (above) and this file.
 
 Include the smallest diff or invocation that reproduces the
-problem and what you expected instead. You will get an
-acknowledgement and a fix or an explanation; there is no bounty
+problem and what you expected instead. There is no bounty
 program.
+
+## Timelines and severity
+
+Single maintainer, best effort, no SLA guarantee — but the
+targets are: acknowledge within 7 days; triage severity
+within 14 days. Severity: **critical** = a crafted diff forges
+a CLEAN verdict or report/annotation output; **high** = crash
+or hang on a plausible diff, or a whole rule family silently
+bypassed; **medium** = a narrow bypass spelling; **low** =
+cosmetic output issues. Critical/high fixes may jump the
+one-project-per-day release queue (see `GOVERNANCE.md`) and
+ship as a patch release; disclosure follows the fix, in the
+CHANGELOG, crediting the reporter unless they ask otherwise.
+Medium/low ride the next scheduled release.

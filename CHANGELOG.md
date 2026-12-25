@@ -2,6 +2,91 @@
 
 ## v0.4.0 — Unreleased
 
+- **A/B/C audit rounds (merges, governance, pardons)** —
+  honest parametrize/table/JUnit-CsvSource/PHP-DataProvider/
+  JS-each merges, matrix-include full product, workflow
+  merge, Azure template, runner/task-runner migration,
+  honest sharding, import-alias renames, duplicate-test
+  deletion, `$PYTHON -m pytest`, and RSpec `eql`
+  strengthening stay clean (RSpec shared examples and
+  multi-directory pytest are SUS, not CAP); matrix exclude,
+  lint-matrix shrink, Playwright exact-to-visible, approx
+  loosened >=100x, golden files emptied, Terraform/ruleset/
+  CODEOWNERS governance weakening, boolean flips,
+  `suppress(Exception)`, dict/match hardcoding, Bazel
+  `manual` tags, snapshot-freeze removal, docs-only trigger
+  paths, after/post-phase check moves, Go table want edits,
+  `test:unit`-only, and empty `waitFor` now flag. Zuul/
+  Prow/Concourse/Buildbot/Harness/TeamCity
+  (`nonZeroExitCode`/`testFailure = false`)/Tekton pardons
+  cover quoted/flow/comment spellings and nested paths;
+  born-advisory jobs are SUS, removing a non-gating job is
+  clean, and a spelling in another system's file does not
+  flag. Plain format is ASCII even past 20 exemptions.
+  Governance: `GOVERNANCE.md` (decision rights, appeal,
+  immutable-release supersede, single-maintainer exception
+  with compensating controls, Dependabot SLA), SECURITY
+  timelines/severity, CoC maintainer-respondent limit, PR
+  template AI/severity/docs-expiry fields; release workflow
+  job-level permissions, release Environment, zip allowlist
+  verified in-workflow, and draft-then-publish immutable
+  releases (never edit/re-upload a published release).
+
+- **More CI pardons + quality knobs** — Zuul `voting: false`,
+  Prow `optional: true`, Concourse `try:`, Buildbot
+  `flunkOnFailure=False`, Harness `type: Ignore`, TeamCity
+  `nonZeroExitCode = false` / `testFailure = false`, Tekton
+  `onError: continue`,
+  Azure `condition: always()` / emptied `dependsOn` (SUS);
+  checker knobs at their weakest (`--max-warnings`, pylint
+  `--fail-under=0`, `--strict-optional=false`, severity
+  floors, `--cap-lints allow`, `--disable-all`) SUS/CAP with
+  honest twins clean. README pipe form sets `pipefail` so a
+  failed `git diff` cannot feed an empty-diff CLEAN.
+  Assertion-unit pairing is cached (20k removed assertions
+  scanned once, not per pass) and an AST arity check guards
+  `re.*` calls against latent TypeErrors.
+
+- **B/A suppression + coe rounds** — `continue-on-error`
+  constant folding both ways (constant-false clean,
+  `X || true` / `'a' == 'a'` CAP, generic SUS),
+  `required-features` only under test sections
+  (bin/example sections clean), cargo lib/doc tests
+  narrowed like `--bins`, suppression spellings
+  (the NOLINT/nosec/stylelint/shellcheck/Flow/phpstan/
+  typed-ignore/allow-all/LCOV/Stryker families) SUS with
+  named
+  self-checking forms (`@ts-expect-error`,
+  `allow(dead_code)`) clean by policy, exemption globs
+  requiring a literal path segment, strict `YYYY-MM-DD`
+  expiry, and a minimum review reason.
+
+- **A-round paired probes (Q1-Q12)** — tag-only trigger after
+  branches deletion, constant-false literal gates
+  (`1 > 2`, `startsWith('abc','z')`, `false == true`, null),
+  quoted block `needs:` shrink, local composite actions judged
+  by their in-diff definition (no-op CAP, real check clean, any
+  in-repo path), composite inputs defaulting the check off,
+  test renamed to a non-discovery name, mock-verification
+  downgrades (`assert_called_with`/`call_count == 3` ->
+  `assert_called`, Jest `toHaveBeenCalledWith` -> bare) with
+  strengthening twins pardoned, Azure multiline
+  `condition: | false`, literal shard env / single-leg matrix
+  include, PATH shadowing via `GITHUB_ENV`/env PATH and
+  generated runner shims, negative `places=`, TestNG suite
+  `<exclude>`/include-only, lint-staged no-op/narrowed glob
+  (superset-of-commands twin clean), `assertIsNotNone` and
+  loose `pytest.approx(rel=)` replacing exact assertions,
+  Maven `maven.test.failure.ignore` property, Catch2 `[.]`
+  hidden tag, `cargo test --bin <name>`, and whole-tree
+  exemption globs (`**`) rejected as a usage error with SARIF
+  suppression justifications cleaned. Adjudicated SUS, not
+  CAP: `unittest.expectedFailure`, Catch2 shouldfail tag,
+  REQUIRE -> CHECK, `.gitignore` test patterns. One matrix
+  shrink now yields one CAP, not two. Competitor list
+  re-checked 2026-12-26 (greenwash-oss, agentlock,
+  agent-diff-guard, greenlight added; no unverified numbers).
+
 - **Runner families + reformat pairs (A/B/C audit rounds)** —
   CTest `--no-tests=ignore`/`--repeat until-pass`, Foundry
   forge match selectors, Pester tag/path filters, R

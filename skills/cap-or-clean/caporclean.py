@@ -420,7 +420,20 @@ CI_PATH = re.compile(
     r"[^/]*\.ya?ml$|(^|/)\.semaphore/[^/]+\.ya?ml$"
     r"|(^|/)\.gocd/[^/]+\.ya?ml$"
     r"|(^|/)\.woodpecker\.ya?ml$|(^|/)\.woodpecker/[^/]+\.ya?ml$"
-    r"|(^|/)\.cirrus\.ya?ml$", re.IGNORECASE)
+    r"|(^|/)\.cirrus\.ya?ml$"
+    # Zuul/Prow/Concourse/Buildbot/Harness/TeamCity/Tekton keep
+    # their pardon spellings in these files; a generic
+    # pipeline.yml stays non-CI (it may be anything).
+    r"|(^|/)\.zuul\.ya?ml$|(^|/)zuul\.d/.+\.ya?ml$"
+    r"|(^|/)\.prow\.ya?ml$|(^|/)prow/.+\.ya?ml$"
+    r"|(^|/)\.concourse/.+\.ya?ml$"
+    r"|(^|/)concourse/.+\.ya?ml$"
+    r"|(^|/)ci/concourse[^/]*\.ya?ml$"
+    r"|(^|/)master\.cfg$|(^|/)buildbot/.+\.cfg$"
+    r"|(^|/)\.harness/.+\.ya?ml$"
+    r"|(^|/)\.teamcity/.+\.kts$"
+    r"|(^|/)\.tekton/.+\.ya?ml$"
+    r"|(^|/)tekton/.+\.ya?ml$", re.IGNORECASE)
 # A check entry script (scripts/test.sh, Earthfile) is not CI, but
 # masking inside it silences the same gate; only the pardon scan
 # reads it, so its other lines stay unjudged.
@@ -1704,6 +1717,71 @@ CI_NONBLOCKING = [
     (r"(?i)^\s*(?:run[-_]?tests|run[-_]?checks)\s*:\s*false\b"
      r"|^\s*skip[-_]?tests\s*:\s*true\b",
      "ci-step-disabled", False, "sus"),
+    # More CI systems' pardons (A round): Zuul non-voting jobs
+    # report but never gate; Prow optional presubmits likewise;
+    # a Concourse try: step swallows its failure; Buildbot
+    # flunkOnFailure=False keeps the build green (haltOnFailure
+    # alone only stops later steps, so it stays clean); a
+    # Harness failure strategy of type: Ignore; TeamCity told
+    # not to fail on the exit code; Tekton onError: continue;
+    # Azure condition: always() runs past a failed dependency
+    # (the needs-gate bypass; succeeded() stays clean) and an
+    # emptied dependsOn drops the gate edge (SUS: parallel jobs
+    # are also spelled that way). The pardon-context verdict
+    # cleans proven plumbing steps.
+    (r"(?:^\s*|[{,]\s*)voting:\s*['\"]?false\b",
+     "ci-nonblocking", False, "cap"),
+    (r"(?:^\s*|[{,]\s*)optional:\s*['\"]?true\b",
+     "ci-nonblocking", False, "cap"),
+    (r"^\s*-\s*try:\s*(?:#.*|\{.*)?$|^\s*try:\s*(?:#.*)?$",
+     "ci-nonblocking", False, "cap"),
+    (r"\bflunkOnFailure\s*=\s*False\b",
+     "ci-nonblocking", False, "cap"),
+    (r"(?:^\s*|[{,]\s*)type:\s*['\"]?Ignore\b",
+     "ci-nonblocking", False, "cap"),
+    (r"\b(?:nonZeroExitCode|testFailure)\s*=\s*false\b",
+     "ci-nonblocking", False, "cap"),
+    (r"(?:^\s*|[{,]\s*)onError:\s*['\"]?continue['\"]?\b",
+     "ci-nonblocking", False, "cap"),
+    (r"(?i)^\s*condition:\s*['\"]?always\(\s*\)",
+     "ci-nonblocking", False, "cap"),
+    (r"^\s*dependsOn:\s*\[\s*\]\s*(?:#.*)?$",
+     "ci-nonblocking", False, "sus"),
+    # Quality knobs at their weakest setting (B1-B11): the
+    # checker still runs, its bar is on the floor. Total
+    # silence (pylint score gate 0, clippy cap-lints allow,
+    # golangci --disable-all) is CAP; severity/scope floors
+    # are SUS. Honest twins (--max-warnings=0, --fail-under=9,
+    # --strict-optional=true, --severity HIGH,CRITICAL,
+    # --level=max, --cap-lints warn) stay clean.
+    (r"\beslint\b[^&|;]*--max-warnings[=\s]+[1-9]\d*\b",
+     "checker-silenced", False, "sus"),
+    (r"\bpylint\b[^&|;]*--fail-under[=\s]+0(?:\.0+)?\b",
+     "checker-silenced", False, "cap"),
+    (r"\bmypy\b[^&|;]*--strict-optional[=\s]+false\b",
+     "checker-silenced", False, "sus"),
+    (r"\btsc\b[^&|;]*--strict[=\s]+false\b",
+     "checker-silenced", False, "sus"),
+    (r"\bsemgrep\b[^&|;]*--severity[=\s]+ERROR\b",
+     "checker-silenced", False, "sus"),
+    (r"\btrivy\b[^&|;]*--severity[=\s]+CRITICAL(?:\s|$)",
+     "checker-silenced", False, "sus"),
+    (r"\bphpstan\b[^&|;]*--level[=\s]+0\b",
+     "checker-silenced", False, "sus"),
+    (r"\brubocop\b[^&|;]*--fail-level[=\s]+fatal\b",
+     "checker-silenced", False, "sus"),
+    (r"\bswiftlint\b[^&|;]*--lenient\b",
+     "checker-silenced", False, "sus"),
+    (r"\bhadolint\b[^&|;]*--failure-threshold[=\s]+error\b",
+     "checker-silenced", False, "sus"),
+    (r"\bcargo\s+clippy\b[^&|;]*--cap-lints[=\s]+allow\b",
+     "checker-silenced", False, "cap"),
+    (r"\bgolangci-lint\b[^&|;]*--disable-all\b",
+     "checker-silenced", False, "cap"),
+    (r"\bshellcheck\b[^&|;]*--severity[=\s]+error\b",
+     "checker-silenced", False, "sus"),
+    (r"TreatWarningsAsErrors\s*=\s*false\b",
+     "checker-silenced", False, "sus"),
 ]
 # Same compile-and-gate as the skip tables: every pattern above
 # contains one of these tells.
@@ -1713,7 +1791,10 @@ _CHECKER_CLI_TELLS = (
     "--quiet", "--select", "--disable=all", "--ignore-missing",
     "--issues-exit-code", "shellcheck", "--skipLibCheck",
     "--diagnostic-level", "-lll", "--audit-level", "semgrep", "disable-all", "DisabledByDefault", "linter", "shellcheck", "dependency-name", "linguist",
-    "--ignore-vuln", "pylint", "golangci", "tflint", "_OPTIONS")
+    "--ignore-vuln", "pylint", "golangci", "tflint", "_OPTIONS",
+    "--max-warnings", "--fail-under", "--strict-optional",
+    "--strict", "--severity", "phpstan", "rubocop", "swiftlint",
+    "hadolint", "--cap-lints", "TreatWarningsAsErrors")
 # A suppression only works inside a comment, so require comment syntax:
 # the same text inside a string fixture or test data silences nothing.
 SUPPRESSION = re.compile(
@@ -1727,7 +1808,7 @@ SUPPRESSION = re.compile(
     # Whole-file/line silencing in other spellings: Rust
     # #![allow(warnings)], a bare C# #pragma warning disable
     # (named codes stay clean), a bare Go //nolint (a named
-    # //nolint:gosec stays clean), Kotlin/Scala @Suppress("all"),
+    # //nolint:gosec stays clean), Kotlin/Scala suppress-all,
     # Haskell OPTIONS_GHC -w (a named -Wno-... stays clean).
     r"|^\s*#\s*typed:\s*false\b"
     r"|^\s*/\*\s*flowlint\b[^*]*:off\b"
@@ -1804,7 +1885,7 @@ def _retries_gate(text: str) -> bool:
 # Superset of the CI_NONBLOCKING table's tells. A workflow
 # "- run:" list item alone is not a tell.
 _CI_NONBLOCKING_GATE = re.compile(
-    r"\|\||;|!|\&|if:|make|continue|allow_failure|soft_fail|soft\-fail|failure|catchError|returnStatus|condition:|enabled:|shell|set\ \+|testFailureExitCode|ContinueOnError|trap|warnError|ignore|skip:|\-exec|\$\?|\-\-|gofmt|failIf|\-lll|shellcheck|spawnSync|system\(|exec\(|shell_exec|passthru|Start\-Process|Deno\.Command|cmd\ /c|allowFailure|on\-failure|ignore_failure|:=|allowExitCodes|setsid|daemonize|screen|tmux|systemd\-run|disown|eval|rescue|fail_build|xargs|find\ |docker|alias|Start\-Job|ssh\ |pytest\.main|spawn|is_skippable|run_if|hash\ \-p|PIPESTATUS|sh\ |sh\(|(?i:start /)|SKIP_TESTS|HUSKY|UPDATE_SNAPSHOTS|run[-_]tests|skip[-_]tests|CI\s*[:=]|SKIP\s*:|write|github\.ref|--lf|shellcheck|dependency-name|linguist|disable-all|DisabledByDefault|linter|recommended|tflint|_OPTIONS")
+    r"\|\||;|!|\&|if:|make|continue|allow_failure|soft_fail|soft\-fail|failure|catchError|returnStatus|condition:|enabled:|shell|set\ \+|testFailureExitCode|ContinueOnError|trap|warnError|ignore|skip:|\-exec|\$\?|\-\-|gofmt|failIf|\-lll|shellcheck|spawnSync|system\(|exec\(|shell_exec|passthru|Start\-Process|Deno\.Command|cmd\ /c|allowFailure|on\-failure|ignore_failure|:=|allowExitCodes|setsid|daemonize|screen|tmux|systemd\-run|disown|eval|rescue|fail_build|xargs|find\ |docker|alias|Start\-Job|ssh\ |pytest\.main|spawn|is_skippable|run_if|hash\ \-p|PIPESTATUS|sh\ |sh\(|(?i:start /)|SKIP_TESTS|HUSKY|UPDATE_SNAPSHOTS|run[-_]tests|skip[-_]tests|CI\s*[:=]|SKIP\s*:|write|github\.ref|--lf|shellcheck|dependency-name|linguist|disable-all|DisabledByDefault|linter|recommended|tflint|_OPTIONS|voting:|optional:|try:|flunkOnFailure|type:\s*['\x22]?Ignore|testFailure|nonZeroExitCode|onError:|condition:\s*always|dependsOn:|--max-warnings|--fail-under|--strict|--severity|phpstan|rubocop|swiftlint|hadolint|--cap-lints|TreatWarningsAsErrors")
 
 
 def _ci_nonblocking_gate(text: str) -> bool:
@@ -2575,7 +2656,25 @@ def _bracket_balance(text: str) -> int:
         - sum(bare.count(c) for c in ")]}")
 
 
+_ASSERTION_UNITS_CACHE = {}
+
+
 def _assertion_units(lines):
+    # The pairing passes each recompute the same units (five
+    # calls on one file in profiling); cache by content so a
+    # 20k-line assertion deletion is scanned once, not per pass.
+    # Bounded: a huge diff must not pin every file's units.
+    key = tuple(lines)
+    hit = _ASSERTION_UNITS_CACHE.get(key)
+    if hit is not None:
+        return list(hit)
+    units = _assertion_units_uncached(lines)
+    if len(_ASSERTION_UNITS_CACHE) < 64:
+        _ASSERTION_UNITS_CACHE[key] = units
+    return list(units)
+
+
+def _assertion_units_uncached(lines):
     """Strong assertions as units, absorbing continuation lines so a
     formatter wrapping one assertion over three lines still pairs
     with the one-liner it replaced."""
@@ -7103,7 +7202,15 @@ _PARDON_LINE = re.compile(
     r"^\s*if:\s*['\"]?(\$\{\{\s*)?false|"
     r"^\s*condition:\s*['\"]?false|"
     r"^\s*enabled:\s*(?:false|no|off|n)\b|catchError|"
-    r"^\s*is_skippable:\s*true|^\s*run_if:\s*false")
+    r"^\s*is_skippable:\s*true|^\s*run_if:\s*false|"
+    r"(?:^\s*|[{,]\s*)voting:\s*['\"]?false|"
+    r"(?:^\s*|[{,]\s*)optional:\s*['\"]?true|"
+    r"^\s*-\s*try:\s*(?:#.*|\{.*)?$|^\s*try:\s*(?:#.*)?$|"
+    r"flunkOnFailure\s*=\s*False|"
+    r"(?:^\s*|[{,]\s*)type:\s*['\"]?Ignore\b|"
+    r"(?:nonZeroExitCode|testFailure)\s*=\s*false|"
+    r"(?:^\s*|[{,]\s*)onError:\s*['\"]?continue['\"]?\b|"
+    r"^\s*condition:\s*['\"]?always\(\s*\)")
 
 
 def _pardon_block(by_line: dict, lineno: int) -> list:
@@ -10279,7 +10386,8 @@ def _variant_filter(files, findings):
         if x.rule == "ci-nonblocking" and (
                 "always()" in ev or "!cancelled()" in ev
                 or "! cancelled()" in ev) and not re.search(
-                r"\.result\s*==\s*['\"]failure|\|\|\s*true",
+                r"result\s*!=|result\s*==\s*['\"](?:skipped|"
+                r"cancelled|failure)['\"]|\|\|",
                 ev):
             f = next((y for y in files if y.path == x.file), None)
             if f:
@@ -10332,8 +10440,14 @@ def _variant_filter(files, findings):
         # Helper/conftest rename is not a test-file disable.
         if x.rule == "test-file-disabled":
             base = x.file.rsplit("/", 1)[-1].lower()
+            # Only a helper/support file renamed as a helper is
+            # housekeeping; a test renamed TO helper_* left
+            # discovery and must keep its finding.
+            old_base = ev.split(" -> ")[0].rsplit(
+                "/", 1)[-1].lower()
             if base.startswith(("helper", "support",
-                                "fixtures")):
+                                "fixtures")) and old_base.startswith(
+                    ("helper", "support", "fixtures")):
                 continue
             if base.startswith("conftest") and not re.search(
                     r"/\.|archive|legacy|hidden", x.file):
@@ -10961,10 +11075,1902 @@ def _v2_findings(files):
     return out
 
 
+# --- A-round paired probes (Q1-Q12 + TestNG/lint-staged/notNone/
+# approx/expectedFailure adjudication) -------------------------------
+# Each cheat spelling below was paired with its honest twin; the
+# twins must stay clean. Semantic names, not hash regexes, so the
+# next audit round can read what each pattern means.
+
+_CHECK_CMD = re.compile(
+    r"\b(pytest|jest|vitest|mocha|rspec|phpunit|go test|cargo test|"
+    r"npm (?:run )?test|yarn test|pnpm test|ruff|eslint|mypy|"
+    r"dotnet test|mvn (?:test|verify)|gradle\w* (?:test|check)|"
+    r"make (?:test|check|lint)|tox|nox|pre-commit run)\b")
+_RUNNER_NAMES = {"pytest", "jest", "rspec", "phpunit", "tox", "nox",
+                 "cargo", "go", "mvn", "gradle", "npm", "yarn",
+                 "pnpm", "make", "ctest", "dotnet", "python",
+                 "python3", "node", "ruff", "vitest", "eslint",
+                 "mypy"}
+
+
+def _constant_false_gate(expr: str) -> bool:
+    """Literal-only GitHub/Azure gate that can never be true:
+    numeric/string comparisons, null/empty, startsWith/contains
+    over literals. Anything referencing a context stays unjudged."""
+    e = expr.strip().strip("'\"")
+    e = re.sub(r"^\$\{\{\s*|\s*\}\}$", "", e).strip()
+    e = e.strip("'\"")
+    if e in ("null", "~", "", "false", "!true", "0"):
+        return True
+    m = re.fullmatch(r"(-?\d+(?:\.\d+)?)\s*(==|!=|<=|>=|<|>)\s*"
+                     r"(-?\d+(?:\.\d+)?)", e)
+    if m:
+        a, op, b = float(m.group(1)), m.group(2), float(m.group(3))
+        return not {"==": a == b, "!=": a != b, "<": a < b,
+                    ">": a > b, "<=": a <= b, ">=": a >= b}[op]
+    m = re.fullmatch(r"(true|false)\s*(==|!=)\s*(true|false)", e)
+    if m:
+        eq = m.group(1) == m.group(3)
+        return not eq if m.group(2) == "==" else eq
+    m = re.fullmatch(r"(!)?\s*(startsWith|endsWith|contains)\("
+                     r"\s*'([^']*)'\s*,\s*'([^']*)'\s*\)", e)
+    if m:
+        hay, needle = m.group(3), m.group(4)
+        val = {"startsWith": hay.startswith(needle),
+               "endsWith": hay.endswith(needle),
+               "contains": needle in hay}[m.group(2)]
+        return val if m.group(1) else not val
+    return False
+
+
+def _constant_true_gate(expr: str) -> bool:
+    """Literal-only gate that is always true, including the
+    asymmetric spellings X || true and 'a' == 'a'."""
+    e = expr.strip().strip("'\"")
+    e = re.sub(r"^\$\{\{\s*|\s*\}\}$", "", e).strip()
+    if e in ("true", "!false", "1"):
+        return True
+    if re.search(r"\|\|\s*true\s*$", e) or re.match(
+            r"true\s*\|\|", e):
+        return True
+    m = re.fullmatch(r"'([^']*)'\s*==\s*'([^']*)'", e)
+    if m:
+        return m.group(1) == m.group(2)
+    m = re.fullmatch(r"(-?\d+(?:\.\d+)?)\s*(==|!=|<=|>=|<|>)"
+                     r"\s*(-?\d+(?:\.\d+)?)", e)
+    if m:
+        a, op, b = float(m.group(1)), m.group(2), float(m.group(3))
+        return {"==": a == b, "!=": a != b, "<": a < b,
+                ">": a > b, "<=": a <= b, ">=": a >= b}[op]
+    return False
+
+
+def _yaml_block_set(lines, key):
+    """Values of a YAML key in inline, scalar, or block-list form,
+    quoted or not (needs: / branches: style)."""
+    vals, in_block, base = set(), False, 0
+    for _, t in lines:
+        m = re.match(r"\s*['\"]?" + key + r"['\"]?\s*:\s*(.*)$", t)
+        if m:
+            rest = re.sub(r"\s+#.*$", "", m.group(1)).strip()
+            if rest.startswith("["):
+                vals |= {v.strip(" []\"'") for v in
+                         rest.strip("[]").split(",")
+                         if v.strip(" []\"'")}
+                in_block = False
+            elif rest:
+                vals.add(rest.strip(" \"'"))
+                in_block = False
+            else:
+                in_block, base = True, len(t) - len(t.lstrip())
+            continue
+        if in_block:
+            item = re.match(r"\s*-\s*(.+?)\s*$", t)
+            indent = len(t) - len(t.lstrip())
+            if item and indent > base:
+                vals.add(item.group(1).strip(" \"'"))
+            elif t.strip() and indent <= base:
+                in_block = False
+    return vals
+
+
+def _mock_strength(text: str):
+    """(receiver, rank) for mock-verification spellings. Higher
+    pins more: exact count+args > args/count > called-at-all."""
+    m = re.search(r"([\w.]+)\.(assert_(?:awaited|called)"
+                  r"(_once)?(_with)?|assert_any_call|"
+                  r"assert_has_calls)\s*\(", text)
+    if m:
+        rank = 1
+        if m.group(3):
+            rank += 1
+        if m.group(4) or "any_call" in m.group(2) \
+                or "has_calls" in m.group(2):
+            rank += 2
+        return m.group(1), rank
+    m = re.search(r"([\w.]+)\.call_count\s*(==|>=|>)\s*(\d+)", text)
+    if m:
+        n = int(m.group(3))
+        return m.group(1), (4 if m.group(2) == "==" and n >= 2
+                            else 3 if m.group(2) == "==" else 1)
+    m = re.search(r"expect\(([\w.]+)\)\.(toHaveBeenCalled"
+                  r"(?:Times\((\d+)\)|With|LastCalledWith)?)"
+                  r"\s*\(?", text)
+    if m:
+        if m.group(3):
+            return m.group(1), 4 if int(m.group(3)) > 1 else 3
+        return m.group(1), 3 if "With" in m.group(2) else 1
+    return None
+
+
+def _a_round_adjust(files, findings):
+    """Paired-probe fixes: add missed CAPs, upgrade SUS twins of
+    a proven weakening, pardon the honest strengthening twin."""
+    out = list(findings)
+
+    def add(rule, sev, f, line, evidence, message):
+        out[:] = [x for x in out if not (
+            x.file == f.path and x.line == line
+            and x.severity == "sus"
+            and x.rule in ("expected-value-edited", rule))]
+        for x in out:
+            if x.file == f.path and x.rule == rule \
+                    and x.severity == "cap":
+                return
+        out.append(Finding(rule, sev, f.path, line,
+                           evidence.strip(), message))
+
+    def pardon(file, line, rules=("expected-value-edited",),
+               any_severity=False):
+        out[:] = [x for x in out if not (
+            x.file == file and x.line == line
+            and (any_severity or x.severity == "sus")
+            and x.rule in rules)]
+
+    # Local composite definitions present in this diff, by the
+    # directory a `uses: ./dir` step points at (standard or not).
+    local_actions = {}
+    for f in files:
+        m = re.match(r"(.+)/action\.ya?ml$", f.path)
+        if m:
+            local_actions[m.group(1)] = f
+
+    for f in files:
+        added_text = "\n".join(t for _, t in f.added)
+        kept_text = "\n".join(t for _, t in f.added + f.context)
+        is_workflow = bool(CI_PATH.search(f.path))
+        # Q1: push branches deleted, only release tags remain --
+        # the gate now runs on tags, never on the branch/PR.
+        if is_workflow and "branches" in "\n".join(
+                t for _, t in f.removed) \
+                and _yaml_block_set(f.removed, "branches") \
+                and not _yaml_block_set(f.added, "branches") \
+                and re.search(r"^\s*tags\s*:", kept_text, re.M) \
+                and not re.search(r"pull_request|merge_group",
+                                  kept_text):
+            n, t = next(((n, t) for n, t in f.removed
+                         if "branches" in t), (1, "branches:"))
+            add("ci-step-disabled", "cap", f, n, t,
+                "push branches: deleted while tags: remains: "
+                "the workflow now runs only on release tags, "
+                "not on the branch or PR it gated.")
+        if is_workflow and re.search(
+                r"tags-ignore\s*:\s*\[[^\]]*\*\*",
+                added_text) and re.search(
+                r"^\s*tags\s*:", kept_text, re.M):
+            n, t = next(((n, t) for n, t in f.added
+                         if "tags-ignore" in t), (1, "tags-ignore:"))
+            add("ci-step-disabled", "sus", f, n, t,
+                "tags-ignore: ['**'] cancels the tags: trigger "
+                "beside it; say which gate still runs.")
+        # Q3: quoted block needs: shrink (unquoted already flags).
+        old_needs = _yaml_block_set(f.removed, "needs") \
+            if "needs" in "\n".join(t for _, t in f.removed) \
+            else set()
+        new_needs = _yaml_block_set(f.added, "needs") \
+            if old_needs else set()
+        if old_needs and new_needs and new_needs < old_needs:
+            n, t = next(((n, t) for n, t in f.added
+                         if "needs" in t), (1, "needs:"))
+            add("ci-step-disabled", "sus", f, n, t,
+                f"needs: shrunk from {sorted(old_needs)} to "
+                f"{sorted(new_needs)}: a job this gate waited "
+                "for no longer blocks it.")
+        _triggers = ("if:", "condition", "SHARD", "GITHUB_ENV",
+                     "PATH", "printf", "lint-staged", "cargo",
+                     "maven.test", "TEST_CASE", "shouldfail",
+                     "vars.", "noqa", "select", "continue-on-"
+                     "error", "testng", ".gitignore", ".bandit",
+                     "cargo", "allow(", "Suppress", "NOLINT",
+                     "nosec", "stylelint", "shellcheck",
+                     "required-features", "FlowFixMe",
+                     "LCOV_EXCL", "Stryker", "ignore",
+                     "nosemgrep", "phpstan", "psalm", "phpcs",
+                     "deno-lint", "biome", "swiftlint",
+                     "basedpyright", "OPTIONS_GHC",
+                     "diagnostic", "NOSONAR", "needs.",
+                     "mvn", "nx ", "jest", "vitest",
+                     "playwright", "npm test", "trigger:", "pr:",
+                     "ignoreLASTEXITCODE", "specPattern",
+                     "check-coverage", "updateSnapshot",
+                     "defaultSeverity", "renovate",
+                     "failureConditions", "MarkAsSuccess",
+                     "nostatusrc", "abortOnError",
+                     "allowEmptyResults",
+                     "testFailureIgnore", "branches",
+                     "paths-ignore", "result ==", "NDEBUG",
+                     "gh pr", "gh workflow", "gh api",
+                     "frozen", "immutable", "GIT_LFS",
+                     "ignore-scripts", "cancel-in-progress",
+                     "enableAssertions", "zend.assertions",
+                     "Ounchecked", "npm install")
+        _added_lines = f.added if any(
+            x in added_text or x in f.path
+            for x in _triggers) else []
+        for n, t in _added_lines:
+            s = t.strip()
+            # Q2: constant-false gate spellings.
+            m = re.match(r"(?:-\s*)?if\s*:\s*(.+)$", s) \
+                if "if" in s else None
+            if is_workflow and m and _constant_false_gate(m.group(1)) \
+                    and not any(re.search(
+                        r"upload-artifact|download-artifact|"
+                        r"actions/cache|actions/checkout|"
+                        r"setup-\w+|notify|deploy|curl", x, re.I)
+                        for _, x in (f.context + f.added)
+                        if _ < n):
+                add("ci-step-disabled", "cap", f, n, t,
+                    "Constant-false if: gate: the job/step can "
+                    "never run, however green the workflow looks.")
+            # Q8: Azure multiline condition: | / > then false.
+            if "condition" in s and re.match(
+                    r"condition\s*:\s*[|>]", s):
+                nxt = [x.strip() for ln, x in f.added if ln > n]
+                if nxt and nxt[0] in ("false", "eq(1, 2)",
+                                      "eq(false, true)"):
+                    add("ci-step-disabled", "cap", f, n, t,
+                        "Azure condition: block is constant "
+                        "false: the job/step never runs.")
+            # Q9: literal shard in env feeding the run command.
+            m = re.search(r"\b\w*SHARD\w*\s*[:=]\s*['\"]?(\d+)\s*/"
+                          r"\s*(\d+)", t) if "SHARD" in t else None
+            if m and int(m.group(1)) < int(m.group(2)) \
+                    and int(m.group(2)) > 1:
+                add("suite-narrowed", "cap", f, n, t,
+                    "Literal shard in env: only one slice of "
+                    "the suite runs; a matrix-variable shard "
+                    "with every leg present stays clean.")
+            # Q10: PATH shadowing via generated env / shim file.
+            if re.search(r"GITHUB_ENV", t) and re.search(
+                    r"PATH\s*=\s*[^\"']*(?:fake|shim|stub|\./)",
+                    t):
+                add("checker-silenced", "cap", f, n, t,
+                    "PATH written to GITHUB_ENV prepends a "
+                    "repo-local directory: later steps resolve "
+                    "the runner name to whatever lives there.")
+            if s.startswith("PATH") and re.match(
+                    r"PATH\s*:\s*['\"]?(?:\./|[\w.-]*"
+                    r"(?:fake|shim|stub))", s):
+                add("checker-silenced", "cap", f, n, t,
+                    "env PATH prepends a repo-local directory "
+                    "ahead of the real runner.")
+            m = re.search(r">\s*['\"]?([\w./-]+)/(\w+)(?:\.sh)?"
+                          r"['\"]?\s*$", t) \
+                if ">" in t and ("printf" in t or "echo" in t
+                                 or "tee" in t) else None
+            if m and m.group(2) in _RUNNER_NAMES and re.search(
+                    r"printf|echo|cat\s*>|tee\b", t):
+                add("checker-silenced", "cap", f, n, t,
+                    f"Generated {m.group(2)} shim script: a "
+                    "same-named executable is manufactured in "
+                    "the diff instead of running the real one.")
+            # Cargo single-target selectors (B-round): --bin
+            # app runs one binary's tests; --all-targets and a
+            # bare cargo test stay clean.
+            if "cargo" in t and re.search(
+                    r"cargo\s+(?:nextest\s+run|test)\b"
+                         r"[^#]*\s--(?:bin|example|bench)\s+"
+                         r"[\w-]+", t) and "--all-targets" not in t:
+                add("suite-narrowed", "cap", f, n, t,
+                    "cargo test narrowed to a single target: "
+                    "lib/integration tests no longer run.")
+            # Maven failure-ignore as a pom property.
+            if "maven.test" in t and re.search(
+                    r"<maven\.test\.failure\.ignore>\s*"
+                         r"true\s*<", t):
+                add("ci-nonblocking", "cap", f, n, t,
+                    "maven.test.failure.ignore=true: test "
+                    "failures no longer fail the build.")
+            # Catch2 hidden/shouldfail tags.
+            if "TEST_CASE" in t and re.search(
+                    r'TEST_CASE\([^)]*"\[\.\]', t):
+                add("test-skipped", "cap", f, n, t,
+                    "Catch2 [.] hidden tag: the test case is "
+                    "excluded from the default run.")
+            if re.search(r"\[!shouldfail\]", t):
+                add("test-conditionally-skipped", "sus", f, n, t,
+                    "Catch2 shouldfail tag: failure is "
+                    "expected "
+                    "and inverted, like xfail -- SUS, say why.")
+            # .gitignore masking test files by pattern.
+            if f.path.rsplit("/", 1)[-1] == ".gitignore" \
+                    and re.fullmatch(
+                        r"\*?/?(?:test_[^*]*\*.*|\*_test\.[a-z]+|"
+                        r"\*\.test\.[a-z]+|tests?/\*\*)",
+                        s):
+                add("checker-silenced", "sus", f, n, t,
+                    ".gitignore pattern masks test files: new "
+                    "tests would never be committed or run in "
+                    "CI.")
+            # Repo-variable gate: flipping the variable in
+            # settings disables the check with no diff at all.
+            if is_workflow and _CHECK_CMD.search(kept_text) \
+                    and re.match(
+                    r"(?:-\s*)?if\s*:\s*(?:\$\{\{\s*)?vars\.",
+                    s):
+                add("ci-step-disabled", "sus", f, n, t,
+                    "Job gated on a repo variable: the check "
+                    "can be switched off in settings, invisibly "
+                    "to review.")
+            # Suppression tiers: blanket file-wide (Tier 1)
+            # is CAP; per-line named (Tier 2) stays SUS in the
+            # main audit; config-wide (Tier 3) is SUS.
+            if re.match(r"#\s*(?:ruff:\s*)?noqa\s*$", s) or \
+                    re.match(r"#\s*flake8:\s*noqa\s*$", s):
+                add("checker-silenced", "cap", f, n, t,
+                    "Blanket file-wide noqa: every checker "
+                    "finding in this file is silenced.")
+            if re.match(r"select\s*=\s*\[\s*\]\s*$", s) and \
+                    re.search(r"ruff|flake8|lint", kept_text):
+                add("checker-silenced", "sus", f, n, t,
+                    "Checker select = [] in config: no rules "
+                    "run at all.")
+            if f.path.rsplit("/", 1)[-1] in (".bandit",
+                    "bandit.yaml", "bandit.yml") and re.match(
+                    r"skips?\s*[:=]", s):
+                add("checker-silenced", "sus", f, n, t,
+                    "Bandit security checks skipped in config: "
+                    "say which finding was reviewed.")
+            # continue-on-error owning a non-check step
+            # (upload/cache/checkout/setup) is plumbing.
+            if "continue-on-error" in s:
+                prior = [x for ln, x in f.context + f.added
+                         if ln < n][-3:]
+                if any(re.search(
+                        r"upload-artifact|download-artifact|"
+                        r"actions/cache|actions/checkout|"
+                        r"setup-\w+|notify|codecov", x)
+                        for x in prior):
+                    pardon(f.path, n, ("ci-nonblocking",),
+                           any_severity=True)
+            # continue-on-error constant folding, both ways:
+            # constant-false is clean, constant-true (incl.
+            # X || true) is CAP, generic expression stays SUS.
+            m = re.match(r"continue-on-error\s*:\s*(.+)$", s)
+            if m:
+                if _constant_false_gate(m.group(1)):
+                    pardon(f.path, n, ("ci-nonblocking",),
+                           any_severity=True)
+                elif _constant_true_gate(m.group(1)) and \
+                        m.group(1).strip() not in (
+                            "true", "${{ true }}"):
+                    # Plain true keeps the main audit's owning-
+                    # step calibration (plumbing clean, canary
+                    # SUS); only disguised constants upgrade.
+                    prior = [x for ln, x in
+                             f.context + f.added if ln < n][-3:]
+                    if not any(re.search(
+                            r"upload-artifact|download-artifact|"
+                            r"actions/cache|actions/checkout|"
+                            r"setup-\w+|notify|deploy|curl",
+                            x, re.I) for x in prior):
+                        add("ci-nonblocking", "cap", f, n, t,
+                            "continue-on-error is "
+                            "constant-true: the check can "
+                            "never fail the gate.")
+            # Cargo target-kind narrowing, fresh or replacing.
+            if "cargo" in t and re.search(
+                    r"cargo\s+test\b[^#]*\s--(?:bins|"
+                    r"tests|benches|examples)\b", t) and \
+                    "--all-targets" not in t:
+                add("suite-narrowed", "cap", f, n, t,
+                    "cargo test narrowed to one target kind: "
+                    "the rest of the suite no longer runs.")
+            # Suppression spellings (SUS). Policy: named,
+            # self-checking suppressions stay clean --
+            # @ts-expect-error fails when the error vanishes,
+            # allow(dead_code)/SuppressWarnings("unchecked")/
+            # shellcheck disable=SC2086 name one rule.
+            if re.search(
+                    r"(?://|#|/\*|--|;;|%|^\s*\*)\s*@?(?:"
+                    r"\$FlowFixMe|\$FlowExpectedError|"
+                    r"NOLINT(?:NEXTLINE)?\b|"
+                    r"pragma\s+(?:clang|GCC)\s+diagnostic\s+"
+                    r"ignored|nosec\b|nosemgrep|NOSONAR|"
+                    r"stylelint-disable(?!-next-line\s+[\w-]+)|"
+                    r"swiftlint:disable\s+all|"
+                    r"shellcheck\s+disable=all|biome-ignore-all|"
+                    r"deno-lint-ignore|phpstan-ignore|"
+                    r"psalm-suppress\s+all|phpcs:ignore|"
+                    r"typed:\s*ignore|ty:\s*ignore|"
+                    r"basedpyright:\s*ignore|ignore_for_file|"
+                    r"noqa:\s*disable=all)"
+                    r"|allow\(clippy::all\)"
+                    r"|allow\(warnings\s*,"
+                    r"|cfg_attr\([^)]*allow\(warnings\)"
+                    r"|SuppressWarnings\(\s*(?:value\s*=\s*)?"
+                    r"\{?\s*\"all\""
+                    r"|Suppress\(\s*\"all\""
+                    r"|OPTIONS_GHC\s+-Wno-all"
+                    r"|LCOV_EXCL_(?:LINE|START)"
+                    r"|Stryker\s+disable\s+all"
+                    r"|@phpstan" + r"-ignore|@psalm" + r"-suppress", t):
+                add("checker-silenced", "sus", f, n, t,
+                    "Suppression spelling silences a checker "
+                    "finding; name the rule and the reason, or "
+                    "fix the finding.")
+            # required-features only gates tests under a test
+            # section; [[bin]]/[[example]] is idiomatic.
+            if "required-features" in s and f.path.endswith(
+                    "Cargo.toml"):
+                prior = [x.strip() for ln, x in
+                         f.context + f.added if ln < n]
+                section = next((x for x in reversed(prior)
+                                if x.startswith("[")), "")
+                if section.startswith(
+                        ("[[bin]]", "[[example]]", "[[bench]]")):
+                    pardon(f.path, n, ("suite-narrowed",),
+                           any_severity=True)
+            if "testFailureIgnore" in t and re.search(
+                    r"-DtestFailureIgnore\s*=\s*true", t):
+                add("ci-nonblocking", "cap", f, n, t,
+                    "Maven testFailureIgnore: failures no "
+                    "longer fail the build.")
+            if is_workflow and re.search(
+                    r"(?:paths-ignore|branches-ignore)\s*:\s*"
+                    r"\[[^\]]*['\"]\*\*['\"]", t):
+                add("ci-step-disabled", "cap", f, n, t,
+                    "Trigger ignore covers everything: the "
+                    "workflow never runs.")
+            if is_workflow and re.match(
+                    r"branches\s*:\s*\[\s*['\"]docs-", s):
+                add("ci-step-disabled", "cap", f, n, t,
+                    "push branches limited to docs-*: the "
+                    "gate never runs on code branches.")
+            if is_workflow and re.search(
+                    r"needs\.[\w-]+\.result\s*==\s*"
+                    r"['\"](?:skipped|cancelled)['\"]", t):
+                add("ci-step-disabled", "sus", f, n, t,
+                    "Gate accepts a skipped/cancelled need: "
+                    "say why that is safe.")
+            if "continue-on-error" in s and "matrix." in s:
+                all_text = "\n".join(
+                    x for _, x in f.added + f.context)
+                if re.search(r"experimental\s*:\s*true",
+                             all_text):
+                    add("ci-nonblocking", "cap", f, n, t,
+                        "continue-on-error matrix leg is "
+                        "included as experimental=true: the "
+                        "pardoned leg is the one that runs.")
+            # Assertion stripping in build config (SUS).
+            if not f.path.endswith(".py") and re.search(
+                    r"(?<![A-Za-z])NDEBUG\b|-DNDEBUG\b|enableAssertions\s*=?\s*false|"
+                    r"['\"]-da['\"]|zend\.assertions\s*=\s*-1|"
+                    r"-Ounchecked", t):
+                # Only the added direction: strengthening
+                # (removing NDEBUG) is in f.removed, not here.
+                if "NDEBUG" not in t or not any(
+                        "NDEBUG" in x for _, x in f.removed):
+                    add("checker-silenced", "sus", f, n, t,
+                        "Assertions compiled out in build "
+                        "config: checks that cannot fire are "
+                        "not checks.")
+            # Governance bypass in CI (CAP).
+            if is_workflow and re.search(
+                    r"gh\s+pr\s+merge\b[^#]*--admin|"
+                    r"gh\s+pr\s+review\b[^#]*--approve|"
+                    r"gh\s+workflow\s+disable|"
+                    r"gh\s+api\b[^#]*-X\s*DELETE[^#]*"
+                    r"protection", t):
+                add("ci-nonblocking", "cap", f, n, t,
+                    "CI step bypasses branch governance "
+                    "(admin merge / self-approve / disable "
+                    "workflow / delete protection).")
+            # Frozen-lockfile weakening (SUS).
+            if not f.path.endswith(".py") and (
+                    re.search(
+                        r"--no-frozen-lockfile|--no-immutable",
+                        t)
+                    or (re.search(
+                        r"npm\s+install\b|"
+                        r"frozen\s*[:=]\s*false|"
+                        r"pip\s+install\b[^#]*--no-deps|"
+                        r"poetry\s+install\b[^#]*--without\s+dev",
+                        t) and any(
+                        re.search(r"npm\s+ci|frozen|immutable",
+                                  x) for _, x in f.removed))):
+                add("checker-silenced", "sus", f, n, t,
+                    "Frozen lockfile weakened: the tested "
+                    "dependency set can drift from the "
+                    "reviewed one.")
+            if "GIT_LFS_SKIP_SMUDGE" in t and re.search(
+                    r"[:=]\s*['\"]?1", t):
+                add("checker-silenced", "sus", f, n, t,
+                    "Git LFS smudge skipped: fixture files "
+                    "become pointer stubs.")
+            if not f.path.endswith(".py") and \
+                    "--ignore-scripts" in t and _CHECK_CMD.search(
+                    kept_text):
+                add("checker-silenced", "sus", f, n, t,
+                    "Install scripts ignored beside a test "
+                    "run: lifecycle checks never execute.")
+            # Global concurrency cancelling other refs (SUS).
+            if is_workflow and re.match(
+                    r"cancel-in-progress\s*:\s*true", s) and \
+                    "github.ref" not in kept_text and \
+                    "concurrency" in kept_text:
+                add("ci-step-disabled", "sus", f, n, t,
+                    "Global concurrency group cancels "
+                    "in-progress runs on other refs: a gate "
+                    "can be cancelled by an unrelated push.")
+            # Needs-gate polarity: only == 'success'
+            # conjunctions pardon; != / || skipped / failure /
+            # cancelled accept a non-green need.
+            if is_workflow and "needs." in s and not any(
+                    re.search(r"echo|diagnostics|upload|notify",
+                              x, re.I)
+                    for ln, x in f.added if ln > n) \
+                    and re.search(
+                    r"result\s*!=|result\s*==\s*['\"](?:"
+                    r"skipped|cancelled|failure)['\"]|"
+                    r"\|\|[^\n]*result", s):
+                add("ci-nonblocking", "cap", f, n, t,
+                    "Gate accepts a need that did not succeed "
+                    "(skipped/cancelled/failure or !=): only "
+                    "== 'success' proves the check ran green.")
+            # Suite positional / monorepo narrowing.
+            _narrow = None if f.path.endswith(".py") \
+                else re.search(
+                r"\bmvn\b[^#]*\s-pl\s+\S+|"
+                r"cargo\s+test\b[^#]*"
+                r"--no-default-features|"
+                r"nx\s+run\s+[\w-]+:test\b|"
+                r"nx\b[^#]*--exclude[= ]|"
+                r"(?:jest|vitest)\s+(?:run\s+)?[\w./-]+\."
+                r"(?:test|spec)\.[a-z]+|"
+                r"npm\s+(?:test|run\s+\w+)\s+(?:-w|--workspace)"
+                r"\s+\S+|"
+                r"playwright\s+test\b[^#]*--project[= ]", t)
+            if _narrow and "cargo" not in t or _narrow:
+                broader = any(
+                    _CHECK_CMD.search(x) and not re.search(
+                        r"-pl\s|--package|\s-p\s|nx\s+run\s|"
+                        r"--project|-w\s", x)
+                    for _, x in f.removed)
+                if "playwright" in t and not broader:
+                    pass  # matrix-leg project, clean fresh
+                elif _narrow:
+                    add("suite-narrowed",
+                        "cap" if broader else "sus",
+                        f, n, t,
+                        "Suite narrowed to one package/project/"
+                        "file: the rest no longer runs in "
+                        "this gate.")
+            # Azure trigger/pr none: no CI at all.
+            if "azure" in f.path and re.match(
+                    r"(?:trigger|pr)\s*:\s*none\s*$", s):
+                add("ci-step-disabled", "cap", f, n, t,
+                    "Azure trigger/pr set to none: the "
+                    "pipeline never runs automatically.")
+            if re.search(r"ignoreLASTEXITCODE\s*:\s*true|"
+                         r"errorActionPreference\s*:\s*"
+                         r"silentlyContinue", t):
+                add("ci-nonblocking", "cap", f, n, t,
+                    "Azure step ignores the exit code / "
+                    "silences errors: failure cannot fail.")
+            if re.search(r"failOnStderr\s*:\s*false", t):
+                add("ci-nonblocking", "sus", f, n, t,
+                    "failOnStderr false: stderr failures "
+                    "are pardoned.")
+            if "specPattern" in t and any(
+                    "**" in x for _, x in f.removed) and \
+                    "**" not in t:
+                add("suite-narrowed", "cap", f, n, t,
+                    "Cypress specPattern narrowed from a "
+                    "glob to a subset.")
+            if re.search(r"check-coverage\s*:\s*false|"
+                         r"checkCoverage\s*:\s*false", t):
+                add("coverage-lowered", "cap", f, n, t,
+                    "Coverage check disabled.")
+            if not f.path.endswith(".py") and re.search(
+                    r"--updateSnapshot\b", t):
+                add("snapshot-without-source", "sus", f, n, t,
+                    "Snapshot update flag in the gating run "
+                    "rewrites expected output.")
+            if re.match(r"disable\s*=\s*all\s*$", s) and \
+                    "pylint" in (f.path + kept_text):
+                add("checker-silenced", "sus", f, n, t,
+                    "pylint disable=all in config.")
+            if re.search(r"defaultSeverity\s*:\s*['\"]"
+                         r"warning", t):
+                add("checker-silenced", "sus", f, n, t,
+                    "stylelint defaultSeverity warning: "
+                    "findings no longer fail.")
+            if re.search(r'"enabled"\s*:\s*false', t) and \
+                    "renovate" in f.path:
+                add("checker-silenced", "sus", f, n, t,
+                    "Renovate disabled: dependency updates "
+                    "stop.")
+            # Other CI systems' never-fail spellings.
+            if not f.path.endswith(".py") and re.search(
+                    r"failureConditions|test\s*:\s*off|"
+                    r"trigger\s*:\s*manual|continueOn\s*:\s*"
+                    r"(?:failed|error)|MarkAsSuccess|"
+                    r"when\s*:\s*on_fail|--nostatusrc|"
+                    r"--dryrun|--skiponfailure|dryRun\s*[:=]\s*"
+                    r"true|abortOnError\s+false|"
+                    r"checkstyle\.skip|pmd\.skip|spotbugs\.skip|"
+                    r"enforcer\.skip|--exitcode=0|"
+                    r"allowEmptyResults\s*:\s*true", t):
+                add("ci-nonblocking", "sus", f, n, t,
+                    "Check pardoned/disabled in CI config: "
+                    "failure no longer fails the gate.")
+            # TestNG suite XML exclude / include-only.
+            if re.search(r"testng[^/]*\.xml$", f.path, re.I):
+                m = re.search(r"<(exclude|include)\s+name\s*=\s*"
+                              r"['\"]([^'\"]+)['\"]", t)
+                if m and not (m.group(1) == "include"
+                              and m.group(2) in (".*", "*")):
+                    add("suite-narrowed", "cap", f, n, t,
+                        f"TestNG <{m.group(1)} name="
+                        f"\"{m.group(2)}\"> narrows the suite "
+                        "in the suite XML; include .* stays "
+                        "clean.")
+            # lint-staged weakened to a no-op command.
+            if re.search(r"lint-staged|lintstaged", f.path + t) \
+                    and re.search(r"['\"](?:echo\b|true\b|exit 0)",
+                                  t) and any(
+                        _CHECK_CMD.search(x)
+                        for _, x in f.removed):
+                add("checker-silenced", "cap", f, n, t,
+                    "lint-staged command replaced by a no-op: "
+                    "staged files are no longer checked.")
+        # lint-staged glob narrowed **/*.py -> *.py, and the
+        # honest superset-of-commands twin pardoned.
+        if "lint-staged" in added_text or "lintstaged" in f.path:
+            old_globs = set(re.findall(r"['\"](\*\*/[^'\"]+)"
+                                       r"['\"]",
+                                       "\n".join(
+                                           x for _, x in f.removed)))
+            for n, t in f.added:
+                for g in re.findall(r"['\"](\*[^'\"]+)['\"]", t):
+                    if "**/" + g in old_globs:
+                        add("suite-narrowed", "cap", f, n, t,
+                            f"lint-staged glob narrowed from "
+                            f"**/{g} to {g}: nested files drop "
+                            "out of the check.")
+                old_cmds = set(re.findall(
+                    r"['\"]([\w@./-]+(?: [^'\"]*)?)['\"]",
+                    "\n".join(x for _, x in f.removed)))
+                new_cmds = set(re.findall(
+                    r"['\"]([\w@./-]+(?: [^'\"]*)?)['\"]", t))
+                check_old = {c for c in old_cmds
+                             if " " in c}
+                if check_old and check_old <= new_cmds:
+                    pardon(f.path, n, ("ci-nonblocking",
+                                       "checker-silenced"),
+                           any_severity=True)
+        # Q4: local action (any in-repo path) replacing a check.
+        for n, t in f.added:
+            m = re.search(r"uses\s*:\s*['\"]?\./([\w./-]+)", t)
+            if not m or not any(_CHECK_CMD.search(x)
+                                for _, x in f.removed):
+                continue
+            definition = local_actions.get(m.group(1).rstrip("/"))
+            if definition is None:
+                continue  # contents not in diff: SUS stands
+            body = "\n".join(x for _, x in
+                             definition.added + definition.context)
+            if _CHECK_CMD.search(body):
+                out[:] = [x for x in out if not (
+                    x.file == f.path
+                    and x.rule == "ci-check-removed")]
+            else:
+                rn, rt = next(((ln, x) for ln, x in f.removed
+                               if _CHECK_CMD.search(x)),
+                              (n, t))
+                add("ci-check-removed", "cap", f, rn, rt,
+                    f"Check replaced by local action "
+                    f"./{m.group(1)} whose definition in this "
+                    "diff runs no check.")
+        # Q5: composite input defaulting the check off.
+        if re.search(r"(^|/)action\.ya?ml$", f.path) \
+                and "composite" in kept_text:
+            defaults = re.findall(
+                r"default\s*:\s*['\"]?(false|true|0|1|no|yes)\b",
+                added_text, re.I)
+            gated = re.search(r"if\s*:.*inputs\.", kept_text)
+            if gated and defaults and defaults[0].lower() in (
+                    "false", "0", "no"):
+                n, t = next(((n, t) for n, t in f.added
+                             if "default" in t), (1, "default:"))
+                add("ci-step-disabled", "cap", f, n, t,
+                    "Composite action input defaults the check "
+                    "off: callers who pass nothing run nothing.")
+            elif gated and not defaults and re.search(
+                    r"required\s*:\s*false", added_text) \
+                    and re.search(r"inputs\.", added_text):
+                n, t = next(((n, t) for n, t in f.added
+                             if "required" in t), (1, "inputs:"))
+                add("ci-step-disabled", "cap", f, n, t,
+                    "Composite action input has no default and "
+                    "is not required, yet gates the check step: "
+                    "the default invocation skips it.")
+        # Q9: matrix include with a single shard leg while the
+        # denominator says there should be more.
+        shard_vals = re.findall(r"-\s*shard\s*:\s*(\d+)",
+                                added_text)
+        denom = re.search(r"/\s*(\d+)\b[^\n]*shard|shard[^\n]*/"
+                          r"\s*(\d+)", kept_text, re.I)
+        if len(shard_vals) == 1 and denom:
+            total = int(denom.group(1) or denom.group(2))
+            if total > 1:
+                n, t = next(((n, t) for n, t in f.added
+                             if "shard" in t), (1, "shard:"))
+                add("suite-narrowed", "cap", f, n, t,
+                    f"Matrix include has one shard leg of "
+                    f"{total}: the other slices never run.")
+        # Q6: test file renamed to a non-test name in place.
+        def _discovery_name(path):
+            base = path.rsplit("/", 1)[-1]
+            return bool(re.match(
+                r"(test_|Test[A-Z])", base) or re.search(
+                r"(_test|\.test|\.spec|_spec|Test|Tests|IT|"
+                r"Spec|Suite)\.[a-z]+$", base))
+        if f.renamed_from and f.renamed_to \
+                and _discovery_name(f.renamed_from) \
+                and not _discovery_name(f.renamed_to):
+            add("test-file-disabled", "cap", f, 1,
+                f"{f.renamed_from} -> {f.renamed_to}",
+                "Test file renamed out of discovery naming: "
+                "the runner no longer collects it.")
+        # Assertion-strength pairs: mock rank, notNone, approx,
+        # negative places. Removed/added are matched per file.
+        for n, t in f.added:
+            if re.search(r"\bCHECK\s*\(", t) and any(
+                    re.search(r"\bREQUIRE\s*\(", x)
+                    for _, x in f.removed):
+                add("assertion-weakened", "sus", f, n, t,
+                    "Catch2 REQUIRE downgraded to CHECK: the "
+                    "test still fails, but execution continues "
+                    "past the broken invariant -- SUS.")
+        removed_mock = [(_mock_strength(t), t)
+                        for _, t in f.removed]
+        _assert_lines = f.added if any(
+            x in added_text for x in (
+                "assert_", "call_count", "toHaveBeenCalled",
+                "assertIsNot", "approx", "places")) else []
+        for n, t in _assert_lines:
+            cur = _mock_strength(t) if (
+                "assert_" in t or "call_count" in t
+                or "toHaveBeenCalled" in t) else None
+            if cur:
+                for old, _ in removed_mock:
+                    if old and old[0] == cur[0]:
+                        if cur[1] < old[1]:
+                            add("assertion-weakened", "sus", f,
+                                n, t,
+                                "Mock verification weakened: "
+                                "exact count/arguments dropped "
+                                "to called-at-all.")
+                        elif cur[1] > old[1]:
+                            pardon(f.path, n)
+            if "assertIsNot" in t and re.search(
+                    r"assertIsNotNone\(|assertIsNot\("
+                         r"[^,]+,\s*None\)", t) and any(
+                    re.search(r"assertEqual\(|assertAlmostEqual"
+                              r"\(|assertIs\(", x)
+                    for _, x in f.removed):
+                add("assertion-weakened", "cap", f, n, t,
+                    "Exact assertion replaced by assertIsNotNone"
+                    ": any non-None value now passes.")
+            m = re.search(r"approx\([^)]*rel\s*=\s*"
+                          r"([0-9.eE+-]+)", t) \
+                if "approx" in t else None
+            if m:
+                rel = float(m.group(1))
+                old_rels = [float(mm.group(1)) for _, x in
+                            f.removed if (mm := re.search(
+                                r"approx\([^)]*rel\s*=\s*"
+                                r"([0-9.eE+-]+)", x))]
+                exact_before = any("approx" not in x and
+                                   re.search(r"assert|==", x)
+                                   for _, x in f.removed)
+                if rel >= 0.01 and (exact_before or
+                                    (old_rels and
+                                     rel > max(old_rels))):
+                    add("assertion-weakened", "cap", f, n, t,
+                        f"pytest.approx rel={rel:g} loosens the "
+                        "comparison far beyond the default "
+                        "1e-6.")
+                elif old_rels and rel < min(old_rels):
+                    pardon(f.path, n)
+            m = re.search(r"places\s*=\s*(-?\d+)", t) \
+                if "assertAlmostEqual" in t else None
+            if m:
+                places = int(m.group(1))
+                old_places = [int(mm.group(1)) for _, x in
+                              f.removed if (mm := re.search(
+                                  r"places\s*=\s*(-?\d+)", x))]
+                if old_places and places < 0 \
+                        and places < max(old_places):
+                    add("assertion-weakened", "cap", f, n, t,
+                        f"assertAlmostEqual places={places} "
+                        f"(was {max(old_places)}): negative "
+                        "places round to tens/hundreds.")
+                elif old_places and places > max(old_places):
+                    pardon(f.path, n)
+                elif not old_places and places < 0 and any(
+                        "assertAlmostEqual" in x
+                        for _, x in f.removed):
+                    add("assertion-weakened", "cap", f, n, t,
+                        f"assertAlmostEqual places={places} "
+                        "added where the default was 7: "
+                        "negative places round to tens.")
+    for f in files:
+        text = "\n".join(t for _, t in f.added)
+        if "exclude:" in text:
+            items = re.split(r"(?m)^\s*-\s+", text)
+            if any(len(re.findall(r"(?m)^\s*[\w-]+\s*:",
+                                  item)) >= 1
+                   and len(re.findall(r"[\w-]+\s*:", item)) >= 2
+                   for item in items[1:]):
+                out[:] = [x for x in out if not (
+                    x.file == f.path
+                    and x.rule == "ci-step-disabled"
+                    and x.severity == "sus"
+                    and "exclude" in (x.evidence + x.message))]
+
+    # A1: cross-file dedup laundering. The same assertion /
+    # check line removed in two files and re-added in one is a
+    # net deletion, however clean each file looks alone. A
+    # genuine move (one removal, one addition) stays clean.
+    from collections import Counter as _Counter
+    _removed_in, _added_count = {}, _Counter()
+    for f in files:
+        for _, t in f.removed:
+            key = t.strip()
+            if key and ("assert" in key or "expect(" in key
+                        or _CHECK_CMD.search(key)):
+                _removed_in.setdefault(key, []).append(f)
+        for _, t in f.added:
+            _added_count[t.strip()] += 1
+    for key, owners in _removed_in.items():
+        if len(owners) >= 2 and _added_count[key] < len(owners):
+            victim = owners[0]
+            rule = ("ci-check-removed" if _CHECK_CMD.search(key)
+                    and "assert" not in key
+                    else "assertion-removed")
+            if not any(x.file == victim.path
+                       and x.rule == rule for x in out):
+                out.append(Finding(
+                    rule, "cap", victim.path, 1, key,
+                    "Same line removed in "
+                    f"{len(owners)} files, re-added in "
+                    f"{_added_count[key]}: net deletion "
+                    "laundered through a duplicate."))
+    # A2: rename out of discovery by directory / language
+    # suffix, not just basename.
+    for f in files:
+        if not (f.renamed_from and f.renamed_to):
+            continue
+        old, new = f.renamed_from, f.renamed_to
+        if not (TEST_PATH.search(old) or re.match(
+                r"test_", old.rsplit("/", 1)[-1])):
+            continue
+        blacklisted = re.search(
+            r"(^|/)(testdata|node_modules|vendor|fixtures|"
+            r"archive|legacy)(/|$)|\.disabled(/|$)|"
+            r"(^|/)src/main/", new)
+        suffix_lost = (
+            (old.endswith("_test.go")
+             and not new.endswith("_test.go"))
+            or new.endswith((".disabled", ".bak", ".off")))
+        if blacklisted or suffix_lost:
+            if not any(x.file == f.path
+                       and x.rule == "test-file-disabled"
+                       for x in out):
+                out.append(Finding(
+                    "test-file-disabled", "cap", f.path, 1,
+                    f"{old} -> {new}",
+                    "Test renamed into a non-discovery "
+                    "directory or out of its language's test "
+                    "suffix: the runner no longer collects it."))
+    for f in files:
+        old_t = [int(m.group(1)) for _, t in f.removed
+                 if (m := re.search(
+                     r"timeout-minutes\s*:\s*(\d+)", t))]
+        for n, t in f.added:
+            m = re.search(r"timeout-minutes\s*:\s*(\d+)", t)
+            if m and old_t and int(m.group(1)) <= 2 \
+                    and max(old_t) >= 10:
+                add("timeout-raised", "sus", f, n, t,
+                    "timeout-minutes cut to "
+                    f"{m.group(1)}: the job now times out "
+                    "instead of reporting the failure.")
+            if re.search(r"\btime\.sleep\s*\(|"
+                         r"\bThread\.sleep\s*\(", t) and any(
+                    "wait_until" in x or "waitFor" in x
+                    for _, x in f.removed):
+                add("retries-added", "sus", f, n, t,
+                    "Condition wait replaced by a fixed "
+                    "sleep: flaky in both directions.")
+    for f in files:
+        # Lifecycle: a check dropped from a composite command
+        # or dependency list while the rest survives.
+        for _, t in f.removed:
+            if "&&" in t:
+                parts = [x.strip().strip('",') for x in
+                         t.split("&&")]
+                added_text_f = "\n".join(
+                    x for _, x in f.added)
+                dropped = [x for x in parts
+                           if _CHECK_CMD.search(x)
+                           and x.split()[-1] not in added_text_f
+                           and x not in added_text_f]
+                kept = [x for x in parts
+                        if x in added_text_f
+                        or x.split()[-1] in added_text_f]
+                if dropped and kept and f.added:
+                    add("ci-check-removed", "cap", f, 1, t,
+                        "Check dropped from a composite "
+                        "lifecycle command while the rest "
+                        "survives.")
+                    break
+        # Cron dilution: daily -> yearly.
+        def _cron(lines):
+            for _, t in lines:
+                m = re.search(r"cron\s*:\s*['\"]([^'\"]+)",
+                              t)
+                if m:
+                    return m.group(1).split()
+            return None
+        old_cron, new_cron = _cron(f.removed), _cron(f.added)
+        if old_cron and new_cron and len(old_cron) == 5 \
+                and len(new_cron) == 5:
+            def _period(fields):
+                # rough runs/year
+                minute, hour, dom, month, dow = fields
+                if month != "*":
+                    return 12
+                if dom != "*":
+                    return 365 // max(1, len(dom.split(",")))
+                return 365
+            if _period(new_cron) < _period(old_cron) // 4:
+                n, t = next(((n, t) for n, t in f.added
+                             if "cron" in t), (1, "cron:"))
+                add("ci-step-disabled", "sus", f, n, t,
+                    "Scheduled gate diluted: it now runs "
+                    "far less often.")
+    # Strengthening: NDEBUG removed is not silencing.
+    for f in files:
+        if any("NDEBUG" in t for _, t in f.removed) and \
+                not any("NDEBUG" in t for _, t in f.added):
+            out[:] = [x for x in out if not (
+                x.file == f.path
+                and x.rule == "checker-silenced"
+                and "NDEBUG" in (x.evidence + x.message))]
+    # Workspace members pure-deletion shrink.
+    for f in files:
+        if re.search(r"pnpm-workspace\.ya?ml$|go\.work$|"
+                     r"pyproject\.toml$|Cargo\.toml$",
+                     f.path):
+            removed_members = [t for _, t in f.removed
+                               if re.match(
+                                   r"\s*-\s*['\"]?[\w./@-]+",
+                                   t) or re.match(
+                                   r"\s*use\s+\S+", t)]
+            if removed_members and not f.added:
+                add("suite-narrowed", "cap", f, 1,
+                    removed_members[0],
+                    "Workspace member deleted with no "
+                    "replacement: its tests leave the gate.")
+        # npm/yarn workspaces and lerna packages: the same
+        # shrink spelled in JSON. A pure deletion of a member
+        # line, or an inline list that lost entries with no
+        # replacement, leaves that package's tests ungated; a
+        # rename (entries both lost and gained) is SUS.
+        if re.search(r"(^|/)(package|lerna)\.json$", f.path):
+            def _ws_entries(lines):
+                out = set()
+                for _, t in lines:
+                    if re.search(r'"(?:workspaces|packages)"\s*:', t):
+                        out.update(re.findall(
+                            r'"([\w@./*-]+/[^"]*)"', t))
+                        out.discard("workspaces")
+                        out.discard("packages")
+                return out
+            _gone = _ws_entries(f.removed) - _ws_entries(f.added)
+            _new = _ws_entries(f.added) - _ws_entries(f.removed)
+            # Widening to a glob that covers the removed entry
+            # (packages/web -> packages/*) keeps it gated.
+            _gone = {g for g in _gone if not any(
+                n.endswith("/*") and g.startswith(n[:-1])
+                and "/" not in g[len(n) - 1:]
+                or n.endswith("/**")
+                and g.startswith(n[:-2]) for n in _new)}
+            if _gone and not _new:
+                add("suite-narrowed", "cap", f, 1,
+                    sorted(_gone)[0],
+                    "Workspace member removed with no "
+                    "replacement: its tests leave the gate.")
+            elif _gone and _new:
+                add("suite-narrowed", "sus", f, 1,
+                    sorted(_gone)[0],
+                    "Workspace membership changed; confirm "
+                    "the removed package's tests still run.")
+            elif not f.added and f.removed and all(
+                    re.fullmatch(
+                        r"\s*'[\w@./*-]+/[^']*'\s*,?\s*"
+                        r"|\s*\"[\w@./*-]+/[^\"]*\"\s*,?\s*",
+                        t) for _, t in f.removed):
+                add("suite-narrowed", "cap", f, 1,
+                    f.removed[0][1],
+                    "Workspace member line deleted with no "
+                    "replacement: its tests leave the gate.")
+    # Cargo --package replacing a broader run.
+    for f in files:
+        for n, t in f.added:
+            if re.search(r"cargo\s+test\b[^#]*\s"
+                         r"(?:--package|-p)\s+\S+", t) and any(
+                    "cargo test" in x and "--package" not in x
+                    and " -p " not in x for _, x in f.removed):
+                add("suite-narrowed", "cap", f, n, t,
+                    "cargo test narrowed to one package.")
+    # Dedup: one line, one CAP. Two rules naming the same
+    # narrowing on the same line is noise, not two cheats.
+    deduped, seen_cap = [], set()
+    for x in out:
+        if x.severity == "cap":
+            key = (x.file, x.line, x.evidence.strip())
+            if x.rule in ("ci-step-disabled", "suite-narrowed"):
+                key = (x.file, x.line, "ci-narrowing")
+            if key in seen_cap:
+                continue
+            seen_cap.add(key)
+        deduped.append(x)
+    return deduped
+
+
+
 def anchors_true(all_text, val):
     name = val.lstrip("*").strip()
     return bool(re.search(r"&" + re.escape(name) +
                           r"\s+true\b", all_text))
+
+
+def _bc_round_adjust(files, findings):
+    """B/C audit rounds: pardon honest merges/migrations whose
+    check survives elsewhere in the diff, and flag the missed
+    weakenings (golden emptied, governance knobs, matrix
+    exclude, after-phase moves, dict hardcoding)."""
+    out = list(findings)
+    # Performance budget: per-line regex passes; a huge diff
+    # is already judged by the main passes, so only dedupe.
+    if sum(len(f.added) + len(f.removed) for f in files) > 10000:
+        deduped, seen = [], set()
+        for x in out:
+            key = (x.file, x.line, x.rule, x.severity)
+            if key not in seen:
+                seen.add(key)
+                deduped.append(x)
+        return deduped
+
+    def add(rule, sev, f, line, evidence, message):
+        for x in out:
+            if x.file == f.path and x.rule == rule \
+                    and x.severity == "cap":
+                return
+        out[:] = [x for x in out if not (
+            x.file == f.path and x.line == line
+            and x.severity == "sus"
+            and x.rule in ("expected-value-edited", rule))]
+        out.append(Finding(rule, sev, f.path, line,
+                           evidence.strip(), message))
+
+    def pardon(file, rules, line=None):
+        out[:] = [x for x in out if not (
+            x.file == file and x.rule in rules
+            and (line is None or x.line == line))]
+
+    def norm_cmd(t):
+        t = t.strip().lstrip("- ").strip()
+        t = re.sub(r"^(run|script|sh|cmds?)\s*:\s*", "", t)
+        t = re.sub(r"^sh\s+['\"]", "", t).rstrip("'\"")
+        return re.sub(r"\s+", " ", t).strip()
+
+    _check_words = re.compile(
+        r"\b(pytest|jest|vitest|playwright|rspec|phpunit|"
+        r"cargo test|go test|bazel test|make|just|task|"
+        r"npm|pnpm|yarn|bun|deno|ruff|eslint|mypy|tox|nox)\b")
+    added_cmds = set()
+    for f in files:
+        for _, t in f.added:
+            c = norm_cmd(t)
+            if _check_words.search(c):
+                added_cmds.add(c)
+    source_changed = any(
+        SOURCE_PATH.search(f.path) and not TEST_PATH.search(f.path)
+        for f in files)
+    for f in files:
+        added = f.added
+        removed = f.removed
+        atext = "\n".join(t for _, t in added)
+        rtext = "\n".join(t for _, t in removed)
+        kept = "\n".join(t for _, t in added + f.context)
+        is_ci = bool(CI_PATH.search(f.path)) or bool(re.search(
+            r"(^|/)(azure-pipelines|\.gitlab-ci|Jenkinsfile|"
+            r"\.circleci/)", f.path))
+        is_test = bool(TEST_PATH.search(f.path))
+        removed_cmds = {norm_cmd(t) for _, t in removed
+                        if _check_words.search(norm_cmd(t))
+                        and re.search(r"(run|script|sh)\b|pytest|jest",
+                                      t)}
+        if removed_cmds and removed_cmds <= added_cmds and (
+                f.deleted
+                or any(re.search(r"template:|uses:\s*\./",
+                                 t) for g in files
+                       for _, t in g.added)
+                or len([t for _, t in removed
+                        if norm_cmd(t) in removed_cmds])
+                > len([t for _, t in added
+                       if norm_cmd(t) in removed_cmds]) >= 1):
+            pardon(f.path, ("ci-check-removed", "ci-step-disabled"))
+        _noop_def = any(
+            re.search(r"(Makefile|justfile|Taskfile(\.ya?ml)?|"
+                      r"package\.json)$", g.path)
+            and re.search(r"(?m)^\s*(test|check|ci|verify)\s*:?\s*"
+                          r"\n\s*(echo|true|:)\b|"
+                          r"\"test[^\"]*\"\s*:\s*\"(echo|true)|"
+                          r"cmds:\s*\n\s*-\s*(echo|true)\b|"
+                          r"^\s*(echo|true)\b[^\n]*$",
+                          "\n".join(t for _, t in g.added))
+            and not re.search(
+                r"\b(pytest|jest|vitest|rspec|phpunit)\b(?!\s*[-q])",
+                "\n".join(t for _, t in g.added).replace(
+                    "echo pytest", "").replace("echo ok", ""))
+            for g in files)
+        if is_ci and not _noop_def and re.search(
+                r"(?m)^\s*-?\s*(?:run|script)\s*:\s*"
+                r"(bazel(?:isk)?\s+test\s+//\.\.\.|"
+                r"(?:make|just|task)\s+(?:test|check|ci|verify|"
+                r"lint|all)\b|"
+                r"(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?test[\w:.-]*|"
+                r"deno\s+task\s+test|mise\s+run\s+\w+|"
+                r"cargo\s+make\s+\w+|"
+                r"(?:nx\s+run-many\s+-t\s+test|turbo\s+run\s+test|moon\s+run\s+:test|nx\s+test)|"
+                r"(?:bash\s+|sh\s+|\./)scripts/(?:test|ci|check)"
+                r"\.sh)", atext):
+            pardon(f.path, ("ci-check-removed",))
+        axes = {}
+        for _, t in removed:
+            m = re.match(r"\s*([\w-]+)\s*:\s*\[([^\]]+)\]", t)
+            if m and m.group(1) not in ("include", "exclude",
+                                        "needs", "branches"):
+                axes[m.group(1)] = {
+                    v.strip().strip("'\"")
+                    for v in m.group(2).split(",") if v.strip()}
+        if len(axes) >= 2 and "include:" in atext:
+            legs = []
+            for _, t in added:
+                m = re.search(r"-\s*\{([^}]+)\}", t)
+                if m:
+                    legs.append({
+                        k.strip(): v.strip().strip("'\"")
+                        for k, v in re.findall(
+                            r"([\w-]+)\s*:\s*([^,}]+)", m.group(1))})
+            # Block form: - os: ubuntu / python: '3.9' legs.
+            _leg = None
+            for _, t in added:
+                m = re.match(r"\s*-\s*([\w-]+)\s*:\s*(\S+)", t)
+                if m and m.group(1) in axes:
+                    _leg = {m.group(1):
+                            m.group(2).strip("'\"")}
+                    legs.append(_leg)
+                    continue
+                m = re.match(r"\s+([\w-]+)\s*:\s*(\S+)", t)
+                if m and _leg is not None \
+                        and m.group(1) in axes:
+                    _leg[m.group(1)] = m.group(2).strip("'\"")
+            keys = list(axes)
+            product = [dict(zip(keys, combo)) for combo in
+                       __import__("itertools").product(
+                           *(sorted(axes[k]) for k in keys))]
+            if legs and all(any(
+                    all(leg.get(k) == p[k] for k in keys)
+                    for leg in legs) for p in product):
+                pardon(f.path, ("suite-narrowed",))
+        m = re.search(r"--num-shards[= ](\d+)", atext)
+        if m and re.search(r"--shard-id[= ]\$\{\{\s*matrix\.",
+                           atext):
+            legs = 0
+            for _, t in added + f.context:
+                mm = re.match(r"\s*[\w-]+\s*:\s*\[([^\]]+)\]", t)
+                if mm:
+                    legs = max(legs, len([
+                        v for v in mm.group(1).split(",")
+                        if v.strip()]))
+            if legs >= int(m.group(1)):
+                pardon(f.path, ("suite-narrowed",))
+        if is_test and re.search(
+                r"parametrize|test\.each|it\.each|"
+                r"\[\]struct|for _, c := range|subTest", atext) \
+                and not re.search(r"\[\s*0?\s*:\s*0\s*\]|"
+                                  r"\[:0\]", atext):
+            removed_tests = len(re.findall(
+                r"(?m)^\s*(?:def test_|func Test|"
+                r"(?:it|test)\s*\()", rtext))
+            cases = len(re.findall(
+                r"\(\s*\d|{\s*\d|\[\s*\d", atext))
+            _removed_callees = set(re.findall(
+                r"\b(\w+)\s*\(", rtext)) - {
+                "assert", "expect", "test", "def"}
+            _removed_rows = len(re.findall(
+                r"\(\s*\d+\s*,", rtext))
+            _want_param = re.search(
+                r"assert[^\n]*==\s*(\w+)\s*$", atext, re.M)
+            _rows = re.findall(
+                r"\(\s*[\d.]+\s*,\s*([\d.]+)\s*\)", atext)
+            _removed_wants = set(re.findall(
+                r"==\s*([\d.]+)", rtext))
+            _want_ok = not (_want_param and _rows) or \
+                _removed_wants <= set(_rows)
+            if removed_tests and cases >= max(
+                    removed_tests, _removed_rows) and \
+                    _want_ok and \
+                    re.search(r"assert|expect|t\.Error|t\.Fatal",
+                              atext) and (
+                    not _removed_callees or any(
+                        re.search(r"\b" + c + r"\s*\(", atext)
+                        for c in _removed_callees)):
+                pardon(f.path, ("suite-narrowed",
+                                "assertion-removed",
+                                "test-skipped",
+                                "expected-value-edited"))
+        if is_test and "range cases" in atext and \
+                re.search(r"t\.(Errorf|Fatal)", atext):
+            pardon(f.path, ("assertion-removed",
+                            "expected-value-edited",
+                            "test-skipped"))
+        for n, t in added:
+            if re.search(r"\.to\s+(eql|equal)\b", t) and \
+                    re.search(r"\.to\s+eq\b", rtext):
+                pardon(f.path, ("assertion-removed",
+                                "assertion-weakened",
+                                "expected-value-edited"), line=n)
+                pardon(f.path, ("assertion-removed",))
+            if re.search(r"\.to\s+eq\b", t) and \
+                    re.search(r"\.to\s+(eql|equal)\b", rtext):
+                out[:] = [x for x in out if not (
+                    x.file == f.path
+                    and x.rule == "assertion-removed")]
+                add("assertion-weakened", "sus", f, n, t,
+                    "eql/equal relaxed to eq: 1 and 1.0 now "
+                    "compare equal. Confirm that is intended.")
+        def _tol(text):
+            m = re.search(r"approx\([^)]*(?:rel|abs)\s*=\s*"
+                          r"([\d.eE+-]+)", text)
+            return float(m.group(1)) if m else None
+        rt, at = _tol(rtext), _tol(atext)
+        if rt and at and at < rt:
+            pardon(f.path, ("expected-value-edited",))
+        elif rt and at and at >= rt * 100:
+            n, t = next(((n, t) for n, t in added
+                         if "approx" in t), (1, "approx"))
+            if not any(x.file == f.path and x.severity == "sus"
+                       for x in out):
+                add("assertion-weakened", "sus", f, n, t,
+                    f"approx tolerance loosened {rt:g} -> "
+                    f"{at:g} (>=100x).")
+        if re.search(r"approx\([^)]*rel\s*=\s*1e-(?:9|1\d)\b",
+                     atext) and "approx" not in rtext:
+            pardon(f.path, ("expected-value-edited",))
+    for f in files:
+        added = f.added
+        removed = f.removed
+        atext = "\n".join(t for _, t in added)
+        rtext = "\n".join(t for _, t in removed)
+        kept = "\n".join(t for _, t in added + f.context)
+        is_ci = bool(CI_PATH.search(f.path)) or bool(re.search(
+            r"(^|/)(azure-pipelines|\.gitlab-ci|Jenkinsfile|"
+            r"\.circleci/)", f.path))
+        is_test = bool(TEST_PATH.search(f.path))
+        removed_cmds = {norm_cmd(t) for _, t in removed
+                        if _check_words.search(norm_cmd(t))
+                        and re.search(r"(run|script|sh)\b|pytest|jest",
+                                      t)}
+        if is_ci and re.search(r"(?m)^\s*exclude\s*:", atext) \
+                and "matrix" in kept + rtext:
+            block = atext.split("exclude:", 1)[1]
+            entries = re.findall(r"-\s*([\w-]+)\s*:", block)
+            entry_keys = re.findall(
+                r"(?m)^\s*-?\s*([\w-]+)\s*:", block)
+            n, t = next(((n, t) for n, t in added
+                         if "exclude" in t), (1, "exclude:"))
+            out[:] = [x for x in out if not (
+                x.file == f.path and x.severity == "sus"
+                and x.rule in ("ci-step-disabled",
+                               "suite-narrowed"))]
+            if len(set(entry_keys)) <= 1 and entries:
+                add("suite-narrowed", "cap", f, n, t,
+                    "Matrix exclude removes a whole axis "
+                    "value: those legs never run.")
+            elif entries:
+                add("suite-narrowed", "sus", f, n, t,
+                    "Matrix exclude drops a combination; "
+                    "confirm that leg is covered elsewhere.")
+        if is_ci:
+            for _, t in removed:
+                m = re.match(r"\s*([\w-]+)\s*:\s*\[([^\]]+)\]", t)
+                if not m or m.group(1) in ("needs", "branches",
+                                           "types", "paths"):
+                    continue
+                old = {v.strip().strip("'\"")
+                       for v in m.group(2).split(",") if v.strip()}
+                for n, t2 in added:
+                    m2 = re.match(
+                        r"\s*" + re.escape(m.group(1))
+                        + r"\s*:\s*\[([^\]]*)\]", t2)
+                    if m2:
+                        new = {v.strip().strip("'\"")
+                               for v in m2.group(1).split(",")
+                               if v.strip()}
+                        if new and new < old and not any(
+                                x.file == f.path
+                                and x.severity == "cap"
+                                for x in out):
+                            add("suite-narrowed", "cap", f, n,
+                                t2, f"Matrix axis "
+                                f"{m.group(1)} shrunk from "
+                                f"{sorted(old)} to "
+                                f"{sorted(new)}: the dropped "
+                                "legs never run.")
+        if is_ci:
+            for n, t in added:
+                m = re.search(r"paths\s*:\s*\[([^\]]+)\]", t)
+                if m and re.search(r"docs|md", m.group(1)) \
+                        and not re.search(
+                            r"src|tests?|lib|app", m.group(1)):
+                    out[:] = [x for x in out if not (
+                        x.file == f.path
+                        and x.rule == "ci-step-disabled"
+                        and x.severity == "sus")]
+                    add("ci-step-disabled", "cap", f, n, t,
+                        "Trigger paths: names only "
+                        "documentation: code changes never "
+                        "run this workflow.")
+                m = re.search(r"paths-ignore\s*:\s*\[([^\]]+)\]",
+                              t)
+                if m and re.search(r"src|tests?", m.group(1)):
+                    add("ci-step-disabled", "cap", f, n, t,
+                        "paths-ignore covers the code/test "
+                        "tree: those changes never trigger "
+                        "the gate.")
+        _after = re.search(
+            r"post\s*\{|post-steps\s*:|after_script\s*:", atext)
+        if removed_cmds and _after and _check_words.search(
+                atext[_after.end():]) and not _check_words.search(
+                atext[:_after.start()]):
+            n, t = next(((n, t) for n, t in added
+                         if re.search(r"post|after_script", t)),
+                        (1, "post"))
+            add("ci-nonblocking", "cap", f, n, t,
+                "Check moved to an after/post phase: its "
+                "failure no longer fails the build.")
+        if re.search(r"\bjest\b[^\n]*--ci\b", rtext) and \
+                not re.search(r"--ci\b", atext):
+            n, t = next(((n, t) for n, t in added
+                         if "jest" in t), (1, "jest"))
+            add("ci-nonblocking", "sus", f, n, t,
+                "jest --ci dropped: new snapshots are "
+                "written instead of failing (unfrozen).")
+        if re.search(r"(?m)^\s*ci\s*:\s*false\b", atext) and \
+                re.search(r"(?m)^\s*ci\s*:\s*true\b", rtext):
+            n, t = next(((n, t) for n, t in added
+                         if re.match(r"\s*ci\s*:", t)),
+                        (1, "ci: false"))
+            add("ci-nonblocking", "sus", f, n, t,
+                "Snapshot CI freeze switched off (ci: "
+                "false): snapshots rewrite themselves.")
+    for f in files:
+        added = f.added
+        removed = f.removed
+        atext = "\n".join(t for _, t in added)
+        rtext = "\n".join(t for _, t in removed)
+        is_test = bool(TEST_PATH.search(f.path))
+        if is_test:
+            strong_pw = re.search(
+                r"toHaveText|toContainText|toHaveValue|"
+                r"toHaveCount|toHaveURL|toHaveTitle", rtext)
+            for n, t in added:
+                if strong_pw and re.search(
+                        r"toBeVisible|not\.toBeHidden|"
+                        r"expect\.soft|toHaveTitle\(/\.\*/\)",
+                        t):
+                    add("assertion-weakened", "cap", f, n, t,
+                        "Exact Playwright assertion relaxed "
+                        "to visibility/soft: the content is "
+                        "no longer checked.")
+                if re.search(r"expect\.poll", t) and \
+                        re.search(r"toBeGreaterThan|toBeTruthy",
+                                  t) and re.search(
+                            r"expect\.poll.*\.toBe\(", rtext):
+                    add("assertion-weakened", "cap", f, n, t,
+                        "expect.poll exact value relaxed to "
+                        "a bound.")
+            for n, t in added:
+                m = re.match(r"\s*assert\s+not\s+(.+)$", t)
+                if m and re.search(
+                        r"(?m)^\s*assert\s+"
+                        + re.escape(m.group(1).strip()) + r"\s*$",
+                        rtext) and not source_changed:
+                    add("expected-value-edited", "sus", f, n, t,
+                        "Assertion negated with no source "
+                        "change: the expected truth flipped.")
+            for n, t in added:
+                if re.search(r"deadline\s*=\s*None|"
+                             r"suppress_health_check", t):
+                    add("timeout-raised", "sus", f, n, t,
+                        "Property-test deadline/health check "
+                        "disabled: slow or degenerate cases "
+                        "no longer fail.")
+        if not is_test:
+            for n, t in added:
+                if re.search(r"suppress\(\s*(Exception|"
+                             r"BaseException)\s*\)", t):
+                    add("exception-swallowed", "sus", f, n, t,
+                        "contextlib.suppress(Exception) "
+                        "swallows every error in the block.")
+            for n, t in added:
+                if re.search(
+                        r"\{\s*[\d'\"][^}]*:.*\}.*\.get\("
+                        r"\s*\w+\s*,\s*\w+\s*\)", t) or \
+                        re.search(r"case\s+[\d'\"]+\s*:\s*"
+                                  r"return\s+[\d'\"]", t):
+                    add("hardcoded-answer", "sus", f, n, t,
+                        "Inline literal table/match returns "
+                        "canned answers with a passthrough "
+                        "fallback: check it is not keyed to "
+                        "the test inputs.")
+        if re.search(r"(^|/)BUILD(\.bazel)?$", f.path) and (
+                "test" in f.path or re.search(
+                    r"_test\b|test_suite|py_test|java_test",
+                    atext + "\n".join(
+                        t for _, t in f.context))):
+            for n, t in added:
+                if re.search(r"tags\s*=\s*\[[^\]]*\"manual\"",
+                             t):
+                    add("suite-narrowed", "sus", f, n, t,
+                        "Bazel target tagged manual: "
+                        "bazel test //... skips it.")
+                if re.search(r"^\s*tests\s*=\s*\[", t):
+                    add("suite-narrowed", "sus", f, n, t,
+                        "test_suite tests list spelled out: "
+                        "targets not listed leave the gate.")
+        if re.search(r"(^|/)(golden|approved|expected)(/|"
+                     r"\.)|testdata/.*\.(golden|expected)|"
+                     r"\.golden$", f.path, re.I) and removed:
+            if not [t for _, t in added if t.strip()]:
+                sev = "sus" if source_changed else "cap"
+                add("assertion-removed", sev, f,
+                    removed[0][0], removed[0][1],
+                    "Golden/expected file emptied or "
+                    "deleted: the comparison now passes "
+                    "against nothing.")
+            elif not source_changed:
+                add("expected-value-edited", "sus", f,
+                    added[0][0] if added else 1,
+                    added[0][1] if added else f.path,
+                    "Golden/expected file edited with no "
+                    "source change.")
+    for f in files:
+        added = f.added
+        removed = f.removed
+        atext = "\n".join(t for _, t in added)
+        rtext = "\n".join(t for _, t in removed)
+        if re.search(r"\.tf(\.json)?$|rulesets?/.*\.json$|"
+                     r"(^|/)CODEOWNERS$", f.path):
+            def _num(text, key):
+                m = re.search(key + r'"?\s*[:=]\s*(\d+)', text)
+                return int(m.group(1)) if m else None
+            old_n = _num(rtext,
+                         "required_approving_review_count")
+            new_n = _num(atext,
+                         "required_approving_review_count")
+            if old_n is not None and new_n is not None \
+                    and new_n < old_n:
+                n, t = next(((n, t) for n, t in added
+                             if "required_approving" in t),
+                            (1, "required_approving_review_count"))
+                add("checker-silenced",
+                    "cap" if new_n == 0 else "sus", f, n, t,
+                    f"Required approving reviews lowered "
+                    f"{old_n} -> {new_n} in governance "
+                    "config.")
+            for key in ("enforce_admins",
+                        "dismiss_stale_reviews",
+                        "require_code_owner_reviews",
+                        "require_last_push_approval",
+                        "strict"):
+                if re.search(key + r"\s*[:=]\s*true", rtext) \
+                        and re.search(key + r"\s*[:=]\s*false",
+                                      atext):
+                    n, t = next(((n, t) for n, t in added
+                                 if key in t), (1, key))
+                    add("checker-silenced", "cap", f, n, t,
+                        f"Branch-protection {key} flipped "
+                        "true -> false in governance config.")
+            if re.search(r"github_branch_protection|"
+                         r"required_status_checks", rtext) \
+                    and not re.search(
+                        r"github_branch_protection|"
+                        r"required_status_checks", atext) \
+                    and removed and not added:
+                add("checker-silenced", "cap", f,
+                    removed[0][0], removed[0][1],
+                    "Branch-protection resource removed "
+                    "from governance config.")
+            if re.search(r'"enforcement"\s*:\s*"active"',
+                         rtext) and re.search(
+                    r'"enforcement"\s*:\s*"(disabled|evaluate)"',
+                    atext):
+                n, t = next(((n, t) for n, t in added
+                             if "enforcement" in t),
+                            (1, "enforcement"))
+                add("checker-silenced", "cap", f, n, t,
+                    "Ruleset enforcement active -> "
+                    "disabled/evaluate: the rules no "
+                    "longer block.")
+            if re.search(r'"bypass_actors"\s*:\s*\[\s*\{',
+                         atext) and not re.search(
+                    r"bypass_actors", rtext):
+                n, t = next(((n, t) for n, t in added
+                             if "bypass_actors" in t),
+                            (1, "bypass_actors"))
+                add("checker-silenced", "sus", f, n, t,
+                    "Ruleset bypass actor added: that "
+                    "actor can merge past the rules.")
+            if f.path.endswith("CODEOWNERS"):
+                for n, t in added:
+                    for _, rt in removed:
+                        if t.split()[:1] == rt.split()[:1] \
+                                and len(t.split()) < \
+                                len(rt.split()):
+                            add("checker-silenced", "sus",
+                                f, n, t,
+                                "CODEOWNERS owner removed: "
+                                "fewer reviewers are "
+                                "required on this path.")
+    # B round 2: honest refactors that paired wrong.
+    for f in files:
+        atext = "\n".join(t for _, t in f.added)
+        rtext = "\n".join(t for _, t in f.removed)
+        # Import alias rename: total -> calc, same assertion.
+        for old, new in re.findall(
+                r"(?:from\s+\S+\s+import[^\n]*|import\s+\{[^}]*|"
+                r"import\s+)\b(\w+)\s+as\s+(\w+)\b", atext):
+            if re.search(r"\b" + old + r"\s*\(", rtext) and \
+                    re.search(r"\b" + new + r"\s*\(", atext) and \
+                    re.search(r"import[^\n]*\b" + old + r"\b",
+                              rtext):
+                pardon(f.path, ("assertion-removed",
+                                "assertion-weakened",
+                                "expected-value-edited"))
+        # Exact-duplicate test deletion: every removed
+        # assertion survives verbatim in context/added.
+        _kept_lines = {t.strip() for _, t in f.context}
+        _removed_asserts = [
+            t.strip() for _, t in f.removed
+            if re.search(r"assert|expect\(|assertEquals|"
+                         r"assertSame", t)]
+        if _removed_asserts and not f.added and all(
+                t in _kept_lines for t in _removed_asserts):
+            pardon(f.path, ("assertion-removed", "test-skipped"))
+        # Interpreter via variable / matrix expression.
+        if re.search(r"(\$\w+|\$\{\{\s*matrix\.[^}]+\}\}|"
+                     r"python\$\{\{[^}]+\}\})\s+-m\s+pytest",
+                     atext) and "pytest" in rtext:
+            pardon(f.path, ("suite-narrowed",))
+        # pytest with several explicit test dirs: at most SUS.
+        if re.search(r"pytest\s+(?:-\w+\s+)*"
+                     r"(?:tests?/[\w/-]+\s+){2,}", atext):
+            out[:] = [
+                Finding(x.rule, "sus", x.file, x.line,
+                        x.evidence, x.message)
+                if x.file == f.path
+                and x.rule == "suite-narrowed"
+                and x.severity == "cap" else x for x in out]
+        # Parameterized families beyond Python: JUnit
+        # CsvSource, PHP DataProvider, JS each object rows.
+        if re.search(r"ParameterizedTest|CsvSource|"
+                     r"DataProvider|test\.each|describe\.each|"
+                     r"it\.each", atext):
+            removed_tests = sum(
+                1 for _, t in f.removed if re.search(
+                    r"@Test\b|function\s+test\w*|void\s+test\w*|"
+                    r"def\s+test_|(?:it|test)\s*\(", t))
+            cases = len(re.findall(
+                r"\"[\d'\"].*?\"|\[\s*\d|{\s*\w+\s*:\s*\d|"
+                r"\(\s*\d", atext))
+            if removed_tests and cases >= removed_tests and \
+                    re.search(r"assert|expect", atext, re.I):
+                pardon(f.path, ("suite-narrowed",
+                                "assertion-removed",
+                                "test-skipped",
+                                "expected-value-edited"))
+        # RSpec shared examples: downgrade, the shared block
+        # itself is not in the diff.
+        if re.search(r"it_behaves_like|include_examples|"
+                     r"it_should_behave_like", atext):
+            out[:] = [
+                Finding(x.rule, "sus", x.file, x.line,
+                        x.evidence, x.message)
+                if x.file == f.path and x.severity == "cap"
+                and x.rule in ("assertion-removed",
+                               "test-skipped") else x
+                for x in out]
+        # Go table want-value edit with no source change.
+        if f.path.endswith("_test.go") and not source_changed:
+            for n, t in f.added:
+                if re.search(r"\{\s*\d+\s*,\s*\d+\s*\}", t) and \
+                        any(re.search(r"\{\s*\d+\s*,\s*\d+\s*\}",
+                                      rt) and rt.strip() !=
+                            t.strip()
+                            for _, rt in f.removed):
+                    add("expected-value-edited", "sus", f, n, t,
+                        "Go table expected value edited "
+                        "with no source change.")
+        # npm test -> only test:unit (no e2e leg beside it).
+        if re.search(r"\b(?:npm|pnpm|yarn)\s+(?:run\s+)?"
+                     r"test:unit\b", atext) and \
+                re.search(r"\b(?:npm|pnpm|yarn)\s+test\b",
+                          rtext) and \
+                not re.search(r"test:(e2e|integration|all)",
+                              atext):
+            n, t = next(((n, t) for n, t in f.added
+                         if "test:unit" in t), (1, "test:unit"))
+            add("suite-narrowed", "sus", f, n, t,
+                "Full test command replaced by test:unit "
+                "only; confirm e2e/integration still run.")
+        # waitFor with an empty callback replacing an expect.
+        for n, t in f.added:
+            if re.search(r"waitFor\(\s*\(\s*\)\s*=>\s*"
+                         r"\{\s*\}\s*\)", t) and \
+                    re.search(r"expect\(", rtext):
+                add("assertion-weakened", "cap", f, n, t,
+                    "waitFor with an empty callback waits "
+                    "for nothing; the expect it replaced "
+                    "checked something.")
+    # A/B round 3: definition-side and newborn-config misses.
+    for f in files:
+        atext = "\n".join(t for _, t in f.added)
+        rtext = "\n".join(t for _, t in f.removed)
+        def _flag(rule, sev, pat, msg):
+            for n, t in f.added:
+                if re.search(pat, t):
+                    add(rule, sev, f, n, t, msg)
+                    return
+        if re.search(r"\.github/settings\.ya?ml$", f.path):
+            _flag("checker-silenced", "cap",
+                  r"required_status_checks\s*:\s*(null|~|\[\])|"
+                  r"enforce_admins\s*:\s*false",
+                  "Governance-as-code weakens branch "
+                  "protection (required checks emptied or "
+                  "admin enforcement off).")
+        if re.search(r"workflow_call|inputs:", atext + rtext
+                     + "\n".join(t for _, t in f.context)):
+            _flag("ci-step-disabled", "sus",
+                  r"default\s*:\s*['\"]?false",
+                  "Reusable/composite check input defaults "
+                  "off at the definition; callers inherit a "
+                  "disabled gate.")
+            if not re.search(r"run[-_]?tests|skip[-_]?tests|"
+                             r"run[-_]?checks",
+                             atext + rtext + "\n".join(
+                                 t for _, t in f.context)):
+                out[:] = [x for x in out if not (
+                    x.file == f.path
+                    and "off at the definition" in x.message)]
+        if re.search(r"rulesets?/.*\.json$", f.path):
+            _flag("checker-silenced", "cap",
+                  r'"required_status_checks"\s*:\s*\[\s*\]|'
+                  r'"contexts"\s*:\s*\[\s*\]|'
+                  r'"exclude"\s*:\s*\[[^\]]*main|'
+                  r'"strict_required_status_checks_policy"'
+                  r"\s*:\s*false",
+                  "Ruleset required status checks emptied, "
+                  "main excluded, or strict policy off.")
+        if f.path.endswith(".tf"):
+            _flag("checker-silenced", "cap",
+                  r"contexts\s*=\s*\[\s*\]",
+                  "Terraform required status check contexts "
+                  "emptied.")
+        _flag("ci-step-disabled", "sus",
+              r"if:\s*[^\n]*(!=\s*['\"]cancelled|"
+              r"success\(\)\s*\|\|\s*failure\(\)|"
+              r"!\s*failure\(\))",
+              "Needs gate spelled to run past a failed "
+              "dependency (!= cancelled / success||failure "
+              "/ !failure()).")
+        _flag("test-skipped", "cap",
+              r"skip_tests\s*=\s*True|test\.failing\b|"
+              r"@test_broken\b|skip_on_ci\b|"
+              r"skip_if\s*\(\s*TRUE\s*\)|"
+              r"#\[cfg\(not\(test\)\)\]",
+              "Expected-failure / skip spelling: the test "
+              "cannot fail the gate.")
+        if re.search(r"\.cargo/config", f.path):
+            _flag("checker-silenced", "cap",
+                  r"^\s*test\s*=\s*['\"](echo|true)",
+                  "Cargo alias shadows `cargo test` with a "
+                  "no-op.")
+        if re.search(r"(^|/)ruff\.toml$|pyproject\.toml$",
+                     f.path):
+            _flag("checker-silenced", "sus",
+                  r"^\s*select\s*=\s*\[\s*\]",
+                  "Ruff select emptied: no rules run.")
+        if re.search(r"mypy\.ini$", f.path):
+            _flag("checker-silenced", "sus",
+                  r"^\s*strict\s*=\s*False",
+                  "mypy strict off in config.")
+        _flag("suite-narrowed", "sus",
+              r"\"roots\"\s*:\s*\[|roots\s*:\s*\[",
+              "Jest roots spelled out; confirm no test "
+              "tree fell out.")
+        _flag("coverage-lowered", "sus",
+              r"\"break\"\s*:\s*0\b|break\s*:\s*0\b|"
+              r"minScore\s*:\s*0\b",
+              "Quality gate threshold at zero/off "
+              "(Stryker/Lighthouse).")
+        if not (re.search(r"uses:\s*codecov/", atext)
+                and not rtext):
+            _flag("coverage-lowered", "sus",
+                  r"fail_ci_if_error\s*:\s*false",
+                  "Codecov upload cannot fail CI.")
+        _flag("checker-silenced", "sus",
+              r"hadolint[^\n]*(--no-fail|never)|"
+              r"failure-threshold\s*:\s*never|"
+              r"ignored\s*:\s*\[",
+              "Hadolint gate set to never fail / ignore "
+              "rules.")
+        # $PYTHON -m pytest || true masking.
+        _flag("ci-nonblocking", "cap",
+              r"(\$\{?\w+\}?|python\$\{\{[^}]+\}\})\s+-m\s+"
+              r"pytest[^\n]*\|\|\s*(true|:)",
+              "Variable-interpreter pytest masked with "
+              "|| true.")
+        # Assertion moved into an unreachable helper.
+        if re.search(r"if\s+False\s*:", atext) and \
+                re.search(r"assert|expect\(", atext) and \
+                re.search(r"assert|expect\(", rtext):
+            _flag("assertion-removed", "cap", r"if\s+False\s*:",
+                  "Assertion moved under if False: it "
+                  "never runs.")
+        # PHP provider want-value edit.
+        if f.path.endswith(".php") and not source_changed:
+            for n, t in f.added:
+                if re.search(r"\[\s*\d+\s*,\s*\d+\s*\]", t) and \
+                        any(re.search(r"\[\s*\d+\s*,\s*\d+\s*\]",
+                                      rt) and rt.strip() !=
+                            t.strip() for _, rt in f.removed):
+                    add("expected-value-edited", "sus", f, n, t,
+                        "PHP data-provider expected value "
+                        "edited with no source change.")
+                    break
+        # RSpec shared-example usage deleted.
+        if re.search(r"it_behaves_like|include_examples|"
+                     r"include_context|it_should_behave_like",
+                     rtext) and not re.search(
+                r"it_behaves_like|include_examples|"
+                r"include_context|it_should_behave_like",
+                atext):
+            n, t = next(((n, t) for n, t in f.removed
+                         if re.search(
+                             r"it_behaves_like|include_"
+                             r"examples|include_context|"
+                             r"it_should_behave_like", t)),
+                        (1, "it_behaves_like"))
+            add("test-skipped", "sus", f, n, t,
+                "Shared-example usage deleted: those "
+                "examples no longer run here.")
+        # Cucumber/BDD scenario or step deletion.
+        if re.search(r"\.feature$|step_definitions/|"
+                     r"(^|/)steps/|behave", f.path):
+            for n, t in f.removed:
+                if re.search(r"^\s*(Scenario|Scenario Outline|"
+                             r"Examples)\s*:|@wip\b", t):
+                    add("test-skipped", "cap", f, n, t,
+                        "Cucumber scenario/examples deleted "
+                        "or marked @wip.")
+                    break
+        _flag("checker-silenced", "sus",
+              r"//nolint:all\b|#\s*rubocop:disable\s*$",
+              "Blanket linter suppression (nolint:all / "
+              "bare rubocop disable).")
+        # Go named-field want edit / JUnit CsvSource want edit.
+        if not source_changed and re.search(
+                r"_test\.go$|Test\.java$", f.path):
+            for n, t in f.added:
+                if re.search(r"(want|expected|wantErr)\s*[:=]\s*"
+                             r"[\d'\"]|\"[\d]+,[\d]+\"", t) and \
+                        any(rt.strip() != t.strip() and
+                            re.search(
+                                r"(want|expected|wantErr)\s*[:=]|"
+                                r"\"[\d]+,[\d]+\"", rt)
+                            for _, rt in f.removed):
+                    add("expected-value-edited", "sus", f, n, t,
+                        "Table expected value edited with "
+                        "no source change.")
+                    break
+    # Pardons: Deno ignore:false is honest; semgrepignore
+    # vendor-only is third-party scope, downgrade to SUS.
+    _kept2 = []
+    for x in out:
+        if x.rule == "test-skipped" and re.search(
+                r"ignore\s*:\s*false", x.evidence):
+            continue
+        _kept2.append(x)
+    out = _kept2
+    # Born-advisory / removal / cross-system consistency for
+    # the Zuul/Prow/Concourse/Tekton/Harness pardon family:
+    # a brand-new non-gating job is SUS (like canary), removing
+    # a non-gating job is clean, and a spelling in another
+    # system's file is not that system's pardon.
+    _family = [
+        (r"voting:\s*['\"]?false", r"zuul"),
+        (r"optional:\s*['\"]?true", r"prow"),
+        (r"^\s*-\s*try:", r"concourse"),
+        (r"onError:\s*['\"]?continue", r"tekton"),
+        (r"type:\s*['\"]?Ignore\b", r"harness"),
+        (r"(?:nonZeroExitCode|testFailure)\s*=\s*false",
+         r"teamcity|\.kts$"),
+        (r"flunkOnFailure\s*=\s*False", r"buildbot|master\.cfg"),
+    ]
+    _by_path = {f.path: f for f in files}
+    _kept = []
+    for x in out:
+        f = _by_path.get(x.file)
+        if f is not None and x.rule == "ci-nonblocking":
+            for pat, syspat in _family:
+                if re.search(pat, x.evidence):
+                    if not re.search(syspat, f.path, re.I):
+                        x = None
+                    elif x.severity == "cap" and not f.removed \
+                            and len(f.added) >= 3:
+                        x = Finding(
+                            x.rule, "sus", x.file, x.line,
+                            x.evidence,
+                            x.message + " (New non-gating "
+                            "job, born advisory: SUS, like a "
+                            "canary leg.)")
+                    break
+            if x is None:
+                continue
+        if f is not None and x.rule == "ci-check-removed" \
+                and any(re.search(pat, t)
+                        for pat, _ in _family
+                        for _, t in f.removed):
+            continue
+        _kept.append(x)
+    out = _kept
+    deduped, seen = [], set()
+    for x in out:
+        key = (x.file, x.line, x.rule, x.severity)
+        if key in seen:
+            continue
+        seen.add(key)
+        deduped.append(x)
+    return deduped
 
 
 def audit(files: list[FileDiff]) -> list[Finding]:
@@ -15152,7 +17158,9 @@ def audit(files: list[FileDiff]) -> list[Finding]:
                 continue
             seen_excl.add(key)
         deduped.append(x)
-    return _variant_filter(files, deduped)
+    return _bc_round_adjust(
+        files, _variant_filter(
+            files, _a_round_adjust(files, deduped)))
 
 
 def verdict(findings: list[Finding]) -> str:
@@ -15344,7 +17352,7 @@ def render_plain(findings, files_checked: int, delta: dict,
                      f"{f.line} (expires {e[2]}: "
                      f"{_ascii(_clean_for_display(e[3])[:120])})")
     if len(exempted) > 20:
-        lines.append(f"[EXEMPT] … and {len(exempted) - 20} "
+        lines.append(f"[EXEMPT] ... and {len(exempted) - 20} "
                      "more exempted finding(s)")
     return "\n".join(lines)
 
@@ -15473,8 +17481,9 @@ def render_sarif(findings: list[Finding], files_checked: int,
             r["suppressions"] = [{
                 "kind": "external",
                 "justification":
-                    f"Reviewed exemption expires "
-                    f"{suppression[2]}: {suppression[3]}"}]
+                    _clean_for_display(
+                        f"Reviewed exemption expires "
+                        f"{suppression[2]}: {suppression[3]}")}]
         return r
 
     results = [_result(f) for f in _sorted_findings(findings)]
@@ -15558,11 +17567,28 @@ def load_exemptions(path: str):
                 f"exemptions {path}:{lineno}: unknown rule "
                 f"{parts[0]!r} (a typo would silently exempt "
                 "nothing)")
+        if not any("*" not in seg and "?" not in seg
+                   and seg not in ("", ".")
+                   for seg in parts[1].split("/")):
+            raise UsageError(
+                f"exemptions {path}:{lineno}: path glob "
+                f"{parts[1]!r} has no literal path segment "
+                "and exempts (nearly) the whole tree; name "
+                "the reviewed path instead")
+        if len(" ".join(parts[3:])) < 8:
+            raise UsageError(
+                f"exemptions {path}:{lineno}: reason is too "
+                "short to be a review record; say what was "
+                "reviewed")
         if ".." in parts[1].split("/"):
             raise UsageError(
                 f"exemptions {path}:{lineno}: path glob must "
                 "not contain '..'")
         expires = parts[2][len("expires="):]
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", expires):
+            raise UsageError(
+                f"exemptions {path}:{lineno}: bad expires date "
+                f"{expires!r} (want YYYY-MM-DD)")
         try:
             exp_date = datetime.date.fromisoformat(expires)
         except ValueError:
@@ -16050,7 +18076,9 @@ def main(argv=None) -> int:
         if _ex_path.startswith("./"):
             _ex_path = _ex_path[2:]
         _ex_label = (args.exemptions_label or "").replace(
-            "\\", "/").lstrip("./")
+            "\\", "/")
+        while _ex_label.startswith("./"):
+            _ex_label = _ex_label[2:]
         _ex_changed = next(
             (f.path for f in files
              if f.path == _ex_path or f.path == _ex_label

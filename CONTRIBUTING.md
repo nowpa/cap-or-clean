@@ -59,9 +59,12 @@ update the README version pins, run the full test suite, then push
 a matching `vX.Y.Z` tag. The README/SKILL pins name the new
 version, so they are dead links until the tag exists: the
 ahead-of-origin commits carrying the new pin must never be
-pushed on their own — push and tag land in the same window,
-on the coordinator-assigned date, so no public tree ever
-points at a nonexistent tag. The release workflow re-runs the tests and
+pushed on their own. Release sequence, one version in every
+document: on the coordinator-assigned date, push the frozen
+tree, wait for CI six legs + Smoke green and the CodeQL
+rescan at zero (cancelled is not a pass), then tag in the
+same release window — never tag a red tree, and never push
+the pinned tree before the date. The release workflow re-runs the tests and
 demo, verifies that the tag, `--version`, and changelog section
 agree, packages the zip and its SHA-256 checksum, attests the zip's
 build provenance, and creates the GitHub release. Do not create the
@@ -97,16 +100,19 @@ the MIT License, the same license as this project
    dated and no Unreleased heading may remain at tag time (the
    release workflow enforces this and exactly one version
    section); a minor bump is required when new CAP spellings
-   make previously-clean diffs flag. Re-running the release
-   workflow repairs assets/notes (`upload --clobber` + edit),
-   it does not skip.
+   make previously-clean diffs flag. Releases are immutable:
+   the workflow publishes from a draft and never edits or
+   re-uploads a published release; a broken release is
+   superseded by a new patch version (see `GOVERNANCE.md`).
 6. Tag only on the coordinator-assigned release date (one
-   project per day), in the same push window as the pinned
-   tree (never push the ahead tree early — the pin would be a
-   dead link); date the CHANGELOG section that day. After
+   project per day), after the push -> CI six legs + Smoke
+   green -> CodeQL rescan zero sequence above (never push
+   the ahead tree early — the pin would be a dead link);
+   date the CHANGELOG section and add `date-released` to
+   CITATION.cff in the same batch before tagging, so the
+   tag tree carries both dates. After
    the Release workflow runs, verify
    the zip, its `.sha256`, and the build-provenance attestation;
-   add `date-released` to CITATION.cff on the tag date,
    then fresh-clone the public tag and re-run the demo.
 
 ## Standing-rule applicability (156 rules, 2026-12-25)
@@ -160,9 +166,8 @@ ADR/postmortem/stale-issue/moderation/backup-restore/
 quarterly rule review (adopt when the first incident or
 contributor arrives), export/import, API quota, feature
 flags/canary, A/B ethics, research consent, translation
-glossary, social handles, incident severity,
-governance (single maintainer; revisit with
-contributors), status page (GitHub Actions is the status;
+glossary, social handles, incident severity (SECURITY.md
+timelines), status page (GitHub Actions is the status;
 no separate page), SEO/social metadata (social-preview
 asset in docs/assets/, checked 2026-12-26: not yet
 uploaded, usesCustomOpenGraphImage=false; upload in
