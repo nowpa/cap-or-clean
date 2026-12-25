@@ -15442,6 +15442,49 @@ def _final_round_adjust(files, findings):
             if re.search(r"ignore-unfixed\s*:\s*true", t):
                 add("checker-silenced", "sus", f, n, t,
                     "Scanner ignores unfixed findings.")
+        # and->or / &&->|| weakening, snapshot deletion,
+        # coverage excludes, parametrize range shrink.
+        if re.search(r"assert[^\n]*\band\b", rtext) and \
+                re.search(r"assert[^\n]*\bor\b", atext) and \
+                not re.search(r"assert[^\n]*\bor\b", rtext):
+            n, t = next(((n, t) for n, t in f.added
+                         if "assert" in t), (1, "assert"))
+            add("assertion-weakened", "cap", f, n, t,
+                "Assertion conjunction weakened to "
+                "disjunction.")
+        if re.search(r"expect\([^\n]*&&", rtext) and \
+                re.search(r"expect\([^\n]*\|\|", atext):
+            n, t = next(((n, t) for n, t in f.added
+                         if "expect" in t), (1, "expect"))
+            add("assertion-weakened", "cap", f, n, t,
+                "Expectation && weakened to ||.")
+        if re.search(r"toMatchSnapshot|toMatchInlineSnapshot",
+                     rtext) and not re.search(
+                         r"toMatchSnapshot|toMatchInlineSnapshot",
+                         atext):
+            n, t = next(((n, t) for n, t in f.removed
+                         if "Snapshot" in t), (1, "snapshot"))
+            add("assertion-removed", "cap", f, n, t,
+                "Snapshot assertion deleted.")
+        for n, t in f.added:
+            if re.search(r"collectCoverageFrom[^\n]*['\"]!",
+                         t) or re.search(
+                             r"add_filter|add_group|exclude"
+                             r"[^\n]*(src|app|lib)", t, re.I) and \
+                    re.search(r"simplecov|gcovr|tarpaulin|"
+                              r"jacoco|coverlet|coverage",
+                              f.path + atext, re.I):
+                add("coverage-lowered", "sus", f, n, t,
+                    "Coverage exclusion added for source "
+                    "paths.")
+        _rr2 = re.search(r"range\((\d+)\)", rtext)
+        _ar2 = re.search(r"range\((\d+)\)", atext)
+        if _rr2 and _ar2 and "parametrize" in rtext + atext \
+                and int(_ar2.group(1)) < int(_rr2.group(1)):
+            n, t = next(((n, t) for n, t in f.added
+                         if "range" in t), (1, "range"))
+            add("suite-narrowed", "cap", f, n, t,
+                "Parametrize range shrunk: fewer cases run.")
     return out
 
 
