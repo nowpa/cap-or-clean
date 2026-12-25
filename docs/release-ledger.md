@@ -1,6 +1,6 @@
 # Release ledger — v0.4.0 (unreleased)
 
-State at freeze audit (2026-12-26): local `main` ahead 9 of
+State at freeze audit (2026-12-26): local `main` ahead 13 of
 `origin/main` (`c8cc99b`) plus this batch, committed locally
 at freeze, never pushed before the designated day; skill
 copy byte-identical to `caporclean.py`, benchmark corpus

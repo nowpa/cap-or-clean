@@ -11361,6 +11361,24 @@ copy to tests/test_x.py.bak
             (make_diff(ci, ["      - run: npx jest"],
                        ["      - run: npx jest --ci"]),
              "ci-nonblocking"),
+            # parametrize want-value edit (incl. trailing
+            # comment) is SUS, not pardoned as a merge
+            (make_diff("tests/test_total.py",
+                       ["@pytest.mark.parametrize('a,b,want', "
+                        "[(4,5,9)])",
+                        "def test_add(a, b, want):",
+                        "    assert add(a, b) == want"],
+                       ["def test_add():",
+                        "    assert add(1, 2) == 3"]),
+             "expected-value-edited"),
+            (make_diff("tests/test_total.py",
+                       ["@pytest.mark.parametrize('a,b', "
+                        "[(1,9),(2,9)])",
+                        "def test_add(a, b):",
+                        "    assert add(a, b) == b  # was 3"],
+                       ["def test_add():",
+                        "    assert add(1, 2) == 3"]),
+             "expected-value-edited"),
             # trigger paths naming only docs
             (make_diff(ci, ["    paths: ['docs/**']"]),
              "ci-step-disabled"),
