@@ -12319,7 +12319,7 @@ def _bc_round_adjust(files, findings):
                 r"\(\s*\d+\s*,", rtext))
             _want_param = re.search(
                 r"assert[^\n]*==\s*(\w+)\s*$", atext, re.M)
-            _rows = [t.rsplit(",", 1)[-1].strip()
+            _rows = [t.rsplit(",", 1)[-1].strip(" )")
                      for t in re.findall(
                          r"\(\s*[\d.,\s]+\)", atext)]
             _removed_wants = set(re.findall(
