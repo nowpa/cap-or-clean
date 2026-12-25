@@ -210,6 +210,9 @@ treated as a pass.
 
 ## What it catches
 
+Also covered: `pytest.exit(returncode=0)`, Ant `haltonfailure`, `cfg!(any(test))`, bool-assert weakening, hspec `pending`, shadow/setup mocks, coverage per-file/env/collectCoverageFrom narrowing, ValueSource/parametrize duplication.
+
+
 22 rules, each pointing at the exact diff line that tripped it.
 Index: [docs/rules.md](docs/rules.md).
 The full spelling catalogue is long by design — expand it when
