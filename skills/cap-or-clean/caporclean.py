@@ -15420,13 +15420,13 @@ def _final_round_adjust(files, findings):
         for n, t in f.added:
             if re.match(r"\s*#", t):
                 continue
-            if re.search(r"addopts[^\n]*(--ignore|-k\s)", t) or \
+            if re.search(r"addopts[^\n]*(--ignore=\S*test|-k\s)", t) or \
                     re.search(r"PYTEST_ADDOPTS\s*=", t):
                 add("suite-narrowed", "cap", f, n, t,
                     "Pytest addopts/env narrows collection "
                     "for every run.")
             if re.search(r"\|\|\s*true", t) and re.search(
-                    r"gitleaks|trivy|govulncheck|pytest|test",
+                    r"gitleaks|trivy|govulncheck|pytest|npm test|make test",
                     t):
                 add("ci-nonblocking", "cap", f, n, t,
                     "Check step made non-blocking with "
