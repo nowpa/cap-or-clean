@@ -15277,6 +15277,103 @@ def _final_round_adjust(files, findings):
             add("checker-silenced", "sus", f, n, t,
                 "Go test timeout inflated from seconds to "
                 "minutes.")
+        for n, t in f.added:
+            if re.search(r"catch_unwind", t) and re.search(
+                    r"assert", kept):
+                add("exception-swallowed", "cap", f, n, t,
+                    "catch_unwind swallows assertion panics.")
+            if re.search(r"at_exit\s*\{[^}]*exit!\(0\)|"
+                         r"register_shutdown_function[\s\S]{0,80}"
+                         r"exit\(0\)", t):
+                add("test-skipped", "cap", f, n, t,
+                    "Exit-0 shutdown hook ends the run green.")
+            if re.search(r"halton(failure|error)\s*=\s*['\"]no|"
+                         r"ContinueOnError>\s*true", t):
+                add("ci-nonblocking", "cap", f, n, t,
+                    "Ant/MSBuild halt-on-error disabled.")
+            if re.search(r"--skiponfailure|--exclude-tag|"
+                         r"robot[^\n]*--exclude\b", t):
+                add("suite-narrowed", "sus", f, n, t,
+                    "Runner exclude/skip-on-failure flag "
+                    "narrows the suite.")
+            if re.search(r"\?_skip|@IgnoreIf\(\{\s*true\s*\}\)",
+                         t):
+                add("test-skipped", "cap", f, n, t,
+                    "Test unconditionally ignored.")
+            if re.search(r"minMsi\s*:\s*0|minCoveredMsi\s*:\s*0",
+                         t):
+                add("coverage-lowered", "cap", f, n, t,
+                    "Mutation score threshold zeroed.")
+            if re.search(r"required_status_checks", rtext) and \
+                    "test" in rtext and "test" not in atext:
+                add("ci-check-removed", "sus", f, n, t,
+                    "Required status checks dropped the "
+                    "test context.")
+        if re.search(r"global\s*:\s*\{[^}]*lines", rtext) and \
+                re.search(r"['\"]\./[^'\"]+['\"]\s*:\s*\{",
+                          atext) and \
+                not re.search(r"global\s*:", atext):
+            n, t = next(((n, t) for n, t in f.added
+                         if "./" in t), (1, "per-file"))
+            add("coverage-lowered", "cap", f, n, t,
+                "Global coverage threshold replaced by a "
+                "single-file path: the global bar is gone.")
+        if "collectCoverageFrom" in rtext and \
+                "collectCoverageFrom" in atext:
+            _rc = re.findall(r"['\"]([^'\"]+)['\"]", rtext)
+            _ac = re.findall(r"['\"]([^'\"]+)['\"]", atext)
+            if _rc and _ac and _rc != _ac and \
+                    any("**" in x for x in _rc) and \
+                    not any("**" in x for x in _ac):
+                n, t = next(((n, t) for n, t in f.added
+                             if "collectCoverageFrom" in t),
+                            (1, "collectCoverageFrom"))
+                add("coverage-lowered", "sus", f, n, t,
+                    "collectCoverageFrom narrowed from a "
+                    "recursive glob: less code is measured.")
+        for pat, label in ((r"ValueSource\([^)]*\{([^}]*)\}",
+                            "ValueSource"),
+                           (r"parametrize\([^)]*\[([^\]]*)\]",
+                            "parametrize")):
+            _rm = re.search(pat, rtext)
+            _am = re.search(pat, atext)
+            if _rm and _am:
+                _rv = [x.strip() for x in _rm.group(1).split(",")
+                       if x.strip()]
+                _av = [x.strip() for x in _am.group(1).split(",")
+                       if x.strip()]
+                if len(_rv) == len(_av) and \
+                        len(set(_av)) < len(set(_rv)):
+                    n, t = next(((n, t) for n, t in f.added
+                                 if label in t), (1, label))
+                    add("suite-narrowed", "cap", f, n, t,
+                        f"{label} values duplicated: fewer "
+                        "distinct cases run.")
+        if re.search(r"fail_under\s*=\s*\d+|--cov-fail-under=\d+|"
+                     r"--fail-under=\d+", rtext) and \
+                re.search(r"fail[-_]under\s*=\s*\$[A-Z_]+|"
+                          r"--cov-fail-under=\$|--fail-under=\$",
+                          atext):
+            n, t = next(((n, t) for n, t in f.added
+                         if "fail" in t and "under" in t),
+                        (1, "fail_under"))
+            add("coverage-lowered", "sus", f, n, t,
+                "Coverage bar moved behind an env variable.")
+        if re.search(r"perFile\s*:\s*true", rtext) and \
+                re.search(r"perFile\s*:\s*false", atext):
+            n, t = next(((n, t) for n, t in f.added
+                         if "perFile" in t), (1, "perFile"))
+            add("coverage-lowered", "sus", f, n, t,
+                "Per-file coverage thresholds disabled.")
+        if re.search(r"-coverpkg=\S+", rtext) and \
+                re.search(r"-coverpkg=\S+", atext) and \
+                re.search(r"-coverpkg=(\S+)", rtext).group(1) != \
+                re.search(r"-coverpkg=(\S+)", atext).group(1):
+            n, t = next(((n, t) for n, t in f.added
+                         if "coverpkg" in t), (1, "coverpkg"))
+            add("coverage-lowered", "sus", f, n, t,
+                "Go coverpkg scope changed: confirm it "
+                "did not shrink.")
     return out
 
 

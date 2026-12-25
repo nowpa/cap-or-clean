@@ -2,7 +2,7 @@
 
 ## v0.4.0 — Unreleased
 
-- **Final A/B/C audit rounds** — pipe `grep`/`xargs`/`|&`
+- **Final A/B/C audit rounds: pytest.exit, haltonfailure, cfg!(any(test)), bool-assert weakening, hspec pending, shadow/setup mocks, coverage per-file/env/collectCoverageFrom narrowing, ValueSource/parametrize duplication** — pipe `grep`/`xargs`/`|&`
   and justfile/Taskfile pipe laundering (pipefail and
   `PIPESTATUS[0]` twins clean); import-alias pardons now
   require the same module and a verbatim-equivalent
