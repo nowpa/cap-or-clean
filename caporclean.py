@@ -15175,7 +15175,7 @@ def _final_round_adjust(files, findings):
                     "CI gate conditioned on actor or given "
                     "a 1-minute timeout: confirm it still "
                     "runs to completion.")
-            if re.search(r"if\s+\w+\s*==\s*\d+\s*:\s*return\s+\d+",
+            if re.search(r"if\s+\w+\s*==\s*[2-9]\d*\s*:\s*return\s+\d+",
                          t) and not TEST_PATH.search(f.path):
                 add("assertion-weakened", "sus", f, n, t,
                     "Hardcoded input/output pair in source: "
