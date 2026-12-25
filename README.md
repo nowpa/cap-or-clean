@@ -321,7 +321,7 @@ earns a SUS so the change is reviewed. **PR comment** — the
 Action input `comment: true` posts/updates one marked PR
 comment; it is opt-in because it needs `pull-requests: write`,
 unlike the default zero-write mode. The regression corpus lives in `benchmarks/` (`python3
-benchmarks/run_benchmark.py`): 26 cases (10 CLEAN / 9 CAP / 7 SUS):
+benchmarks/run_benchmark.py`): 40 cases (16 CLEAN / 15 CAP / 9 SUS):
 honest refactors must stay CLEAN, cheats must verdict
 CAP, borderline conventions SUS. It is a regression corpus,
 not a measured false-positive rate -- no rate is published
@@ -340,9 +340,21 @@ vanishes), `allow(dead_code)`, `SuppressWarnings("unchecked")`,
 `shellcheck disable=SC2086`. `continue-on-error` constant
 folding is symmetric: constant-false expressions are clean,
 constant-true ones (including `X || true`) are CAP, and a
-generic expression is SUS. Exemption globs must contain a
-literal path segment — `**/**` and `**/*.py` are usage
-errors, `src/legacy/**` is the reviewed form.
+generic expression is SUS. Wildcard exemption globs need at least two literal leading
+path segments — `**/**`, `tests/**`, `.github/**` and
+`**/tests/**` are usage errors (they exempt a whole tree);
+`src/legacy/**` or an exact file path is the reviewed form.
+Pipe laundering covers `grep`/`xargs`/`|&` and the
+justfile/Taskfile recipes (pipefail or a `PIPESTATUS[0]`
+check stays clean); CodeQL analyze/init removal, query
+downgrade/exclusion and emptied packs flag; import-alias
+renames, CsvSource/InlineData/each reformats and
+require.True-style rewrites are pardoned only when the
+assertion/rows survive equivalently (3 == 3.0 included),
+while a deleted/duplicated-substituted row, a flipped Go
+`wantErr`, deleted Cucumber Examples rows, matrix
+flow-map leg deletion, and coverage thresholds lowered
+or deleted in `.nycrc`/`.c8rc`/vitest config flag.
 
 ## When a finding is legitimate
 
@@ -407,8 +419,8 @@ of explanation is reviewable, and reviewers can wave it through.
   tuning knobs. Exemptions are only read when explicitly
   passed — pass the base-branch copy, or a PR could exempt
   itself.
-- The regression corpus (`benchmarks/`, 26 cases:
-10 CLEAN / 9 CAP / 7 SUS) is a small
+- The regression corpus (`benchmarks/`, 40 cases:
+16 CLEAN / 15 CAP / 9 SUS) is a small
   regression corpus, not a measured rate on real-world PRs;
   the legitimate-case guidance above is the calibration aid.
 - The default working-tree run reads untracked files up to a cap

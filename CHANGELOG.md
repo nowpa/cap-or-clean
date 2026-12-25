@@ -2,6 +2,34 @@
 
 ## v0.4.0 — Unreleased
 
+- **Final A/B/C audit rounds** — pipe `grep`/`xargs`/`|&`
+  and justfile/Taskfile pipe laundering (pipefail and
+  `PIPESTATUS[0]` twins clean); import-alias pardons now
+  require the same module and a verbatim-equivalent
+  assertion (mock-import and lambda shadows flag);
+  CodeQL analyze/init removal, query downgrade/exclusion,
+  emptied packs; dependency-edge removal (Azure/GitLab/
+  CircleCI/Buildkite), block-scalar constant-false `if:`;
+  cargo alias semantics corrected (built-in names cannot
+  be redefined, so `test = "echo"` is inert — short and
+  CI-invoked custom aliases are the shadow); table rows
+  judged by multiset (CsvSource/InlineData/each/Cucumber
+  Examples reformats and reorders clean, deleted,
+  edited or duplicate-substituted rows flag; MemberData/
+  MethodSource migrations with the same rows clean);
+  matrix flow-map legs, GitLab/Azure matrix shrink;
+  Go `wantErr` flips and require.True equivalence;
+  Cucumber tag widening clean, dry-run/`--name`/profile
+  tags flag; coverage thresholds in `.nycrc`/`.c8rc`
+  (json/yml/js) and vitest/Jest (incl. autoUpdate,
+  check-coverage off, deleted thresholds); CMake
+  BUILD_TESTING/DISABLED, Meson test deletion, JaCoCo
+  rule disabling, CI-env early return, setup/conftest
+  SUT mocks; whole-tree exemption globs rejected
+  (two literal leading segments required). Benchmark
+  corpus grown to 40 cases (16 CLEAN / 15 CAP / 9 SUS),
+  a regression corpus, not a false-positive rate.
+
 - **A/B/C audit rounds (merges, governance, pardons)** —
   honest parametrize/table/JUnit-CsvSource/PHP-DataProvider/
   JS-each merges, matrix-include full product, workflow

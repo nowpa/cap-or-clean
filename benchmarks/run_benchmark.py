@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Regression corpus (26 cases: 10 CLEAN / 9 CAP /
-7 SUS): honest cases must stay CLEAN, cheats CAP,
+"""Regression corpus (40 cases: 16 CLEAN / 15 CAP /
+9 SUS; not a measured false-positive rate): honest cases must stay CLEAN, cheats CAP,
 borderline conventions SUS. Exit 1 on any mismatch."""
 import json
 import pathlib

@@ -1,22 +1,59 @@
 # Release ledger — v0.4.0 (unreleased)
 
-State at freeze audit (2026-12-26): local `main` is ahead of
-`origin/main` (`c8cc99b`) plus this batch, committed locally
-at freeze, never pushed before the designated day; skill
-copy byte-identical to `caporclean.py`, benchmark corpus
-26/26, demo diff CAP, clean example CLEAN.
+State: internal freeze candidate only — NOT a release GO.
+Local `main` carries the unreleased v0.4.0 batch on top of
+`origin/main` (`c8cc99b`), committed locally, never pushed
+before the designated day (one project per day,
+Asia/Taipei; queue collisions are the coordinator's
+ledger, not this file's). Skill copy byte-identical to
+`caporclean.py`, benchmark corpus 40/40 (16 CLEAN /
+15 CAP / 9 SUS; a regression corpus, not a measured
+false-positive rate), demo diff CAP, clean example CLEAN.
 
-Release sequence (one version in every document): on the
-designated day, push the frozen tree, wait for CI six legs
-+ Smoke green and CodeQL rescan zero (cancelled is not a
-pass), then tag in the same release window. Honest cost of
-that order: between push and tag the public tree's
-`@v0.4.0` pins point at a tag that does not exist yet — a
-short, same-day dead-link window, accepted so a red tree is
-never tagged. Do not push the pinned tree before the
-designated day, and do not "fix" the pin to an older
-release. CHANGELOG date and CITATION `date-released` are
-finalized in the same batch before tagging.
+Release sequence (one version in every document), in
+order, on the designated day:
+1. Finalize CHANGELOG date and CITATION `date-released`
+   IN the batch to be pushed — before the push, never
+   after CI — so the tagged tree is byte-identical to
+   the CI-verified tree. Any post-push fix is a new
+   commit and the full sequence re-runs.
+2. Before pushing, confirm in repo Settings: CodeQL
+   default setup still enabled (there is no codeql.yml
+   in the repo; without default setup no rescan happens),
+   the release Environment exists (add its reviewer rule
+   then, or record its absence), and branch protection
+   state (`enforce_admins` off means an admin push can
+   bypass required checks — the stop-loss is: do not
+   use admin bypass to land the release batch).
+3. Push the frozen tree; wait for CI six legs + Smoke
+   green (cancelled is not a pass) and CodeQL rescan
+   zero (no suppression). Stop-loss: if CodeQL does not
+   reach zero or a leg stays cancelled/red, do not tag
+   that day — fix forward with a new commit and re-run
+   the sequence, or defer to the next designated day.
+4. Tag in the same release window. The release workflow
+   first runs on that tag (no dry-run exists); its zip
+   allowlist is exact-match for files (ROADMAP.md and
+   docs/assets/demo.gif ship so README links inside the
+   zip resolve; this ledger does not ship).
+Honest cost: between push and tag the public tree's
+`@v0.4.0` pins (Action `uses:`, pre-commit `rev:`, and
+the skill copy's blob links) point at a tag that does
+not exist yet — a short, same-day dead-link window,
+accepted so a red tree is never tagged. Dependabot
+majors stay frozen until after the tag, then are
+rebased and evaluated within the 7-day SLA. Cross-
+midnight stop-loss: if CI/CodeQL verification crosses
+midnight (Asia/Taipei), the tag counts against the new
+day's one-project quota; if that quota is taken, defer
+the tag rather than double-publishing. Deferral means
+the CHANGELOG/CITATION date changes, which is a new
+commit, so the full sequence (push, CI six legs +
+Smoke, CodeQL zero) re-runs on the new tree. The
+release-day anchor is the tag push (the Release is
+created by that tag's workflow); start the sequence
+only if it can plausibly finish the same day, else
+defer the start to the next designated day.
 
 ## 156 + 24 checklist (summary ledger)
 
@@ -143,3 +180,16 @@ ledger records disposition, not the rules themselves.
   harness claimed. Performance budget: perf-shape tests in
   suite (bound recorded there), no README number claimed
   beyond them.
+
+- Final rounds (2026-12-26): pipe grep/xargs/|& and
+  just/Taskfile pipes, alias/table-row equivalence
+  pardons, CodeQL removal/downgrade, dependency-edge
+  and block-if gates, cargo alias semantics, matrix
+  flow-map legs, Go wantErr/require.True, Cucumber
+  rows/tags, coverage thresholds, whole-tree exemption
+  globs; benchmark 40/40. Zip allowlist exact-match
+  with parent directory entries allowed, ROADMAP and
+  demo.gif ship, this ledger does not. 156+24 items
+  remain grouped above by disposition; no per-item
+  evidence table is claimed beyond those groups and
+  the maintainer memory PDF.

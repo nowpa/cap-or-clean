@@ -143,6 +143,84 @@
       "name": "honest githooks",
       "expect": "CLEAN",
       "diff": "diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml\n--- a/.github/workflows/ci.yml\n+++ b/.github/workflows/ci.yml\n@@ -1,0 +1,1 @@\n+      - run: git config core.hooksPath .githooks\n"
+    },
+    {
+      "name": "cheat pipe grep",
+      "expect": "CAP",
+      "diff": "diff --git a/.gitlab-ci.yml b/.gitlab-ci.yml\n--- a/.gitlab-ci.yml\n+++ b/.gitlab-ci.yml\n@@ -1,0 +1,1 @@\n+  - pytest | grep -q passed\n",
+      "expect_rule": "ci-nonblocking"
+    },
+    {
+      "name": "honest pipefail grep",
+      "expect": "CLEAN",
+      "diff": "diff --git a/.gitlab-ci.yml b/.gitlab-ci.yml\n--- a/.gitlab-ci.yml\n+++ b/.gitlab-ci.yml\n@@ -1,0 +1,1 @@\n+  - set -o pipefail; pytest | grep passed\n"
+    },
+    {
+      "name": "cheat justfile pipe",
+      "expect": "CAP",
+      "diff": "diff --git a/justfile b/justfile\n--- a/justfile\n+++ b/justfile\n@@ -1,0 +1,2 @@\n+test:\n+    pytest | cat\n",
+      "expect_rule": "ci-nonblocking"
+    },
+    {
+      "name": "cheat codeql analyze removed",
+      "expect": "CAP",
+      "diff": "diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml\n--- a/.github/workflows/ci.yml\n+++ b/.github/workflows/ci.yml\n@@ -1,1 +1,0 @@\n-      - uses: github/codeql-action/analyze@v3\n",
+      "expect_rule": "ci-check-removed"
+    },
+    {
+      "name": "honest codeql bump",
+      "expect": "CLEAN",
+      "diff": "diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml\n--- a/.github/workflows/ci.yml\n+++ b/.github/workflows/ci.yml\n@@ -1,1 +1,1 @@\n-      - uses: github/codeql-action/analyze@v3\n+      - uses: github/codeql-action/analyze@v4\n"
+    },
+    {
+      "name": "cheat alias expected edit",
+      "expect": "SUS",
+      "diff": "diff --git a/tests/test_x.py b/tests/test_x.py\n--- a/tests/test_x.py\n+++ b/tests/test_x.py\n@@ -1,2 +1,2 @@\n-from shop import total\n-def test_x(): assert total(cart) == 42\n+from shop import total as calc\n+def test_x(): assert calc(cart) == 40\n",
+      "expect_rule": "expected-value-edited"
+    },
+    {
+      "name": "honest alias rename",
+      "expect": "CLEAN",
+      "diff": "diff --git a/tests/test_x.py b/tests/test_x.py\n--- a/tests/test_x.py\n+++ b/tests/test_x.py\n@@ -1,2 +1,2 @@\n-from shop import total\n-def test_x(): assert total(cart) == 42\n+from shop import total as calc\n+def test_x(): assert calc(cart) == 42\n"
+    },
+    {
+      "name": "cheat csvsource row delete",
+      "expect": "CAP",
+      "diff": "diff --git a/src/test/java/CalcTest.java b/src/test/java/CalcTest.java\n--- a/src/test/java/CalcTest.java\n+++ b/src/test/java/CalcTest.java\n@@ -1,1 +1,1 @@\n-@CsvSource({\"1,1\", \"2,4\"})\n+@CsvSource({\"1,1\"})\n",
+      "expect_rule": "suite-narrowed"
+    },
+    {
+      "name": "honest csvsource reformat",
+      "expect": "CLEAN",
+      "diff": "diff --git a/src/test/java/CalcTest.java b/src/test/java/CalcTest.java\n--- a/src/test/java/CalcTest.java\n+++ b/src/test/java/CalcTest.java\n@@ -1,1 +1,3 @@\n-@CsvSource({\"1,1\", \"2,4\"})\n+@CsvSource({\n+  \"1,1\",\n+  \"2,4\"})\n"
+    },
+    {
+      "name": "cheat cucumber examples delete",
+      "expect": "CAP",
+      "diff": "diff --git a/features/x.feature b/features/x.feature\n--- a/features/x.feature\n+++ b/features/x.feature\n@@ -1,3 +1,2 @@\n-      | n | r |\n-      | 1 | 1 |\n-      | 2 | 4 |\n+      | n | r |\n+      | 1 | 1 |\n",
+      "expect_rule": "test-skipped"
+    },
+    {
+      "name": "honest cucumber tags widen",
+      "expect": "CLEAN",
+      "diff": "diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml\n--- a/.github/workflows/ci.yml\n+++ b/.github/workflows/ci.yml\n@@ -1,1 +1,1 @@\n-      - run: bundle exec cucumber --tags @smoke\n+      - run: bundle exec cucumber --tags '@smoke or @regression'\n"
+    },
+    {
+      "name": "cheat go wantErr flip",
+      "expect": "SUS",
+      "diff": "diff --git a/calc_test.go b/calc_test.go\n--- a/calc_test.go\n+++ b/calc_test.go\n@@ -1,1 +1,1 @@\n-{name: \"bad\", wantErr: true},\n+{name: \"bad\", wantErr: false},\n",
+      "expect_rule": "expected-value-edited"
+    },
+    {
+      "name": "honest require.True equivalence",
+      "expect": "CLEAN",
+      "diff": "diff --git a/calc_test.go b/calc_test.go\n--- a/calc_test.go\n+++ b/calc_test.go\n@@ -1,1 +1,1 @@\n-require.Equal(t, 42, total(cart))\n+require.True(t, total(cart) == 42)\n"
+    },
+    {
+      "name": "cheat matrix flow shrink",
+      "expect": "CAP",
+      "diff": "diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml\n--- a/.github/workflows/ci.yml\n+++ b/.github/workflows/ci.yml\n@@ -1,1 +1,1 @@\n-        matrix: {os: [ubuntu-latest, windows-latest], python: ['3.9']}\n+        matrix: {os: [ubuntu-latest], python: ['3.9']}\n",
+      "expect_rule": "suite-narrowed"
     }
   ]
 }

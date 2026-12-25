@@ -157,7 +157,8 @@ such output), large-file streaming (diffs are bounded by
 report truncation; revisit if a user hits it), SBOM/
 provenance (attestation covers the zip; no dependencies to
 SBOM), reproducible zip (git archive; byte-identical rebuilds
-not yet verified -- recorded, not claimed), yank/rollback (immutable releases; supersede with a
+verified locally from the same tree -- the release
+workflow re-checks the allowlist on every tag), yank/rollback (immutable releases; supersede with a
 patch), support matrix/EOL (single maintainer, latest
 release supported), dependency-age/license scan (zero
 runtime dependencies), mutation/coverage gates (rule-table

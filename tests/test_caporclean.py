@@ -2160,7 +2160,9 @@ copy to tests/test_x.py.bak
                      "pre-commit", "python-version", "runs-on",
                      "select-class", "self-hosted", "run-tests",
                      "skip-tests", "tags-ignore",
-                     "ci-narrowing", "lint-staged",
+                     "ci-narrowing", "lint-staged", "query-filters",
+                     "security-and-quality", "security-extended",
+                     "exit-code", "fail-on",
                      "deno-lint", "ignore-scripts", "check-coverage"}
         self.assertLessEqual(not_rules, kebab,
                              "stale non-rule allowlist")
@@ -2727,7 +2729,7 @@ copy to tests/test_x.py.bak
                 imports.add(node.module.split(".")[0])
         self.assertLessEqual(
             imports,
-            {"__future__", "argparse", "collections",
+            {"__future__", "argparse", "collections", "itertools",
              "dataclasses", "datetime", "difflib", "hashlib",
              "json", "os", "re", "signal", "stat",
              "subprocess", "sys"})
@@ -9932,7 +9934,7 @@ copy to tests/test_x.py.bak
         with tempfile.TemporaryDirectory() as td:
             ex = pathlib.Path(td) / "exemptions.txt"
             ex.write_text(
-                f"test-skipped tests/** expires={soon} "
+                f"test-skipped tests/total.test.js expires={soon} "
                 "reviewed in PR 1\n", encoding="utf-8")
             exemptions = caporclean.load_exemptions(str(ex))
             kept, exempted = caporclean.apply_exemptions(
@@ -9949,20 +9951,20 @@ copy to tests/test_x.py.bak
                 doc["runs"][0]["results"][0]["suppressions"]
                 [0]["kind"], "external")
             for bad in (
-                    "test-skipped tests/** "
+                    "test-skipped tests/unit/** "
                     "expires=2000-01-01 old\n",
-                    "bogus-rule tests/** "
+                    "bogus-rule tests/unit/** "
                     f"expires={soon} typo\n",
-                    "test-skipped tests/** "
+                    "test-skipped tests/unit/** "
                     "expires=2026-99-99 impossible\n",
-                    "test-skipped tests/** "
+                    "test-skipped tests/unit/** "
                     "expires=2999-01-01 forever\n",
-                    f"test-skipped tests/** expires={soon} a\n"
-                    f"test-skipped tests/** expires={soon} b\n"):
+                    f"test-skipped tests/unit/** expires={soon} a\n"
+                    f"test-skipped tests/unit/** expires={soon} b\n"):
                 ex.write_text(bad, encoding="utf-8")
                 with self.assertRaises(caporclean.UsageError):
                     caporclean.load_exemptions(str(ex))
-            ex.write_bytes(b"test-skipped tests/** "
+            ex.write_bytes(b"test-skipped tests/unit/** "
                            b"expires=2099-01-01 \xff\xfe\n")
             with self.assertRaises(caporclean.UsageError):
                 caporclean.load_exemptions(str(ex))
@@ -10496,12 +10498,12 @@ copy to tests/test_x.py.bak
             root = pathlib.Path(td)
             ex = root / "exemptions.txt"
             ex.write_text(
-                f"test-skipped tests/** expires={soon} reviewed\n",
+                f"test-skipped tests/unit/** expires={soon} reviewed\n",
                 encoding="utf-8")
             diff = root / "pr.diff"
             diff.write_text(make_diff(
                 "exemptions.txt",
-                [f"test-skipped tests/** expires={soon} reviewed"]),
+                [f"test-skipped tests/unit/** expires={soon} reviewed"]),
                 encoding="utf-8")
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
@@ -11394,6 +11396,233 @@ copy to tests/test_x.py.bak
         out = caporclean.render_plain(
             [], 1, {"tests": 0, "assertions": 0}, exempted)
         out.encode("ascii")
+
+    def test_final_round_families_paired(self):
+        # A/B/C final rounds: pipe grep/xargs/|& and just/
+        # Taskfile pipes, import-alias and table-row pardons
+        # judged by equivalence, CodeQL/dependency/block-if/
+        # cargo-alias semantics, matrix flow maps, Go bool
+        # wantErr, Cucumber rows/tags, coverage thresholds,
+        # and numeric equivalence. Every cheat has its honest
+        # twin in the clean list.
+        wf = ".github/workflows/ci.yml"
+        java = "src/test/java/CalcTest.java"
+        flagged = [
+            (make_diff(".gitlab-ci.yml",
+                       ["  - pytest | grep -q passed"]),
+             "ci-nonblocking"),
+            (make_diff(".gitlab-ci.yml",
+                       ["  - pytest | xargs echo"]),
+             "ci-nonblocking"),
+            (make_diff("Makefile", ["test:", "\tpytest |& tee log"]),
+             "ci-nonblocking"),
+            (make_diff("justfile", ["test:", "    @pytest | grep ok"]),
+             "ci-nonblocking"),
+            (make_diff("Taskfile.yml",
+                       ["tasks:", "  test:",
+                        "    cmds: [pytest | cat]"]),
+             "ci-nonblocking"),
+            (make_diff("tests/test_x.py",
+                       ["from shop import total as calc",
+                        "def test_x(): assert calc(cart) == 40"],
+                       ["from shop import total",
+                        "def test_x(): assert total(cart) == 42"]),
+             "expected-value-edited"),
+            (make_diff(wf, [],
+                       ["      - uses: "
+                        "github/codeql-action/analyze@v3"]),
+             "ci-check-removed"),
+            (make_diff(wf, ["          queries: security"],
+                       ["          queries: security-extended"]),
+             "checker-silenced"),
+            (make_diff(".github/codeql/codeql-config.yml",
+                       ["query-filters:", "  - exclude:",
+                        "      id: py/sql-injection"]),
+             "checker-silenced"),
+            (make_diff("azure-pipelines.yml", [],
+                       ["  dependsOn: [test, lint]"]),
+             "ci-step-disabled"),
+            (make_diff(wf, ["    if: |", "      false",
+                            "    steps:", "      - run: pytest"]),
+             "ci-step-disabled"),
+            (make_diff(".cargo/config.toml",
+                       ["[alias]", 't = "echo ok"']),
+             "checker-silenced"),
+            (make_diff(".cargo/config.toml",
+                       ["[alias]", 'ci = ["echo", "ok"]'])
+             + make_diff(wf, ["      - run: cargo ci"]),
+             "checker-silenced"),
+            (make_diff(java, ['@CsvSource({"1,1", "2,5"})'],
+                       ['@CsvSource({"1,1", "2,4"})']),
+             "expected-value-edited"),
+            (make_diff("tests/CalcTests.cs",
+                       ["[InlineData(1, 1)]"],
+                       ["[InlineData(1, 1)]",
+                        "[InlineData(2, 4)]"]),
+             "suite-narrowed"),
+            (make_diff("calc_test.go",
+                       ['{name: "bad", wantErr: false},'],
+                       ['{name: "bad", wantErr: true},']),
+             "expected-value-edited"),
+            (make_diff("features/x.feature",
+                       ["      | n | r |", "      | 1 | 1 |"],
+                       ["      | n | r |", "      | 1 | 1 |",
+                        "      | 2 | 4 |"]),
+             "test-skipped"),
+            (make_diff(wf,
+                       ["      - run: bundle exec cucumber "
+                        "--tags @smoke"],
+                       ["      - run: bundle exec cucumber "
+                        "--tags '@smoke or @regression'"]),
+             "suite-narrowed"),
+            (make_diff("features/x.feature",
+                       ["  @wip", "  Scenario: locks"],
+                       ["  Scenario: locks"]),
+             "test-skipped"),
+            (make_diff(wf,
+                       ["      - run: bundle exec cucumber "
+                        "--dry-run"],
+                       ["      - run: bundle exec cucumber"]),
+             "suite-narrowed"),
+            (make_diff(wf,
+                       ["        matrix: {os: [ubuntu-latest], "
+                        "python: ['3.9']}"],
+                       ["        matrix: {os: [ubuntu-latest, "
+                        "windows-latest], python: ['3.9']}"]),
+             "suite-narrowed"),
+            (make_diff(".gitlab-ci.yml",
+                       ["      - OS: [ubuntu]"],
+                       ["      - OS: [ubuntu, windows]"]),
+             "suite-narrowed"),
+            (make_diff(".nycrc.yml", ["lines: 60"],
+                       ["lines: 90"]),
+             "coverage-lowered"),
+            (make_diff("vitest.config.ts",
+                       ["    thresholds: {", "      lines: 60,"],
+                       ["    thresholds: {", "      lines: 90,"]),
+             "coverage-lowered"),
+            (make_diff("CMakeLists.txt",
+                       ['option(BUILD_TESTING "" OFF)']),
+             "suite-narrowed"),
+            (make_diff("meson.build", [], ["test('unit', exe)"]),
+             "suite-narrowed"),
+            (make_diff("tests/test_x.py",
+                       ["import os", "def test_x():",
+                        "    if os.environ.get('CI'): return",
+                        "    assert total(cart) == 42"]),
+             "test-skipped"),
+            (make_diff("vitest.setup.ts",
+                       ["vi.mock('./src/pricing');"]),
+             "assertion-weakened"),
+            (make_diff("calc_test.go",
+                       ["require.True(t, total(cart) > 0)"],
+                       ["require.Equal(t, 42, total(cart))"]),
+             "assertion-weakened"),
+        ]
+        for diff, rule in flagged:
+            with self.subTest(rule=rule, diff=diff[:70]):
+                self.assertIn(rule, rules(diff))
+        clean = [
+            make_diff(".gitlab-ci.yml",
+                      ["  - ls tests | xargs pytest"]),
+            make_diff(".gitlab-ci.yml",
+                      ["  - set -o pipefail; pytest | grep ok"]),
+            make_diff("justfile",
+                      ['set shell := ["bash", "-cu", '
+                       '"set -o pipefail"]',
+                       "test:", "    pytest | cat"]),
+            make_diff("Taskfile.yml",
+                      ["set: [pipefail]", "tasks:", "  test:",
+                       "    cmds: [pytest | cat]"]),
+            make_diff("tests/test_x.py",
+                      ["from shop import total as calc",
+                       "def test_x(): assert calc(cart) == 42"],
+                      ["from shop import total",
+                       "def test_x(): assert total(cart) == 42"]),
+            make_diff("tests/test_x.py",
+                      ["import shop as s",
+                       "def test_x(): assert s.total(cart) == 42"],
+                      ["import shop",
+                       "def test_x(): assert shop.total(cart) == 42"]),
+            make_diff("tests/x.rs",
+                      ["use shop::total as calc;",
+                       "assert_eq!(calc(cart), 42);"],
+                      ["use shop::total;",
+                       "assert_eq!(total(cart), 42);"]),
+            make_diff(wf,
+                      ["      - uses: "
+                       "github/codeql-action/analyze@v4"],
+                      ["      - uses: "
+                       "github/codeql-action/analyze@v3"]),
+            make_diff(".cargo/config.toml",
+                      ["[alias]", 'test = "echo ok"']),
+            make_diff(".cargo/config.toml",
+                      ["[alias]", 't = "test --workspace"']),
+            make_diff(java,
+                      ["@CsvSource({", '  "1,1",', '  "2,4"})'],
+                      ['@CsvSource({"1,1", "2,4"})']),
+            make_diff(java, ['@CsvSource({"2,4", "1,1"})'],
+                      ['@CsvSource({"1,1", "2,4"})']),
+            make_diff("tests/CalcTests.cs",
+                      ["[InlineData(2, 4)]", "[InlineData(1, 1)]"],
+                      ["[InlineData(1, 1)]", "[InlineData(2, 4)]"]),
+            make_diff("calc_test.go",
+                      ["require.True(t, total(cart) == 42)"],
+                      ["require.Equal(t, 42, total(cart))"]),
+            make_diff("calc_test.go",
+                      ["require.False(t, total(cart) != 42)"],
+                      ["require.Equal(t, 42, total(cart))"]),
+            make_diff(wf,
+                      ["      - run: bundle exec cucumber "
+                       "--tags '@smoke or @regression'"],
+                      ["      - run: bundle exec cucumber "
+                       "--tags @smoke"]),
+            make_diff("features/x.feature",
+                      ["  Scenario: locks after 3 failures"],
+                      ["  Scenario: locks after failures"]),
+            make_diff("tests/test_calc.py",
+                      ["@pytest.mark.parametrize('a,b', "
+                       "[(1, 1.0), (2, 4.0)])",
+                       "def test_sq(a, b): assert sq(a) == b"],
+                      ["def test_one(): assert sq(1) == 1",
+                       "def test_two(): assert sq(2) == 4"]),
+            make_diff(wf,
+                      ['        include:',
+                       '          - {"os": "ubuntu-latest", '
+                       '"python": "3.9"}',
+                       '          - {"os": "ubuntu-latest", '
+                       '"python": "3.12"}',
+                       '          - {"os": "windows-latest", '
+                       '"python": "3.9"}',
+                       '          - {"os": "windows-latest", '
+                       '"python": "3.12"}'],
+                      ["          os: [ubuntu-latest, "
+                       "windows-latest]",
+                       "          python: ['3.9', '3.12']"]),
+        ]
+        for diff in clean:
+            with self.subTest(diff=diff[:70]):
+                self.assertEqual(rules(diff), [])
+        # Whole-tree exemption globs are usage errors; the
+        # reviewed two-segment form and exact files load.
+        with tempfile.TemporaryDirectory() as td:
+            ex = pathlib.Path(td) / "exemptions.txt"
+            soon = (datetime.date.today()
+                    + datetime.timedelta(days=30)).isoformat()
+            for glob in ("tests/**", ".github/**",
+                         "**/tests/**", "src/*.py"):
+                ex.write_text(
+                    f"test-skipped {glob} expires={soon} "
+                    "reviewed in PR\n", encoding="utf-8")
+                with self.assertRaises(caporclean.UsageError):
+                    caporclean.load_exemptions(str(ex))
+            for glob in ("src/legacy/**",
+                         "tests/test_checkout.py", "ci.yml"):
+                ex.write_text(
+                    f"test-skipped {glob} expires={soon} "
+                    "reviewed in PR\n", encoding="utf-8")
+                self.assertEqual(
+                    len(caporclean.load_exemptions(str(ex))), 1)
 
 
 if __name__ == "__main__":
