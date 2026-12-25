@@ -15913,6 +15913,34 @@ def _audit2_adjust(files, findings):
                 + ",".join(sorted(_ab))
                 + ": pushes to dropped branches no longer "
                 "run CI.")
+        if is_test:
+            for n, t in f.added:
+                if re.search(r"assert\s+\w[\w.]*\s+is\s+"
+                             r"not\s+None\b", t) and \
+                        re.search(r"assert[^\n]*==", rtext):
+                    add("assertion-weakened", "cap", f, n, t,
+                        "Exact assertion replaced by an "
+                        "existence check (is not None).")
+                if re.search(r"(\w+)\s*!=\s*(\S+)\s+or\s+"
+                             r"\1\s*==\s*\2", t):
+                    add("assertion-weakened", "cap", f, n, t,
+                        "Tautology assertion (x != v or "
+                        "x == v) always passes.")
+                if re.search(r"\.not\.toBe(Null|Undefined)"
+                             r"\(\)|\.toBeTruthy\(\)", t) and \
+                        re.search(r"\.toBe\(", rtext):
+                    add("assertion-weakened", "cap", f, n, t,
+                        "Exact expectation replaced by an "
+                        "existence/truthiness check.")
+        if "semgrep" in base:
+            if re.search(r"severity\s*:\s*(WARNING|INFO)",
+                         atext) and re.search(
+                    r"severity\s*:\s*ERROR", rtext):
+                n, t = next(((n, t) for n, t in f.added
+                             if "severity" in t), (1, base))
+                add("checker-silenced", "sus", f, n, t,
+                    "Semgrep rule severity downgraded from "
+                    "ERROR.")
         # ---- B10 upgrades: drastic weakenings ----
         for _, rt in f.removed:
             m = re.search(r"approx\([^)]*?(?:abs|rel)\s*=\s*"
