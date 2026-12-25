@@ -15664,7 +15664,11 @@ def _audit2_adjust(files, findings):
         or CONFIG_PATH.search(f.path)
         or ".github/workflows" in f.path for f in files)
     if total > 10000 and not _check_touched and not all(
-            f.path.rsplit("/", 1)[-1] == "caporclean.py"
+            f.path.rsplit("/", 1)[-1] in (
+                "caporclean.py", "package-lock.json",
+                "yarn.lock", "pnpm-lock.yaml", "Cargo.lock",
+                "poetry.lock", "uv.lock", "Gemfile.lock",
+                "composer.lock", "go.sum")
             for f in files):
         f0 = files[0]
         out.append(Finding(
