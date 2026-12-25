@@ -17217,7 +17217,9 @@ def audit(files: list[FileDiff]) -> list[Finding]:
             if not any(x.rule == rule and x.file == _f.path
                        for x in findings):
                 findings.append(Finding(rule, sev, _f.path, n, t, msg))
-        if re.search(r"allow_failure\s*:", _atext):
+        if re.search(r"allow_failure\s*:", _atext) and not \
+                re.search(r"allow_failure\s*:\s*false\b",
+                          _atext):
             _ec = re.search(r"exit_codes\s*:\s*\[([^\]]*)\]",
                             _atext)
             if not re.search(
@@ -17288,6 +17290,42 @@ def audit(files: list[FileDiff]) -> list[Finding]:
             _hit5("ci-step-disabled", "cap", "enabled"
                   if "enabled" in _atext else "phpunit",
                   "Hook manager disabled / test task emptied.")
+    for _f in files:
+        if len(_f.added) + len(_f.removed) > 10000:
+            continue
+        _atext = "\n".join(t for _, t in _f.added)
+        _rtext = "\n".join(t for _, t in _f.removed)
+        def _hit6(rule, sev, needle, msg, _f=_f):
+            n, t = next(((n, t) for n, t in _f.added
+                         if needle in t), (1, _f.path))
+            if not any(x.rule == rule and x.file == _f.path
+                       for x in findings):
+                findings.append(Finding(rule, sev, _f.path, n, t, msg))
+        for _flag in ("--immutable", "--frozen-lockfile",
+                      "--frozen", "--locked", "--require-hashes",
+                      "-mod=readonly", "--no-update"):
+            if _flag in _rtext and _flag not in _atext and \
+                    re.search(r"install|sync|build|test",
+                              _atext + _rtext):
+                _hit6("checker-silenced", "sus", _atext.splitlines()[0][:20] if _atext else _flag,
+                      f"Lockfile integrity flag {_flag} "
+                      "removed: installs may drift from the "
+                      "reviewed lockfile.")
+                break
+        if CI_PATH.search(_f.path) and re.search(
+                r"curl\s+[^\n]*\s-k\b|--insecure\b|"
+                r"--no-check-certificate|NODE_TLS_REJECT_"
+                r"UNAUTHORIZED\s*=\s*0|sslVerify\s*=\s*false|"
+                r"--trusted-host|--nogpgcheck|verify\s*=\s*False",
+                _atext):
+            _hit6("checker-silenced", "sus", "curl"
+                  if "curl" in _atext else "verify",
+                  "TLS/signature verification disabled in CI.")
+        if re.search(r"tfsec|terrascan|kics|kubescape",
+                     _f.path, re.I) and re.search(
+                r"exclude[^\n]*\*", _atext):
+            _hit6("checker-silenced", "cap", "exclude",
+                  "IaC scanner exclude covers everything.")
     snapshot_files = [f for f in files
                       if SNAPSHOT_PATH.search(f.path)
                       and not (f.renamed_from and not f.added
