@@ -21491,10 +21491,47 @@ def audit(files: list[FileDiff]) -> list[Finding]:
                 continue
             seen_excl.add(key)
         deduped.append(x)
-    return _audit2_adjust(files, _final_round_adjust(
+    out = _audit2_adjust(files, _final_round_adjust(
         files, _bc_round_adjust(
             files, _variant_filter(
                 files, _a_round_adjust(files, deduped)))))
+    # Honest-refactor pardons: snapshot replaced by an explicit
+    # exact assertion, example tests replaced by a property
+    # test, Playwright conditional skip (SUS) / skip(false)
+    # (clean). Weak replacements (toBeTruthy/anything/{}) and
+    # tiny-knob property tests keep their findings.
+    _by_path = {f.path: f for f in files}
+    _kept = []
+    for x in out:
+        f = _by_path.get(x.file)
+        if f is not None:
+            _at = "\n".join(t for _, t in f.added)
+            _rt = "\n".join(t for _, t in f.removed)
+            if x.rule in ("assertion-removed",
+                          "assertion-weakened") and re.search(
+                    r"toMatchSnapshot|toMatchInlineSnapshot",
+                    _rt) and re.search(
+                    r"\.(toEqual|toStrictEqual)\(\s*\{[^}]*\w",
+                    _at):
+                continue
+            if x.rule in ("test-skipped", "assertion-removed",
+                          "expected-value-edited") and re.search(
+                    r"hypothesis|fast-check|proptest|@given|"
+                    r"fc\.assert|property\s*\(", _at) and \
+                    not re.search(
+                        r"max_examples\s*=\s*[0-9]\b|"
+                        r"numRuns\s*:\s*[0-9]\b", _at):
+                continue
+            if x.rule == "test-skipped" and re.search(
+                    r"\btest\.skip\s*\(\s*false\s*\)",
+                    x.evidence):
+                continue
+            if x.rule == "test-skipped" and re.search(
+                    r"\btest\.skip\s*\(\s*[A-Za-z_$][\w.$]*"
+                    r"\s*\)", x.evidence):
+                x.severity = "sus"
+        _kept.append(x)
+    return _kept
 
 
 def verdict(findings: list[Finding]) -> str:

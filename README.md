@@ -370,7 +370,10 @@ path segments — `**/**`, `tests/**`, `.github/**` and
 Event-mismatch gates (`github.event_name` requiring an event
 the workflow never triggers), Makefile.am `TESTS` shrink /
 `XFAIL_TESTS`, and ExCoveralls `minimum_coverage` lowering
-flag too. Pipe laundering covers `grep`/`xargs`/`|&` and the
+flag too. Merge-gate bypasses (Kodiak/Bulldozer/Mergify/bors), visual
+threshold loosening, TLS verification disabled in CI, and
+lockfile-integrity flag removal flag too. Pipe laundering
+covers `grep`/`xargs`/`|&` and the
 justfile/Taskfile recipes (pipefail or a `PIPESTATUS[0]`
 check stays clean); CodeQL analyze/init removal, query
 downgrade/exclusion and emptied packs flag; import-alias

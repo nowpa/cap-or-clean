@@ -2,6 +2,21 @@
 
 ## v0.4.0 — Unreleased
 
+- **Merge-gate/visual/TLS + honest-refactor pardons** —
+  Kodiak/Bulldozer merge gates, Paparazzi/Roborazzi record
+  mode (SUS), visual thresholds loosened >=10x, clang-tidy/
+  cppcheck silencing, CaptainHook/GrumPHP disable,
+  lockfile-integrity flag removal (SUS), TLS verification
+  disabled in CI (SUS), IaC scanner exclude-all, Gradle
+  upToDateWhen{true}; GitLab allow_failure exit_codes
+  without 1 is SUS, docs-only workflow paths are clean for
+  docs jobs; benign ignore dirs include fixtures/testdata/
+  examples; set +e with exit-code preservation stays clean;
+  exemption glob `\[id\]` literal escape and segment-bound
+  `**`. Snapshot→explicit exact assertion and example→
+  property-test refactors stay clean; Playwright
+  test.skip(cond) is SUS and test.skip(false) clean.
+
 - **A/B P1 round 2** — workflow job/step gated on an event
   the workflow never triggers flags (honest trigger twin
   clean); string-literal `assert True` no longer false-flags
