@@ -13,6 +13,20 @@ inputs:
     description: Fail on SUS findings too (true/false)
     required: false
     default: "false"
+  exemptions:
+    description: >-
+      Path to a reviewed, time-boxed exemptions file. Pass the
+      base-branch copy so a PR cannot exempt itself.
+    required: false
+    default: ""
+  comment:
+    description: >-
+      Post/update one PR comment with the report (true/false).
+      Opt-in only: it needs pull-requests: write, unlike the
+      default zero-write-permission mode. GH_TOKEN is only
+      used when this is true.
+    required: false
+    default: "false"
 runs:
   using: composite
   steps:
@@ -21,6 +35,10 @@ runs:
       env:
         CAPORCLEAN_BASE: ${{ inputs.base }}
         CAPORCLEAN_STRICT: ${{ inputs.strict }}
+        CAPORCLEAN_EXEMPTIONS: ${{ inputs.exemptions }}
+        CAPORCLEAN_COMMENT: ${{ inputs.comment }}
+        GH_TOKEN: ${{ github.token }}
+        CAPORCLEAN_PR: ${{ github.event.pull_request.number }}
         CAPORCLEAN_ACTION_PATH: ${{ github.action_path }}
       run: |
         set -o pipefail
@@ -41,6 +59,25 @@ runs:
             ;;
         esac
         args=(--base "$CAPORCLEAN_BASE")
+        if [ -n "$CAPORCLEAN_EXEMPTIONS" ]; then
+          # Base-side copy only: reading the workspace file would
+          # let a PR exempt itself by editing it. Extract the
+          # exemptions file as it exists at the base ref; if it
+          # does not exist there, fail loudly instead of
+          # pardoning from the PR's own copy.
+          case "$CAPORCLEAN_EXEMPTIONS" in
+            /*|*..*)
+              echo "::error::CapOrClean exemptions must be a repo-relative path without '..', got '$CAPORCLEAN_EXEMPTIONS'."
+              exit 2
+              ;;
+          esac
+          ex_tmp="$(mktemp)"
+          if ! git show "${CAPORCLEAN_BASE}:${CAPORCLEAN_EXEMPTIONS}" > "$ex_tmp" 2>/dev/null; then
+            echo "::error::CapOrClean exemptions file '$CAPORCLEAN_EXEMPTIONS' does not exist at the base ref; exemptions are read from the base branch so a PR cannot exempt itself. Land the exemptions file first, then reference it."
+            exit 2
+          fi
+          args+=(--exemptions "$ex_tmp")
+        fi
         case "$(printf '%s' "$CAPORCLEAN_STRICT" | tr '[:upper:]' '[:lower:]')" in
           true) args+=(--strict) ;;
           false|"") ;;
@@ -61,6 +98,53 @@ runs:
         # fails loudly there instead of being swallowed here.
         "$PY" "$CAPORCLEAN_ACTION_PATH/caporclean.py" "${args[@]}" \
           --format github || true
+        # Opt-in PR comment: one updating comment, marked so it
+        # is found again. Default off -- the zero-write mode
+        # above never asks for pull-requests: write.
+        comment_lc="$(printf '%s' "$CAPORCLEAN_COMMENT" | tr '[:upper:]' '[:lower:]')"
+        case "$comment_lc" in
+          true|false|"") ;;
+          *)
+            echo "::error::CapOrClean input comment must be true or false, got '$CAPORCLEAN_COMMENT'."
+            exit 2
+            ;;
+        esac
+        if [ "$comment_lc" = "true" ]; then
+          if [ "${GITHUB_EVENT_NAME:-}" != "pull_request" ]; then
+            echo "::warning::CapOrClean comment: true only posts on pull_request events (got '${GITHUB_EVENT_NAME:-unknown}'); skipping the comment. pull_request_target is deliberately not used: it would run with write permission on untrusted head code."
+          else
+            set +e
+            report="$("$PY" "$CAPORCLEAN_ACTION_PATH/caporclean.py" \
+              "${args[@]}")"
+            report_rc=$?
+            set -e
+            if [ "$report_rc" -eq 2 ] || [ -z "$report" ]; then
+              echo "::warning::CapOrClean could not produce a report (exit $report_rc); not posting a comment."
+            else
+              body="$(printf '<!-- caporclean -->\n%s\n' "$report")"
+              pr="${CAPORCLEAN_PR:-}"
+              # Paginate: the marker comment may sit beyond the
+              # first 30 comments. Only a github-actions[bot]
+              # comment counts as ours -- a marker planted by a
+              # PR author must not be edited as if it were ours.
+              existing="$(gh api --paginate \
+                "repos/${GITHUB_REPOSITORY}/issues/${pr}/comments" \
+                --jq '[.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- caporclean -->")))][0].id // empty' \
+                2>/dev/null | head -n 1)" || existing=""
+              if [ -n "$existing" ]; then
+                gh api -X PATCH \
+                  "repos/${GITHUB_REPOSITORY}/issues/comments/${existing}" \
+                  -f body="$body" >/dev/null \
+                  || echo "::warning::CapOrClean could not update its PR comment (needs pull-requests: write); the report is in the job log and step summary."
+              else
+                gh api -X POST \
+                  "repos/${GITHUB_REPOSITORY}/issues/${pr}/comments" \
+                  -f body="$body" >/dev/null \
+                  || echo "::warning::CapOrClean could not post its PR comment (needs pull-requests: write); the report is in the job log and step summary."
+              fi
+            fi
+          fi
+        fi
         # Report to the job log and the step summary both: a failed
         # job whose log is empty sends people hunting. pipefail
         # keeps CapOrClean's exit code (1 = CAP) as the step result.

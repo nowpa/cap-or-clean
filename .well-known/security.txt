@@ -1,0 +1,5 @@
+Contact: https://github.com/nowpa/cap-or-clean/security/advisories/new
+Policy: https://github.com/nowpa/cap-or-clean/blob/main/SECURITY.md
+Preferred-Languages: en, zh-Hant
+Canonical: https://github.com/nowpa/cap-or-clean/blob/main/.well-known/security.txt
+Expires: 2027-12-25T00:00:00.000Z

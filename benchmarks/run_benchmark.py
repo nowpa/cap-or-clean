@@ -1,0 +1,23 @@
+#!/usr/bin/env python3
+"""False-positive benchmark: honest cases must stay CLEAN,
+cheats must verdict CAP. Exit 1 on any mismatch."""
+import json
+import pathlib
+import sys
+
+sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
+import caporclean
+
+corpus = json.loads(
+    (pathlib.Path(__file__).parent / "corpus.json")
+    .read_text(encoding="utf-8"))
+failed = 0
+for case in corpus["cases"]:
+    got = caporclean.verdict(
+        caporclean.audit(caporclean.parse_diff(case["diff"])))
+    ok = got == case["expect"]
+    failed += not ok
+    print(f"{'ok  ' if ok else 'FAIL'} {case['name']}: "
+          f"expected {case['expect']}, got {got}")
+print(f"{len(corpus['cases']) - failed}/{len(corpus['cases'])} passed")
+sys.exit(1 if failed else 0)

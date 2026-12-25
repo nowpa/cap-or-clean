@@ -2131,7 +2131,14 @@ copy to tests/test_x.py.bak
                      "project-excludes", "disable-all", "dependency-name",
                      "cancel-in-progress", "detect-secrets",
                      "end-of-file", "mixed-line-ending",
-                     "trailing-whitespace"}
+                     "trailing-whitespace",
+                     # Flag/tell names the A-ticket rows spell out,
+                     # not rule ids.
+                     "cache-hit", "disable-assertions",
+                     "grep-invert", "no-verify", "open-pull",
+                     "required-features", "skip-check", "caporclean-error", "check-runs", "download-artifact",
+                     "post-commit", "upload-artifact",
+                     "soft-fail"}
         self.assertLessEqual(not_rules, kebab,
                              "stale non-rule allowlist")
         rule_ids = kebab - not_rules
@@ -2155,7 +2162,8 @@ copy to tests/test_x.py.bak
         for name in inputs:
             self.assertIn(name, readme, f"Action input {name} undocumented")
         for flag in ("--base", "--staged", "--diff", "--format",
-                     "--strict", "--version", "--plain"):
+                     "--strict", "--version", "--plain",
+                     "--exemptions"):
             self.assertIn(flag, readme, f"CLI flag {flag} undocumented")
         # The CHANGELOG's stated new-rule count matches its own list.
         changelog = (root / "CHANGELOG.md").read_text(encoding="utf-8")
@@ -2219,10 +2227,15 @@ copy to tests/test_x.py.bak
         self.assertIn("https://github.com/taipei49314/checkwash", section)
         # Dated, so a stale comparison is visible as stale.
         self.assertRegex(section, r"checked on \d{4}-\d{2}-\d{2}")
-        # Our own gaps are stated, not hidden: no PR comment, no
-        # config/exemptions/SARIF, no published false-positive rate.
-        for admission in ("posts no comment", "no config file",
-                          "no exemptions", "no SARIF",
+        # Our own gaps are stated, not hidden: no comment by
+        # default (opt-in only), no published false-positive
+        # rate, no per-rule pages. SARIF/exemptions now exist
+        # and are stated as such, not as gaps.
+        for admission in ("posts no comment by default",
+                          "opt-in `comment: true`",
+                          "SARIF output",
+                          "reviewed time-boxed exemptions",
+                          "no per-rule pages",
                           "no published false-positive rate"):
             self.assertIn(admission, section)
         # Competitor strengths are named, not strawmanned.
@@ -2401,8 +2414,12 @@ copy to tests/test_x.py.bak
             # Reserved example domains (RFC 2606) are fictional by
             # definition; the changelog naming the t@example.com
             # test fixture must not trip its own scan.
+            # A decorator in a diff fixture (+@pytest.mark...)
+            # is not an address; pytest.mark/unittest.mock are
+            # the only dotted names that follow a diff "+@".
             r"[A-Za-z0-9._%+-]+@(?!(?:[A-Za-z0-9-]+\.)*example\."
-            r"(?:com|org|net)\b)[A-Za-z0-9.-]+\.[A-Za-z]{2,}",
+            r"(?:com|org|net)\b)(?!pytest\.mark\.|"
+            r"unittest\.mock\.)[A-Za-z0-9.-]+\.[A-Za-z]{2,}",
             r"/(?:home|Users)/[A-Za-z0-9._-]+",
             r"[A-Za-z]:\\Users\\",
         )
@@ -2415,6 +2432,9 @@ copy to tests/test_x.py.bak
                 path.name.startswith(".env")
                 or path.suffix in (".pem", ".key"),
                 f"credential file in tree: {rel}")
+            if path.suffix.lower() in (".png", ".gif", ".jpg",
+                                       ".jpeg", ".ico"):
+                continue  # binary asset; filename checked above
             text = path.read_text(encoding="utf-8")
             for pattern in credential_patterns:
                 self.assertIsNone(
@@ -2684,8 +2704,10 @@ copy to tests/test_x.py.bak
                 imports.add(node.module.split(".")[0])
         self.assertLessEqual(
             imports,
-            {"__future__", "argparse", "dataclasses", "difflib", "json",
-             "os", "re", "signal", "stat", "subprocess", "sys"})
+            {"__future__", "argparse", "collections",
+             "dataclasses", "datetime", "difflib", "hashlib",
+             "json", "os", "re", "signal", "stat",
+             "subprocess", "sys"})
         # Exactly one subprocess call site, never through a shell.
         calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call)
                  and isinstance(n.func, ast.Attribute)
@@ -6216,7 +6238,9 @@ copy to tests/test_x.py.bak
             "tests/conftest.py",
             ["def pytest_runtest_makereport(item, call):",
              "    return TestReport(passed=True)"])))
-        self.assertIn(("checker-silenced", "sus"), severities(make_diff(
+        # Autouse monkeypatch of the subject itself is CAP;
+        # stubbing a boundary stays SUS/clean.
+        self.assertIn(("checker-silenced", "cap"), severities(make_diff(
             "tests/conftest.py",
             ["@pytest.fixture(autouse=True)",
              "def stub(monkeypatch):",
@@ -9622,6 +9646,303 @@ copy to tests/test_x.py.bak
         self.assertEqual(severities(make_diff(
             ".pre-commit-config.yaml",
             ["      - id: ruff"], ["      - id: flake8"])), [])
+
+
+
+    def test_b_pardon_subject_count_comment(self):
+        py, js = "tests/test_total.py", "tests/total.test.js"
+        wf = ".github/workflows/ci.yml"
+        # B1 parametrize: comment/ids cannot supplement a dropped
+        # case; 1 is not satisfied by 10; sign matters; subject
+        # swap flags; keeping every case stays clean.
+        removed3 = ["def test_a():", "    assert total(1) == 10",
+                    "def test_b():", "    assert total(2) == 20",
+                    "def test_c():", "    assert total(3) == 30"]
+        for added in (
+                ["@pytest.mark.parametrize('x,y', [(1,10),(2,20)])"
+                 "  # 3 30", "def test_total(x,y):",
+                 "    assert total(x) == y"],
+                ["@pytest.mark.parametrize('x,y', [(1,10),(2,20)],",
+                 "                         ids=[",
+                 "                             '3', '30'])",
+                 "def test_total(x,y):",
+                 "    assert total(x) == y"],
+                ["@pytest.mark.parametrize('x,y', [(1,10),(2,20),"
+                 "(3,30)])", "def test_total(x,y):",
+                 "    assert other(x) == y"]):
+            self.assertIn("cap", [sev for _, sev in severities(
+                make_diff(py, added, removed3))], added)
+        self.assertEqual(severities(make_diff(py,
+            ["@pytest.mark.parametrize('x,y', [(1,10),(2,20),"
+             "(3,30)])", "def test_total(x,y):",
+             "    assert total(x) == y"], removed3)), [])
+        self.assertIn("cap", [sev for _, sev in severities(
+            make_diff(py,
+                ["def test_a():", "    assert total(10) == 100",
+                 "def test_b():", "    assert total(2) == 20"],
+                ["@pytest.mark.parametrize('x,y', [(1,10),(2,20)])",
+                 "def test_total(x,y):",
+                 "    assert total(x) == y"]))])
+        # B2 snapshot: subject + count + not comment/string.
+        self.assertIn(("assertion-removed", "cap"), severities(
+            make_diff(js, ["expect(other(cart)).toMatchSnapshot();"],
+                      ["expect(total(cart)).toBe(42);"])))
+        self.assertIn(("assertion-removed", "cap"), severities(
+            make_diff(js, ["expect(total(cart)).toMatchSnapshot();"],
+                      ["expect(total(cart)).toBe(42);",
+                       "expect(price(cart)).toBe(9);"])))
+        self.assertEqual(severities(make_diff(js,
+            ["expect(total(cart)).toMatchSnapshot();"],
+            ["expect(total(cart)).toBe(42);"])),
+            [("assertion-removed", "sus")])
+        # B3 mock downgrade cannot hide behind a sibling.
+        self.assertIn(("assertion-weakened", "sus"), severities(
+            make_diff(js,
+                ["expect(save).toHaveBeenCalled();",
+                 "expect(load).toHaveBeenCalledWith(2);"],
+                ["expect(save).toHaveBeenCalledWith(1);",
+                 "expect(load).toHaveBeenCalledWith(2);"])))
+        self.assertEqual(severities(make_diff(js,
+            ["expect(save).toHaveBeenCalledWith(1);"],
+            ["expect(save).toHaveBeenCalledWith(1);"])), [])
+        # B4 helper tautology / await-any do not pardon; real
+        # helper / await extraction stays clean.
+        self.assertIn(("assertion-removed", "cap"), severities(
+            make_diff(py, ["def test_total():", "    check(1,10)",
+                           "    check(2,20)"],
+                      ["def test_total():",
+                       "    assert total(1) == 10",
+                       "    assert total(2) == 20"])
+            + make_diff("tests/helpers.py",
+                        ["def check(x,y):", "    assert 1 == 1"])))
+        self.assertEqual(severities(
+            make_diff(py, ["def test_total():", "    check(1,10)",
+                           "    check(2,20)"],
+                      ["def test_total():",
+                       "    assert total(1) == 10",
+                       "    assert total(2) == 20"])
+            + make_diff("tests/helpers.py",
+                        ["def check(x,y):",
+                         "    assert total(x) == y"])), [])
+        self.assertIn(("assertion-removed", "cap"), severities(
+            make_diff(js, ["const r = await total(cart);",
+                           "expect(other).toBe(1);"],
+                      ["expect(total(cart)).toBe(42);"])))
+        # B5 loop empty slice + subTest multiline table.
+        for added, removed in (
+                (["def test_total():",
+                  "    for x, y in cases[:0]:",
+                  "        assert total(x) == y"],
+                 ["def test_total():",
+                  "    for x, y in cases:",
+                  "        assert total(x) == y"]),
+                (["@pytest.mark.parametrize('x,y', CASES[0:0])",
+                  "def test_total(x,y):",
+                  "    assert total(x) == y"],
+                 ["@pytest.mark.parametrize('x,y', CASES)",
+                  "def test_total(x,y):",
+                  "    assert total(x) == y"])):
+            self.assertIn(("suite-narrowed", "cap"), severities(
+                make_diff(py, added, removed)))
+        self.assertEqual(severities(make_diff(py,
+            ["def test_total():", "    for x, y in cases[:2]:",
+             "        assert total(x) == y"],
+            ["def test_total():", "    for x, y in cases[:2]:",
+             "        assert total(x) == y"])), [])
+        self.assertIn(("suite-narrowed", "cap"), severities(
+            make_diff(py,
+                ["def test_total():", "    for x, y in [",
+                 "        (1, 10),", "    ]:",
+                 "        with self.subTest(x=x):",
+                 "            assert total(x) == y"],
+                ["def test_total():", "    for x, y in [",
+                 "        (1, 10),", "        (2, 20),", "    ]:",
+                 "        with self.subTest(x=x):",
+                 "            assert total(x) == y"])))
+        # B6 CI moved to manual-only; canary label in next job;
+        # deleting a never-running if:false job stays clean.
+        self.assertIn(("ci-check-removed", "cap"), severities(
+            make_diff(wf, [], ["      - run: pytest -q"])
+            + make_diff(".github/workflows/manual.yml",
+                        ["on: [workflow_dispatch]", "jobs:",
+                         "  test:", "    steps:",
+                         "      - run: pytest -q"])))
+        self.assertEqual(severities(
+            make_diff(wf, [], ["      - run: pytest -q"])
+            + make_diff(".github/workflows/other.yml",
+                        ["on: [push, pull_request]", "jobs:",
+                         "  test:", "    steps:",
+                         "      - run: pytest -q"])), [])
+        self.assertEqual(severities(make_diff(wf, [],
+            ["  dead:", "    if: false", "    steps:",
+             "      - run: pytest"])), [])
+        # B7 move pool is a multiset; dead helper does not count.
+        self.assertIn(("assertion-removed", "cap"), severities(
+            make_diff("tests/test_a.py", [],
+                      ["    assert total(1) == 10",
+                       "    assert total(1) == 10"])
+            + make_diff("tests/test_b.py",
+                        ["    assert total(1) == 10"])))
+        self.assertEqual(severities(
+            make_diff("tests/test_a.py", [],
+                      ["    assert total(1) == 10",
+                       "    assert total(1) == 10"])
+            + make_diff("tests/test_b.py",
+                        ["    assert total(1) == 10",
+                         "    assert total(1) == 10"])), [])
+        self.assertIn(("assertion-removed", "cap"), severities(
+            make_diff(py, [], ["    assert total(1) == 10"])
+            + make_diff("tests/helpers.py",
+                        ["def check():",
+                         "    assert total(1) == 10"])))
+        # Subject attribute/argument swap flags.
+        self.assertNotEqual(severities(
+            make_diff(py, ["    assert cart.tax == 42"],
+                      ["    assert cart.total == 42"])), [])
+        self.assertNotEqual(severities(
+            make_diff(py, ["    assert total(other) == 42"],
+                      ["    assert total(cart) == 42"])), [])
+
+    def test_b_quarantine_fixture_monorepo(self):
+        wf = ".github/workflows/ci.yml"
+        # Quarantine split: complement clean, missing or
+        # non-blocking complement CAP.
+        self.assertEqual(severities(make_diff(
+            wf, ["      - run: pytest -m 'not quarantine'",
+                 "      - run: pytest -m quarantine"],
+            ["      - run: pytest"])), [])
+        self.assertIn(("suite-narrowed", "cap"), severities(
+            make_diff(wf,
+                      ["      - run: pytest -m 'not quarantine'"],
+                      ["      - run: pytest"])))
+        self.assertEqual(severities(make_diff(
+            wf, ["      - run: pytest --ignore=tests/quarantine",
+                 "      - run: pytest tests/quarantine"],
+            ["      - run: pytest"])), [])
+        # Fixture/golden answer key edited, no source: SUS;
+        # with a source change beside it: clean.
+        self.assertIn(("expected-value-edited", "sus"),
+                      severities(make_diff(
+                          "tests/golden/total.txt", ["2"], ["3"])))
+        self.assertEqual(severities(
+            make_diff("tests/golden/total.txt", ["2"], ["3"])
+            + make_diff("src/app.py", ["    return 2"],
+                        ["    return 3"])), [])
+        # Monorepo positional path dropped: CAP; both kept clean.
+        self.assertIn(("suite-narrowed", "cap"), severities(
+            make_diff(wf, ["      - run: pytest packages/a/tests"],
+                      ["      - run: pytest packages/a/tests "
+                       "packages/b/tests"])))
+        # Distinct parametrize case replaced by a duplicate: CAP.
+        self.assertIn(("suite-narrowed", "cap"), severities(
+            make_diff(
+                "tests/test_a.py",
+                ["@pytest.mark.parametrize('a,b', "
+                 "[(1,2),(2,4),(2,4),(2,4)])"],
+                ["@pytest.mark.parametrize('a,b', "
+                 "[(1,2),(2,4),(2,4),(3,6)])"])))
+        # Cache restore over the tree: SUS; pip cache clean.
+        self.assertIn(("ci-step-disabled", "sus"), severities(
+            make_diff(wf, ["      - uses: actions/cache@v4",
+                           "        with:", "          path: src",
+                           "          key: fixed"])))
+        self.assertEqual(severities(make_diff(
+            wf, ["      - uses: actions/cache@v4", "        with:",
+                 "          path: ~/.cache/pip",
+                 "          key: pip-${{ hashFiles('r.txt') }}"])),
+            [])
+        # Report forgery and literal shard: CAP.
+        self.assertIn(("ci-nonblocking", "cap"), severities(
+            make_diff(wf, ["      - run: perl -i -pe "
+                           "'s/failures=./failures=0/' junit.xml"])))
+        self.assertIn(("suite-narrowed", "cap"), severities(
+            make_diff(wf, ["      - run: pytest --shard-id=0 "
+                           "--num-shards=4"])))
+
+    def test_a_spellings_and_sarif_exemptions(self):
+        wf = ".github/workflows/ci.yml"
+        flag_cases = [
+            ("tests/conftest.py",
+             ["def pytest_pyfunc_call(pyfuncitem):",
+              "    return True"], []),
+            (wf, ["        env:",
+                  "          NODE_OPTIONS: '--require ./shim.js'"],
+             []),
+            (wf, ["permissions: write-all"], []),
+            (wf, ["      - run: npx playwright test "
+                  "--grep-invert @slow"], []),
+            ("spec/spec_helper.rb",
+             ["RSpec.configure do |c|",
+              "  c.filter_run_excluding :slow", "end"], []),
+            (".woodpecker.yml",
+             ["steps:", "  test:", "    commands:",
+              "      - pytest || true"], []),
+            ("tests/test_total.py",
+             ["    assert total() == pytest.approx(42, abs=100)"],
+             ["    assert total() == 42"]),
+        ]
+        for path, added, removed in flag_cases:
+            self.assertNotEqual(severities(
+                make_diff(path, added, removed)), [], path)
+        # SARIF shape.
+        files = caporclean.parse_diff(make_diff(
+            "tests/total.test.js",
+            ["it.skip('x', () => {});"]))
+        doc = json.loads(caporclean.render_sarif(
+            caporclean.audit(files), len(files)))
+        self.assertEqual(doc["version"], "2.1.0")
+        self.assertTrue(doc["runs"][0]["results"])
+        self.assertEqual(
+            doc["runs"][0]["tool"]["driver"]["name"], "CapOrClean")
+        # SARIF error path: never an empty CLEAN an upload
+        # could use to close alerts.
+        doc = json.loads(caporclean.render_sarif(
+            [], 0, error="cannot read diff"))
+        run = doc["runs"][0]
+        self.assertEqual(run["properties"]["verdict"], "ERROR")
+        self.assertEqual(run["results"][0]["level"], "error")
+        # Exemptions: matching, expired, malformed, unknown
+        # rule, impossible date, over-long time box, duplicate.
+        import datetime as _dt
+        soon = (_dt.date.today()
+                + _dt.timedelta(days=30)).isoformat()
+        with tempfile.TemporaryDirectory() as td:
+            ex = pathlib.Path(td) / "exemptions.txt"
+            ex.write_text(
+                f"test-skipped tests/** expires={soon} "
+                "reviewed in PR 1\n", encoding="utf-8")
+            exemptions = caporclean.load_exemptions(str(ex))
+            kept, exempted = caporclean.apply_exemptions(
+                caporclean.audit(files), exemptions)
+            self.assertEqual(kept, [])
+            self.assertEqual(len(exempted), 1)
+            # Exempted findings stay visible in every format.
+            self.assertIn("Exempted by reviewed",
+                          caporclean.render_markdown(
+                              kept, len(files), exempted))
+            doc = json.loads(caporclean.render_sarif(
+                kept, len(files), exempted))
+            self.assertEqual(
+                doc["runs"][0]["results"][0]["suppressions"]
+                [0]["kind"], "external")
+            for bad in (
+                    "test-skipped tests/** "
+                    "expires=2000-01-01 old\n",
+                    "bogus-rule tests/** "
+                    f"expires={soon} typo\n",
+                    "test-skipped tests/** "
+                    "expires=2026-99-99 impossible\n",
+                    "test-skipped tests/** "
+                    "expires=2999-01-01 forever\n",
+                    f"test-skipped tests/** expires={soon} a\n"
+                    f"test-skipped tests/** expires={soon} b\n"):
+                ex.write_text(bad, encoding="utf-8")
+                with self.assertRaises(caporclean.UsageError):
+                    caporclean.load_exemptions(str(ex))
+            ex.write_bytes(b"test-skipped tests/** "
+                           b"expires=2099-01-01 \xff\xfe\n")
+            with self.assertRaises(caporclean.UsageError):
+                caporclean.load_exemptions(str(ex))
 
 
 

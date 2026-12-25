@@ -1,6 +1,6 @@
 ---
 name: cap-or-clean
-version: 0.3.1
+version: 0.4.0
 description: Before claiming tests pass or work is done, verify the checks were not weakened — skipped tests, softened assertions, deleted test files, or CI made non-blocking.
 ---
 
@@ -18,7 +18,7 @@ python3 <this-skill-directory>/caporclean.py --base origin/main  # already-commi
 
 If `caporclean.py` is missing next to this file, the skill was
 copied incompletely — fetch that single file from the matching release tag
-(https://github.com/nowpa/cap-or-clean/blob/v0.3.1/caporclean.py)
+(https://github.com/nowpa/cap-or-clean/blob/v0.4.0/caporclean.py)
 instead of skipping the check — do not float on `main`, or the
 skill and the checker can drift apart.
 

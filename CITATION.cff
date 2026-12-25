@@ -5,3 +5,4 @@ authors:
   - name: "nowpa"
 repository-code: "https://github.com/nowpa/cap-or-clean"
 license: MIT
+version: "0.4.0"

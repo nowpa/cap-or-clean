@@ -56,8 +56,19 @@ jobs:
               sys.exit(f"CHANGELOG.md must have exactly one "
                        f"section for v{version}, found "
                        f"{len(sections)}")
+          # Any Unreleased heading blocks the release, in any
+          # position (including the last section) and in any
+          # form ("## Unreleased", "## vX.Y.Z - Unreleased"):
+          # tagging an unreleased section publishes notes that
+          # claim the work is not out yet.
+          for heading in re.findall(r"^## .*$", changelog,
+                                    flags=re.MULTILINE):
+              if "unreleased" in heading.lower():
+                  sys.exit("CHANGELOG.md still has an "
+                           f"Unreleased heading ({heading!r}): "
+                           "date the version section first")
           unreleased = re.search(
-              r"^## Unreleased\s*$([\s\S]*?)(?=^## )",
+              r"^## Unreleased\s*$([\s\S]*?)(?=^## |\Z)",
               changelog, flags=re.MULTILINE)
           if unreleased and unreleased.group(1).strip():
               sys.exit("CHANGELOG.md Unreleased is not empty: "

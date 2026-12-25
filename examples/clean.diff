@@ -1,0 +1,6 @@
+diff --git a/src/pricing.js b/src/pricing.js
+--- a/src/pricing.js
++++ b/src/pricing.js
+@@ -1,1 +1,1 @@
+-  return sum;
++  return sum * TAX_RATE;

@@ -1,7 +1,57 @@
 # Changelog
 
-## Unreleased
+## v0.4.0 — Unreleased
 
+- **Quarantine splits, fixture answer keys, cache/report
+  forgery (A/B audit rounds)** — a `-m 'not X'` main job plus
+  a dedicated `-m X` job (or `--ignore` plus a positional
+  complement) is clean, while a missing or non-blocking
+  complement still flags; fixture/helper/golden expected
+  values and parametrize rows edited with no source change
+  are SUS, a distinct parametrize case replaced by a
+  duplicate is CAP; dropping a monorepo package test path
+  flags; moving a test file to archive/docs/old is SUS;
+  concurrency cancelling a push/main gate flags in any
+  spelling; an autouse monkeypatch of the subject is CAP.
+  New spellings: cache/artifact restore over the source/test
+  tree, turbo/nx empty task inputs, testSequencer, conftest
+  positive collection filtering, load_tests subset, container
+  entrypoint/command no-ops, pre-commit post-commit stages
+  and ci skip lists, perl/jq report rewriting, literal
+  shards, release-tag-only jobs, SKIP_TESTS env constants,
+  HUSKY='0', PYTHONWARNINGS=ignore, hypothesis collapsed to
+  one example, global freeze_time. SARIF errors verdict
+  ERROR (never empty CLEAN), exempted findings are visible
+  in every format, exemptions validate rule/date/time-box,
+  and the Action reads exemptions from the base ref only.
+  The PR comment paginates, verifies the bot author, and
+  warns instead of failing silently.
+
+- **Pardon accounting hardened (B/A audit rounds)** —
+  parametrize literal accounting is exact-token, signed, and
+  comment/ids-proof, with subject (callee/attribute/argument)
+  checks; snapshot downgrade is subject- and count-checked;
+  mock downgrades count occurrences so a sibling cannot mask
+  them; helper/await pardons require a real (non-tautology)
+  assertion about the removed subject; empty-slice loops
+  (`cases[:0]`) and multiline subTest tables flag; CI moved to
+  a manual-only workflow no longer pardons the removal, and
+  canary labels only count inside their own job; the move
+  pool is a multiset (one added line pardons one removed
+  line) and dead-helper/skip destinations do not enter it.
+  New spellings: pytest execution hooks, env injection
+  (NODE_OPTIONS/BASH_ENV/LD_PRELOAD/...), workflow
+  permissions write-all/checks-write, runner-entry hijack
+  (TestMain without m.Run, harness=false, sitecustomize),
+  Woodpecker/Cirrus CI, matrix block-style shrink, coverage
+  cross-file lowering, file-mode exec-bit/symlink changes.
+- **SARIF, exemptions, PR comment, benchmark** —
+  `--format sarif` (SARIF 2.1.0), reviewed time-boxed
+  `--exemptions` (explicit pass only; expired = exit 2),
+  opt-in Action `comment: true` (needs `pull-requests:
+  write`; default stays zero-write), and a false-positive
+  regression corpus in `benchmarks/` (not a measured
+  false-positive rate).
 - **Conftest/CI laundering, platform migrations** — collection
   filtered by comprehension, `config.option.keyword` set in
   conftest, distant unconditional `pytest_ignore_collect`,

@@ -103,8 +103,11 @@ deterministic output (stable sort), exit-code contract
 (0 clean / 1 CAP-or-strict-SUS / 2 usage-or-unreadable),
 JSON `schema_version`, backward-compatibility (fields only
 added within a schema version; rule ids stable), encoding/
-locale (UTF-8/16/32 diffs), examples in CI (demo + smoke
-workflows), token least-privilege, CODEOWNERS review,
+locale (UTF-8/16/32 diffs), demo in CI (smoke workflow
+covers the Action paths), token least-privilege,
+CODEOWNERS file (required code-owner review is not
+enforced on this single-maintainer repo; recorded, not
+claimed),
 PR/commit conventions (templates), AI-assistance disclosure
 (commits/PRs state it when applicable), telemetry opt-in
 (none collected), threat model + data classification (no
@@ -112,24 +115,23 @@ user data leaves the machine; no network), cost budget
 (zero-API deterministic rules), package-namespace/name checks
 (done at naming; recheck on rename), CITATION.cff, 10-second
 demo, one-command install paths, empty-state and error
-recovery messages, env vars documented in README, Unicode
-normalization for paths, SEO/social metadata (repo
-description/topics/homepage), community reply templates
+recovery messages, Unicode
+normalization for paths, community reply templates
 (issue forms), documentation index (README links).
 
 Not applicable / not yet, with reasons (no empty files to
 pad the count): private-staging checklist (repo already
 public; applies to future projects), atomic output / dry-run
 / undo / concurrent locks / cache invalidation (read-only
-tool, no state), accessibility statement + browser/mobile/
-print matrix (CLI + Markdown output; badges carry alt text),
+tool, no state), browser/mobile/print matrix (CLI + Markdown output;
+ACCESSIBILITY.md records the statement),
 log levels/redaction + network backoff (no logging, no
 network), date/timezone + number/currency formatting (no
 such output), large-file streaming (diffs are bounded by
 report truncation; revisit if a user hits it), SBOM/
 provenance (attestation covers the zip; no dependencies to
-SBOM), reproducible zip (git archive is deterministic for a
-commit), yank/rollback (immutable releases; supersede with a
+SBOM), reproducible zip (git archive; byte-identical rebuilds
+not yet verified -- recorded, not claimed), yank/rollback (immutable releases; supersede with a
 patch), support matrix/EOL (single maintainer, latest
 release supported), dependency-age/license scan (zero
 runtime dependencies), mutation/coverage gates (rule-table
@@ -138,10 +140,13 @@ ADR/postmortem/stale-issue/moderation/backup-restore/
 quarterly rule review (adopt when the first incident or
 contributor arrives), export/import, API quota, feature
 flags/canary, A/B ethics, research consent, translation
-glossary, social handles, status page, incident severity,
-governance, security.txt (no website; GitHub private
-vulnerability reporting is the channel, linked in
-SECURITY.md), succession/archive plan (MIT + public repo;
+glossary, social handles, incident severity,
+governance (single maintainer; revisit with
+contributors), status page (GitHub Actions is the status;
+no separate page), SEO/social metadata (social-preview
+asset in docs/assets/, Settings upload not yet verified),
+env-var documentation (the CLI reads no env vars),
+succession/archive plan (MIT + public repo;
 archive note if maintenance stops). Rule-cost review: each
 release, drop or downgrade rules whose false positives
 outnumber catches in issue reports.
@@ -156,3 +161,15 @@ legal, background checks/offboarding, data residency,
 encryption-key rotation/HSM (no keys held), audit-log
 retention, insurance/liability caps: revisit only if paid
 or enterprise use appears.
+
+
+Queue record (2026-12-25, 24-item implementation queue):
+SARIF, exemptions, opt-in PR comment, and the regression
+corpus (benchmarks/; not a measured false-positive rate)
+are implemented for v0.4.0 (unreleased; queue date pending); 繁中 README, social-preview
+asset, demo GIF, security.txt, accessibility statement, and
+the promotion baseline are in-repo (docs/). PyPI/uvx,
+Homebrew/Docker, MCP, and VS Code are prepared as packaging
+notes in ROADMAP.md, not published: they need account/
+commercial decisions. Discussions, docs site, Sponsor/
+FUNDING, web scanner, and paid/enterprise SLA wait for users.

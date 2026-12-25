@@ -37,6 +37,10 @@ jobs:
           r = subprocess.run([sys.executable, 'caporclean.py',
           '--diff', 'examples/cheating-agent.diff']);
           sys.exit(0 if r.returncode == 1 else 1)"
+      - name: Benchmark corpus and clean example
+        run: >-
+          python3 benchmarks/run_benchmark.py &&
+          python3 caporclean.py --diff examples/clean.diff
       - name: Dogfood — CapOrClean checks this change
         if: github.event_name == 'pull_request'
         uses: ./
