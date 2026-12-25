@@ -4191,8 +4191,8 @@ def _benign_ignore_only(text: str, is_pytest_config: bool,
         parts = [part.strip("'\"")
                  for part in re.split(r"[|]", value) if part]
         benign = bool(parts) and all(
-            part.strip("/").removeprefix("**/").removesuffix("/**")
-            .removeprefix("./").rstrip("/") in _BENIGN_IGNORE_DIRS
+            any(seg in _BENIGN_IGNORE_DIRS
+                for seg in part.strip("/").split("/"))
             for part in parts)
         if not benign:
             return False
