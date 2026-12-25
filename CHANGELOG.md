@@ -10,6 +10,10 @@
   locale-dependent test encoding and an `action.yml` description
   that strict YAML parsers (including Dependabot) rejected; both
   are fixed.
+- Repository infrastructure: code of conduct and support guide;
+  CI now runs once per pull request instead of duplicating push and
+  pull-request runs, with job timeouts and checkout credentials not
+  persisted; Dependabot groups minor/patch action updates.
 
 ## v0.3.1 — 2026-12-25
 
