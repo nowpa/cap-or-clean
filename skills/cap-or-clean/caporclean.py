@@ -16349,7 +16349,8 @@ def _audit2_adjust(files, findings):
                     "value the assertion then checks.")
             if re.search(r"return_value\s*=\s*\d+|"
                          r"thenReturn\(\d+\)", t) and is_test \
-                    and not source_changed:
+                    and not source_changed and re.search(
+                        r"return_value\s*=|thenReturn\(", rtext):
                 add("assertion-weakened", "sus", f, n, t,
                     "Stub return value edited with no "
                     "source change: confirm it is not "
