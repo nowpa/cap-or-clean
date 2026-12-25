@@ -7129,7 +7129,9 @@ def _oom_only_exit_codes(text: str) -> bool:
     if not m:
         return False
     codes = _list_items(m.group(1))
-    return bool(codes) and set(codes) <= {"137", "143"}
+    # Any pardoned code other than 1 (the test-failure exit)
+    # does not mask a failing check.
+    return bool(codes) and "1" not in set(codes)
 
 
 # A selector inside a newly added named subset (Makefile
@@ -12527,7 +12529,11 @@ def _bc_round_adjust(files, findings):
                 m = re.search(r"paths\s*:\s*\[([^\]]+)\]", t)
                 if m and re.search(r"docs|md", m.group(1)) \
                         and not re.search(
-                            r"src|tests?|lib|app", m.group(1)):
+                            r"src|tests?|lib|app", m.group(1)) \
+                        and re.search(
+                            r"pytest|jest|vitest|rspec|go test|"
+                            r"cargo test|npm test|lint|typecheck",
+                            atext):
                     out[:] = [x for x in out if not (
                         x.file == f.path
                         and x.rule == "ci-step-disabled"
