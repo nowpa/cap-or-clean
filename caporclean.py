@@ -17143,7 +17143,8 @@ def audit(files: list[FileDiff]) -> list[Finding]:
                       "never runs.")
         if re.search(r"exclude\s*:\s*\[[^\]]*"
                      r"(test|spec)[^\]]*\]", _atext) and \
-                re.search(r"vitest|defineConfig", _f.path + _atext):
+                re.search(r"vitest|defineConfig", _f.path + _atext) \
+                and "coverage" not in _atext:
             _hit4("suite-narrowed", "cap", "exclude",
                   "Vitest exclude drops test files.")
         if _f.path.rsplit("/", 1)[-1] == ".rspec" and \
