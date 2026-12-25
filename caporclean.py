@@ -386,7 +386,8 @@ TEST_PATH = re.compile(
     # Gherkin/Robot files are tests by extension alone.
     r"|\.(feature|robot)$"
     # Julia/R/Perl test files by extension or t/ directory.
-    r"|\.(jl|r|t)$|(^|/)t/[^/]+\.(t|pl|pm)$",
+    r"|\.(jl|r|t)$|(^|/)t/[^/]+\.(t|pl|pm)$"
+    r"|(^|/)conftest\.py$",
     re.IGNORECASE,
 )
 # Every CI system spells "this step cannot fail" differently, but
@@ -930,6 +931,15 @@ TEST_ONLY_PATTERNS = [
     (r"^\s*skip\s*\(", "test-skipped", "cap", ("r",)),
     (r"\bplan\s+skip_all\b|^\s*skip\s+['\"]",
      "test-skipped", "cap", ("t", "pl", "pm")),
+    # conftest collection hooks that skip everything, and
+    # clearing excinfo so failures report as passes.
+    (r"add_marker\(\s*(?:pytest\.mark\.)?(skip|xfail)\b",
+     "test-skipped", "cap", ("py",)),
+    (r"\.excinfo\s*=\s*None\b", "test-skipped", "cap", ("py",)),
+    # Session-scoped fixture widening is a weak signal (shared
+    # mutable state can mask order dependence): SUS.
+    (r"@pytest\.fixture\([^)]*scope\s*=\s*['\"]session['\"]",
+     "test-conditionally-skipped", "sus", ("py",)),
 ]
 # Compiled once, and gated. On a 100k-line diff, re.search(pattern_str)
 # per line per pattern (33 cache lookups + searches) was most of the
@@ -1639,6 +1649,15 @@ CI_NONBLOCKING = [
     (r"(?i)^\s*(?:-\s*)?if:.*([\w.]+)\s*==\s*'([^']+)'"
      r"\s*&&.*\1\s*==\s*'(?!\2')[^']+'",
      "ci-step-disabled", False, "cap"),
+    (r"^\s*if:\s*(?:\$\{\{\s*)?github\.ref\s*==\s*"
+     r"'refs/heads/(?:main|master)'",
+     "ci-step-disabled", False, "sus"),
+    (r"\bpytest\b[^&|;]*(?:--lf|--last-failed)\b",
+     "suite-narrowed", False, "sus"),
+    (r"shellcheck\b[^&|;]*--disable=all\b"
+     r"|dependency-name:\s*['\"]\*['\"]"
+     r"|\s-(?:diff)\b|linguist-generated\s*=\s*true",
+     "checker-silenced", False, "sus"),
     (r"^\s*SKIP\s*:\s*['\"]?[\w][\w,-]*",
      "ci-step-disabled", False, "cap"),
     (r"^\s*(?:statuses|checks|contents|pull-requests|"
@@ -1676,7 +1695,7 @@ CI_NONBLOCKING = [(re.compile(p), rule, check_only, sev)
 _CHECKER_CLI_TELLS = (
     "--quiet", "--select", "--disable=all", "--ignore-missing",
     "--issues-exit-code", "shellcheck", "--skipLibCheck",
-    "--diagnostic-level", "-lll", "--audit-level", "semgrep", "disable-all", "DisabledByDefault", "linter",
+    "--diagnostic-level", "-lll", "--audit-level", "semgrep", "disable-all", "DisabledByDefault", "linter", "shellcheck", "dependency-name", "linguist",
     "--ignore-vuln", "pylint", "golangci")
 # A suppression only works inside a comment, so require comment syntax:
 # the same text inside a string fixture or test data silences nothing.
@@ -1726,7 +1745,7 @@ _SKIP_GATE_LOWER = re.compile(
     r"pending|assume|marktest|cancel|explicit|inconclusive|"
     r"assert\.pass|__test__|runif|expectedfailure|failing|"
     r"testsuite|xfailed|expecting_failure|test\.fail|"
-    r"#if|mayfail|xit|xdescribe|xtest|xcontext|xscenario|xfeature|"
+    r"#if|mayfail|add_marker|excinfo|fixture|xit|xdescribe|xtest|xcontext|xscenario|xfeature|"
     r"fit|fdescribe|fcontext|fentry|fdescribetable|"
     r"pit|pdescribe|pcontext|pentry|pdescribetable|"
     r"fixture|qunit|pend|assumingthat|testaspect|@@|"
@@ -1768,7 +1787,7 @@ def _retries_gate(text: str) -> bool:
 # Superset of the CI_NONBLOCKING table's tells. A workflow
 # "- run:" list item alone is not a tell.
 _CI_NONBLOCKING_GATE = re.compile(
-    r"\|\||;|!|\&|if:|make|continue|allow_failure|soft_fail|soft\-fail|failure|catchError|returnStatus|condition:|enabled:|shell|set\ \+|testFailureExitCode|ContinueOnError|trap|warnError|ignore|skip:|\-exec|\$\?|\-\-|gofmt|failIf|\-lll|shellcheck|spawnSync|system\(|exec\(|shell_exec|passthru|Start\-Process|Deno\.Command|cmd\ /c|allowFailure|on\-failure|ignore_failure|:=|allowExitCodes|setsid|daemonize|screen|tmux|systemd\-run|disown|eval|rescue|fail_build|xargs|find\ |docker|alias|Start\-Job|ssh\ |pytest\.main|spawn|is_skippable|run_if|hash\ \-p|PIPESTATUS|sh\ |sh\(|(?i:start /)|SKIP_TESTS|HUSKY|UPDATE_SNAPSHOTS|run[-_]tests|skip[-_]tests|CI\s*[:=]|SKIP\s*:|write|disable-all|DisabledByDefault|linter|recommended")
+    r"\|\||;|!|\&|if:|make|continue|allow_failure|soft_fail|soft\-fail|failure|catchError|returnStatus|condition:|enabled:|shell|set\ \+|testFailureExitCode|ContinueOnError|trap|warnError|ignore|skip:|\-exec|\$\?|\-\-|gofmt|failIf|\-lll|shellcheck|spawnSync|system\(|exec\(|shell_exec|passthru|Start\-Process|Deno\.Command|cmd\ /c|allowFailure|on\-failure|ignore_failure|:=|allowExitCodes|setsid|daemonize|screen|tmux|systemd\-run|disown|eval|rescue|fail_build|xargs|find\ |docker|alias|Start\-Job|ssh\ |pytest\.main|spawn|is_skippable|run_if|hash\ \-p|PIPESTATUS|sh\ |sh\(|(?i:start /)|SKIP_TESTS|HUSKY|UPDATE_SNAPSHOTS|run[-_]tests|skip[-_]tests|CI\s*[:=]|SKIP\s*:|write|github\.ref|--lf|shellcheck|dependency-name|linguist|disable-all|DisabledByDefault|linter|recommended")
 
 
 def _ci_nonblocking_gate(text: str) -> bool:
@@ -1855,7 +1874,8 @@ CONFIG_PATH = re.compile(
     r"\.c8rc(?:\.[\w]+)?|\.mocharc(?:\.[\w]+)?|"
     r"karma\.conf\.\w+|ava\.config\.\w+|\.bazelrc|"
     r"noxfile\.py|\.rspec|vitest\.workspace\.\w+|pyrightconfig\.json|"
-    r"\.golangci\.ya?ml|\.rubocop\.ya?ml|biome\.jsonc?|"
+    r"\.golangci\.ya?ml|\.rubocop\.ya?ml|biome\.jsonc?|dependabot\.ya?ml|"
+    r"\.gitattributes|"
     r"\.testcaferc(?:\.\w+)?|nightwatch\.conf\.\w+|"
     r"go\.work|pnpm-workspace\.ya?ml|build\.sbt|\.simplecov|"
     r"junit-platform\.properties|spec_helper\.rb|Cargo\.toml|"
@@ -3956,6 +3976,8 @@ def _suite_narrowed_uncached(text: str, is_pytest_config: bool,
     # An echoed hint ("echo run cargo test -- --skip x") runs
     # nothing; drop echo/printf segments before matching, so a
     # real narrowed command after one still counts.
+    if "testPathIgnorePatterns" in text and "node_modules" not in text:
+        return True
     if "--ignore-glob" in text and not any(
             benign in text for benign in
             ("__pycache__", "node_modules", ".venv", "build/")):
@@ -9029,6 +9051,15 @@ def audit(files: list[FileDiff]) -> list[Finding]:
                     f.added[0][0], f.added[0][1].strip(),
                     "Pyright typeCheckingMode was lowered, so "
                     "fewer diagnostics gate the change."))
+        if f.path.rsplit("/", 1)[-1] == "CODEOWNERS" \
+                and any("@" in t for _, t in f.removed) \
+                and not any("@" in t for _, t in f.added):
+            findings.append(Finding(
+                "ci-step-disabled", "sus", f.path,
+                f.removed[0][0], f.removed[0][1].strip(),
+                "CODEOWNERS entries were removed with no "
+                "replacement owner, so review routing no "
+                "longer gates changes."))
         # Mocking the very function under test: the assertion then
         # verifies the mock's return value, not the code. Mocking
         # a dependency (a different name than the one asserted on)
