@@ -495,7 +495,7 @@ above),
 (Dodaios; zero-dependency diff scanner and skill, extracted
 from Dodaios),
 [greenlight](https://github.com/JaviCKP/greenlight)
-(JaviCKP, 20 stars 2026-12-26; zero-dependency Python
+(JaviCKP, 21 stars 2026-12-26; zero-dependency Python
 CLI via uvx, Action, and agent skills — a CI critical-path
 profiler whose anti-cheat hook overlaps this space most
 directly),
@@ -511,7 +511,18 @@ released) and
 [agent-roast](https://github.com/Nari-Ab/agent-roast)
 (Nari-Ab, 12 stars 2026-12-26;
 agent stop-hooks for multiple agents, an MCP server, a published
-benchmark, and SARIF). Greenwash (EggsInAJar) had 0 stars
+benchmark, and SARIF),
+[greenwash](https://github.com/Aftabbs/greenwash)
+(Aftabbs, 1 star 2026-12-26),
+[rung](https://github.com/CalQuity/rung)
+(CalQuity, 7 stars 2026-12-26),
+[tamperlint](https://github.com/ZeroneBlaize/tamperlint)
+(ZeroneBlaize, 0 stars 2026-12-26) and
+[trust-nothing-skills](https://github.com/vishweshpenkar06/trust-nothing-skills)
+(vishweshpenkar06, 0 stars 2026-12-26) — named here so the
+list does not silently omit known neighbours; inclusion
+threshold is any public repo found in this space when
+checked, with owner/stars/date, not a quality ranking. Greenwash (EggsInAJar) had 0 stars
 and checkwash (taipei49314) 2 stars when checked
 2026-12-26; star counts say little about fit, but the
 ceiling in this space is foreman's 31, and this table should be

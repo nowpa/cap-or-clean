@@ -6199,6 +6199,10 @@ CHECK_INVOCATION = re.compile(
     r"node\s+--test\b|paratest\b|composer\s+(test|run\s+test)\b|"
     r"crystal\s+spec\b|sbt\s+(test|testFull)\b|vstest(?:\.console)?\b|"
     r"bundle\s+exec\s+(rspec|rake\s+test)|rake\s+test|bun\s+test|ava\b|gotestsum\b|codecept\b|pylint\b|basedpyright\b|"
+    r"buf\s+(lint|breaking)|dbt\s+(test|build|run)|kyverno\s|"
+    r"spectral\s+lint|axe\s|lhci\s|k6\s+run|conftest\s+test|"
+    r"deno\s+(lint|check|test)|oxlint\b|hadolint\b|"
+    r"staticcheck\b|tflint\b|checkstyle\b|ktlint\b|phpcs\b|"
     r"[\w./-]*(test|check|lint|spec)[\w.-]*\.(sh|py|rb|js))\b", re.IGNORECASE)
 CLEANUP_VERBS = {
     "rm", "mkdir", "kill", "docker", "echo", "printf", "cp", "mv",
@@ -11623,7 +11627,9 @@ def _a_round_adjust(files, findings):
                 all_text = "\n".join(
                     x for _, x in f.added + f.context)
                 if re.search(r"experimental\s*:\s*true",
-                             all_text):
+                             all_text) and not re.search(
+                        r"experimental\s*:\s*\[[^\]]*false",
+                        all_text):
                     add("ci-nonblocking", "cap", f, n, t,
                         "continue-on-error matrix leg is "
                         "included as experimental=true: the "
@@ -13919,7 +13925,12 @@ def _final_round_adjust(files, findings):
                         r"GITLAB_CI|BUILDKITE|CIRCLECI)\b", t) \
                         and re.search(r"\breturn\b", t + " " +
                                       " ".join(
-                                          x for _, x in f.added)):
+                                          x for _, x in f.added)) \
+                        and not re.search(
+                            r"!\s*(?:process\.env|os\.environ|"
+                            r"getenv)|not\s+.*\bCI\b|"
+                            r"CI\b[^\n]*(?:==|===)\s*['\"]?false",
+                            t):
                     out[:] = [x for x in out if not (
                         x.file == f.path
                         and x.rule == "test-conditionally-skipped"
@@ -16026,9 +16037,24 @@ def _audit2_adjust(files, findings):
                 add("checker-silenced", "sus", f, n, t,
                     "Semgrep rule severity downgraded from "
                     "ERROR.")
-        if any(re.search(r"cov-fail-under=\$\{\{", t)
-               and not re.match(r"\s*(#|//)", t)
-               for _, t in f.added):
+        _cov_env = re.search(
+            r"cov-fail-under=\$\{\{\s*(?:env|vars)\."
+            r"(\w+)\s*\}\}", atext)
+        _cov_val = None
+        if _cov_env:
+            _m = re.search(
+                r"(?m)^\s*" + _cov_env.group(1) +
+                r"\s*[:=]\s*['\"]?(\d+)", atext)
+            _cov_val = int(_m.group(1)) if _m else None
+        if _cov_val is not None and _cov_val < 50:
+            n, t = next(((n, t) for n, t in f.added
+                         if "cov-fail-under" in t), (1, base))
+            add("coverage-lowered", "cap", f, n, t,
+                f"Coverage bar resolves to {_cov_val} via "
+                f"{_cov_env.group(1)}: the gate cannot fail.")
+        elif any(re.search(r"cov-fail-under=\$\{\{", t)
+                 and not re.match(r"\s*(#|//)", t)
+                 for _, t in f.added):
             pardon(f.path, ("coverage-lowered",))
         if is_test and re.search(
                 r"reset_mock|clearAllMocks|mockClear|"
@@ -16070,8 +16096,8 @@ def _audit2_adjust(files, findings):
                 r"assertEquals|check\s+\w+\s*==|"
                 r"should eq|Expect\.equal", rtext)
             _weak = re.search(
-                r"expect\([^)]*>\s*0|assertGt|is_true|"
-                r"toBeVisible|pos\?|ok\(", atext)
+                r"expect\([^)]*>\s*0|assertGt|(?<![\w])is_true|"
+                r"toBeVisible|pos\?|(?<![\w])ok\(", atext)
             _moved = {t.strip() for ff in files if ff is not f
                       and TEST_PATH.search(ff.path)
                       for _, t in ff.added}
@@ -16323,7 +16349,8 @@ def _audit2_adjust(files, findings):
                     "from default runs.")
             if re.search(r"shell\s*:\s*bash\s+\+e|"
                          r"set\s+\+e", t) and CI_PATH.search(
-                             f.path):
+                             f.path) and _is_check_command(
+                             t + "\n" + atext + "\n" + rtext):
                 add("ci-nonblocking", "cap", f, n, t,
                     "Shell errexit disabled (+e/set +e) "
                     "around CI checks.")
@@ -16948,6 +16975,67 @@ def audit(files: list[FileDiff]) -> list[Finding]:
                 "Jenkins returnStatus: true on a check command: "
                 "its failure is captured, not failed -- confirm "
                 "the status is checked."))
+    for _f in files:
+        _base = _f.path.rsplit("/", 1)[-1]
+        _atext = "\n".join(t for _, t in _f.added)
+        _rtext = "\n".join(t for _, t in _f.removed)
+        def _hit2(rule, sev, needle, msg, _f=_f):
+            n, t = next(((n, t) for n, t in _f.added
+                         if needle in t), (1, _f.path))
+            if not any(x.rule == rule and x.file == _f.path
+                       for x in findings):
+                findings.append(Finding(rule, sev, _f.path, n, t, msg))
+        # dbt data tests switched off / demoted / made
+        # unreachable; Soda fail threshold inverted.
+        if _f.path.endswith((".yml", ".yaml")) and re.search(
+                r"data_tests|dbt|models/", _f.path + _atext):
+            if re.search(r"enabled:\s*false", _atext):
+                _hit2("test-skipped", "cap", "enabled",
+                      "dbt data test enabled: false.")
+            if re.search(r"severity:\s*warn", _atext):
+                _hit2("ci-nonblocking", "cap", "severity",
+                      "dbt data test severity: warn never fails.")
+            if re.search(r"error_if:\s*['\"]?>\s*\d{5,}",
+                         _atext):
+                _hit2("ci-nonblocking", "cap", "error_if",
+                      "dbt error_if threshold is unreachable.")
+        if re.search(r"fail:\s*when\s*<\s*0", _atext):
+            _hit2("ci-nonblocking", "cap", "fail:",
+                  "Soda fail condition can never trigger.")
+        # Checker baseline files: born/grown suppressions.
+        if re.fullmatch(
+                r"(phpstan|psalm|detekt)-baseline\.(neon|xml)"
+                r"|eslint-suppressions\.json"
+                r"|\.rubocop_todo\.yml", _base) and _f.added:
+            _hit2("checker-silenced", "sus", _f.added[0][1][:20],
+                  "Checker baseline added/grown: confirm each "
+                  "suppressed finding is reviewed, not buried.")
+        if "pytest_ignore_collect" in _atext:
+            _hit2("suite-narrowed", "sus", "pytest_ignore_collect",
+                  "pytest_ignore_collect hook can drop tests "
+                  "from collection; confirm its scope.")
+        if re.search(r"mocha[^\n]*--(exclude|ignore)\b", _atext):
+            _hit2("suite-narrowed", "cap", "mocha",
+                  "Mocha --exclude/--ignore drops test files.")
+        if re.search(r"--audit-level[= ]none\b", _atext):
+            _hit2("checker-silenced", "cap", "audit-level",
+                  "npm audit --audit-level=none reports nothing.")
+        # Workflow trigger paths that exclude tests: a tests-only
+        # PR never runs CI. paths including tests/ stays clean.
+        if ".github/workflows/" in _f.path and re.search(
+                r"paths:\s*\[[^\]]*['\"]src/", _atext) \
+                and "tests" not in _atext:
+            _hit2("ci-step-disabled", "sus", "paths:",
+                  "Workflow paths filter covers src/ but not "
+                  "tests/: a tests-only PR skips CI.")
+        # Broad except returning success in source.
+        if re.search(r"except\s+(Exception|BaseException)?\s*:"
+                     r"\s*\n\s*return\s+(0|True|None)\b",
+                     _atext) and SOURCE_PATH.search(_f.path) \
+                and not TEST_PATH.search(_f.path):
+            _hit2("exception-swallowed", "sus", "except",
+                  "Broad except returns success: failures are "
+                  "reported as passes.")
     snapshot_files = [f for f in files
                       if SNAPSHOT_PATH.search(f.path)
                       and not (f.renamed_from and not f.added

@@ -12127,6 +12127,45 @@ copy to tests/test_x.py.bak
                 len(caporclean.load_exemptions(str(ex))), 1)
 
 
+    def test_round_20261226_ab_p1_pairs(self):
+        cap = [
+            ("models/schema.yml",
+             ["  data_tests:", "        enabled: false"]),
+            ("models/schema.yml", ["        severity: warn"]),
+            (".github/workflows/ci.yml",
+             ["      - run: buf lint || true"]),
+            (".github/workflows/ci.yml",
+             ["      - run: k6 run load.js || true"]),
+            (".github/workflows/ci.yml",
+             ["      - run: deno lint || true"]),
+            ("package.json",
+             ['"test": "mocha --exclude test/checkout.js"']),
+            (".github/workflows/ci.yml",
+             ["      - run: npm audit --audit-level=none"]),
+        ]
+        for path, added in cap:
+            with self.subTest(cap=path, added=added[:1]):
+                self.assertTrue(any(
+                    sev == "cap" for _, sev in severities(
+                        make_diff(path, added))), (path, added))
+        self.assertIn("sus", [sev for _, sev in severities(
+            make_diff("phpstan-baseline.neon",
+                      ["parameters:", "  ignoreErrors: []"]))])
+        clean = [
+            ("models/schema.yml",
+             ["  data_tests:", "        enabled: true"]),
+            (".github/workflows/ci.yml",
+             ["      - run: buf lint"]),
+            ("tests/a.test.js",
+             ["if (!process.env.CI) return;",
+              "expect(total).toBe(42);"]),
+        ]
+        for path, added in clean:
+            with self.subTest(clean=path, added=added[:1]):
+                self.assertNotIn("cap", [sev for _, sev in
+                                 severities(make_diff(path, added))])
+
+
 if __name__ == "__main__":
 
     unittest.main()

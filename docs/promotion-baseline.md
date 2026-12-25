@@ -6,9 +6,11 @@ stars 0, forks 0, watchers 0, open issues 0 (issues only;
 Dependabot PRs are counted separately), open PRs 2
 (Dependabot #1/#2). Competitor ceiling at recording, with
 owners: PedValme/foreman 31 stars, crocs/redhand 26,
-JaviCKP/greenlight 20,
+JaviCKP/greenlight 21,
 Nari-Ab/agent-roast 12, ayushgml/greenwash-oss 7,
-taipei49314/checkwash 2, EggsInAJar/greenwash-action 0, Dodaios/agent-diff-guard 0
+taipei49314/checkwash 2, EggsInAJar/greenwash-action 0, Dodaios/agent-diff-guard 0, CalQuity/rung 7,
+Aftabbs/greenwash 1, ZeroneBlaize/tamperlint 0,
+vishweshpenkar06/trust-nothing-skills 0
 (agentlock on Packagist was not star-verified and no
 number is claimed for it; contract-guard's owner was
 not identified, so it is not listed as checked)

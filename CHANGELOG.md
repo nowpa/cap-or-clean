@@ -2,6 +2,27 @@
 
 ## v0.4.0 — Unreleased
 
+- **A/B P1 round (2026-12-26)** — dbt data-test
+  enabled:false/severity:warn/unreachable error_if and Soda
+  never-fail conditions flag; unknown checkers masked with
+  `|| true` (buf/dbt/kyverno/spectral/axe/lhci/k6/conftest/
+  deno) flag; checker baseline files (phpstan/psalm/detekt/
+  eslint-suppressions/rubocop_todo) are SUS;
+  pytest_ignore_collect SUS, Mocha --exclude CAP,
+  --audit-level=none CAP, workflow paths excluding tests/
+  SUS, broad-except-returns-success SUS. False positives
+  fixed: matrix experimental [false,true] idiom is SUS not
+  CAP, `!CI` early return is SUS not CAP, set +e around a
+  non-check stays clean, unittest→pytest migration stays
+  clean, stub-return tell only on an actual edit, partial-
+  audit tell scoped to huge source-only diffs (lockfiles and
+  vendored copies excluded), COV_MIN env-resolved coverage
+  bar flags. Competitors: greenlight 21 stars re-checked;
+  Aftabbs/greenwash 1, CalQuity/rung 7,
+  ZeroneBlaize/tamperlint 0,
+  vishweshpenkar06/trust-nothing-skills 0 added with
+  owner/stars/date.
+
 - **A/B/C round (2026-12-26)** — default run now unions the
   index, so a staged cheat masked by editing the working tree
   back to HEAD no longer verdicts CLEAN; submodule/gitlink and
