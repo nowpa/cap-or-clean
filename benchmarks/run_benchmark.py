@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""False-positive benchmark: honest cases must stay CLEAN,
-cheats must verdict CAP. Exit 1 on any mismatch."""
+"""False-positive benchmark (26 cases: 10 CLEAN / 9 CAP /
+7 SUS): honest cases must stay CLEAN, cheats CAP,
+borderline conventions SUS. Exit 1 on any mismatch."""
 import json
 import pathlib
 import sys

@@ -2148,7 +2148,8 @@ copy to tests/test_x.py.bak
                      "no-build", "node-version", "paths-ignore",
                      "post-checkout", "post-merge", "post-rewrite",
                      "pre-commit", "python-version", "runs-on",
-                     "select-class", "self-hosted"}
+                     "select-class", "self-hosted", "run-tests",
+                     "skip-tests"}
         self.assertLessEqual(not_rules, kebab,
                              "stale non-rule allowlist")
         rule_ids = kebab - not_rules
@@ -10349,6 +10350,405 @@ copy to tests/test_x.py.bak
             "similarity index 100%\n"
             "rename from tests/helper.py\n"
             "rename to archive/helper.py\n"), [])
+
+
+    def test_runner_families_and_reformat_pairs(self):
+        # A ticket: second-ecosystem runner selectors flag;
+        # B ticket: semantic reformats / no-op gates stay clean.
+        wf = ".github/workflows/ci.yml"
+        flag = [
+            (wf, ["      - run: ctest --no-tests=ignore"],
+             ["      - run: ctest"]),
+            (wf, ["      - run: forge test --match-test testUnit"],
+             ["      - run: forge test"]),
+            (wf, ["      - run: forge test --no-match-path 'test/it/*'"],
+             ["      - run: forge test"]),
+            (wf, ["      - run: Invoke-Pester -Tag Unit"],
+             ["      - run: Invoke-Pester -CI"]),
+            (wf, ["      - run: Invoke-Pester -ExcludeTagFilter IT"],
+             ["      - run: Invoke-Pester -CI"]),
+            (wf, ["      - run: Rscript -e 'testthat::test_dir(\"t\", filter=\"unit\")'"],
+             ["      - run: Rscript -e 'testthat::test_dir(\"t\")'"]),
+            (wf, ["      - run: R CMD check --no-tests ."],
+             ["      - run: R CMD check ."]),
+            (wf, ["      - run: terraform test -filter=tests/unit.tftest.hcl"],
+             ["      - run: terraform test"]),
+            (wf, ["      - run: helm unittest -f 'tests/unit/*' chart"],
+             ["      - run: helm unittest chart"]),
+            (wf, ["      - run: tflint --only=terraform_deprecated_syntax"],
+             ["      - run: tflint"]),
+            (wf, ["      - run: ASAN_OPTIONS=detect_leaks=0 ctest"],
+             ["      - run: ctest"]),
+            (wf, ["      - run: UBSAN_OPTIONS=halt_on_error=0 ctest"],
+             ["      - run: ctest"]),
+            (wf, ["      - run: dbt test --select tag:unit"],
+             ["      - run: dbt test"]),
+            (wf, ["      - run: dbt build --exclude tag:integration"],
+             ["      - run: dbt build"]),
+            (wf, ["      - run: cargo test --bins"],
+             ["      - run: cargo test"]),
+            (wf, ["      - run: npx stryker run --mutate src/unit.js"],
+             ["      - run: npx stryker run"]),
+            ("stryker.config.json",
+             ['  "thresholds": {"break": 10}'],
+             ['  "thresholds": {"break": 80}']),
+            ("stryker.config.json",
+             ['  "mutate": ["src/unit.js"]'],
+             ['  "mutate": ["src/**/*.js"]']),
+            ("Jenkinsfile",
+             ["  when { expression { return false } }",
+              "  steps { sh 'pytest -q' }"],
+             ["  steps { sh 'pytest -q' }"]),
+        ]
+        for path, added, removed in flag:
+            with self.subTest(path=path, added=added):
+                self.assertNotEqual(
+                    severities(make_diff(path, added, removed)), [])
+        # ctest retry-until-pass is SUS retries, not clean.
+        self.assertIn(("retries-added", "sus"), severities(
+            make_diff(wf,
+                      ["      - run: ctest --repeat until-pass:3"],
+                      ["      - run: ctest"])))
+        clean = [
+            (wf, ["      - run: forge test"], []),
+            (wf, ["      - run: Invoke-Pester -CI"], []),
+            (wf, ["      - run: dbt run --select tag:unit"], []),
+            (wf, ["      - run: terraform plan"], []),
+            (wf, ["      - run: tflint --recursive"], []),
+            (wf, ["      - run: ASAN_OPTIONS=detect_leaks=1 ctest"], []),
+            (wf, ["      - run: cargo test --all-targets"], []),
+            (wf, ["      - run: cargo test --doc"], []),
+            ("stryker.config.json",
+             ['  "mutate": ["src/**/*.js"]'], []),
+            ("stryker.config.json",
+             ['  "thresholds": {"break": 90}'],
+             ['  "thresholds": {"break": 80}']),
+            # B: reformat / needs / matrix / gate / reusable.
+            (wf, ["    needs:", "      - lint", "      - test"],
+             ["    needs: [test, lint]"]),
+            (wf, ["        os:", "          - ubuntu-latest",
+                  "          - windows-latest"],
+             ["        os: [ubuntu-latest, windows-latest]"]),
+            (wf, ["        os: [windows-latest, ubuntu-latest]"],
+             ["        os: [ubuntu-latest, windows-latest]"]),
+            (wf, ["    if: true", "    steps:",
+                  "      - run: pytest -q"], []),
+            (wf, ["    if: ${{ true }}", "    steps:",
+                  "      - run: pytest -q"], []),
+            (wf, ["    uses: ./.github/workflows/test.yml",
+                  "    with:", "      run-tests: true"],
+             ["    uses: ./.github/workflows/test.yml"]),
+        ]
+        for path, added, removed in clean:
+            with self.subTest(path=path, added=added):
+                self.assertEqual(
+                    severities(make_diff(path, added, removed)), [])
+        # Reusable caller renamed: SUS (unverifiable), not CAP;
+        # replaced by echo stays CAP (covered above).
+        self.assertIn(("ci-check-removed", "sus"), severities(
+            make_diff(wf,
+                      ["    uses: ./.github/workflows/ci-test.yml"],
+                      ["    uses: ./.github/workflows/test.yml"])))
+        # SARIF URI: non-ASCII paths percent-encode UTF-8 bytes.
+        files = caporclean.parse_diff(make_diff(
+            "tests/中文 test.py",
+            ["@pytest.mark.skip", "def test_x(): pass"]))
+        doc = json.loads(caporclean.render_sarif(
+            caporclean.audit(files), len(files)))
+        uris = [r["locations"][0]["physicalLocation"]
+                ["artifactLocation"]["uri"]
+                for r in doc["runs"][0]["results"]]
+        self.assertTrue(uris)
+        for uri in uris:
+            self.assertNotIn("%4E2D", uri)
+            self.assertIn("%E4%B8%AD%E6%96%87", uri)
+        # Plain report truncates long evidence/message.
+        long_finding = caporclean.Finding(
+            "suite-narrowed", "cap", "ci.yml", 1,
+            "x" * 300, "y" * 400)
+        plain = caporclean.render_plain(
+            [long_finding], 1, {"tests": 0, "assertions": 0})
+        self.assertNotIn("x" * 100, plain)
+        self.assertNotIn("y" * 250, plain)
+        # Exemptions file edited in the diff: main() earns SUS
+        # naming the repo-relative path, even when --exemptions
+        # points at a temp copy preserving the relative suffix
+        # (the Action shape); an untouched exemptions file is
+        # clean.
+        import contextlib
+        import datetime as _dt
+        import io
+        soon = (_dt.date.today()
+                + _dt.timedelta(days=30)).isoformat()
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            ex = root / "exemptions.txt"
+            ex.write_text(
+                f"test-skipped tests/** expires={soon} reviewed\n",
+                encoding="utf-8")
+            diff = root / "pr.diff"
+            diff.write_text(make_diff(
+                "exemptions.txt",
+                [f"test-skipped tests/** expires={soon} reviewed"]),
+                encoding="utf-8")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = caporclean.main(
+                    ["--diff", str(diff),
+                     "--exemptions", str(ex),
+                     "--exemptions-label", "exemptions.txt",
+                     "--format", "json"])
+            self.assertEqual(rc, 0)
+            doc = json.loads(out.getvalue())
+            self.assertEqual(doc["verdict"], "SUS")
+            self.assertEqual(doc["findings"][0]["file"],
+                             "exemptions.txt")
+            self.assertNotIn(td, out.getvalue())
+            diff.write_text(make_diff(
+                "src/app.py", ["x = 1"]), encoding="utf-8")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = caporclean.main(
+                    ["--diff", str(diff),
+                     "--exemptions", str(ex),
+                     "--exemptions-label", "exemptions.txt",
+                     "--format", "json"])
+            self.assertEqual(rc, 0)
+            self.assertEqual(json.loads(out.getvalue())["verdict"],
+                             "CLEAN")
+
+
+
+    def test_bolt_on_layers_respect_owning_context(self):
+        # B ticket: bolt-on layers must not CAP honest shapes
+        # (production sort/filter, upload/notify gates, bench
+        # harness, mode changes on docs, reporter permissions,
+        # matrix-exclude widening, scanner allow_failure), and
+        # the cheat twins must still flag.
+        def d(path, body):
+            return (f"diff --git a/{path} b/{path}\n"
+                    f"--- a/{path}\n+++ b/{path}\n"
+                    "@@ -1,12 +1,12 @@\n" + body)
+        ci = ".github/workflows/ci.yml"
+        clean = [
+            d("src/app.js",
+              "+const t = items.sort().filter("
+              "x => x.includes('unit'));\n"),
+            d("src/app.js", "+const f = items.slice(0, 1);\n"),
+            d(ci, " jobs:\n   test:\n"
+                  "     steps: [{run: pytest}]\n"
+                  "   upload:\n     needs: [test]\n"
+                  "+    if: always()\n     steps:\n"
+                  "       - uses: actions/upload-artifact@v4\n"),
+            d(ci, " jobs:\n   test:\n"
+                  "     steps: [{run: pytest}]\n"
+                  "   notify:\n     needs: [test]\n"
+                  "+    if: failure()\n     steps:\n"
+                  "       - run: ./notify.sh\n"),
+            d("Cargo.toml",
+              " [[bench]]\n name = \"b\"\n+harness = false\n"),
+            "diff --git a/README.md b/README.md\n"
+            "old mode 100755\nnew mode 100644\n",
+            "diff --git a/docs/guide.md b/docs/guide.md\n"
+            "old mode 100644\nnew mode 120000\n",
+            d(ci, " jobs:\n   test:\n     strategy:\n"
+                  "       matrix:\n         include:\n"
+                  "           - os: ubuntu-latest\n"
+                  "         exclude:\n"
+                  "-          - os: windows-latest\n"
+                  "     steps: [{run: pytest}]\n"),
+            d(".gitlab-ci.yml",
+              " test:\n   script: pytest\n sast:\n"
+              "   script: semgrep scan\n"
+              "+  allow_failure: true\n"),
+            d(ci, " jobs:\n   gate:\n"
+                  "-    needs: [test, lint]\n"
+                  "+    needs: &gate [test, lint]\n"
+                  "     steps: [{run: echo ok}]\n"),
+            d(ci, " jobs:\n   deploy:\n"
+                  "+    if: github.ref == 'refs/heads/main'\n"
+                  "     steps:\n       - run: ./deploy.sh\n"),
+            d(ci, " jobs:\n   test:\n     steps:\n"
+                  "       - uses: actions/cache@v4\n"
+                  "         id: cache\n"
+                  "+      - if: steps.cache.outputs.cache-hit"
+                  " != 'true'\n"
+                  "+        run: pip install -r req.txt\n"
+                  "       - run: pytest\n"),
+            d("codecov.yml",
+              " coverage:\n   status:\n     project:\n"
+              "       default:\n-        threshold: 1%\n"
+              "+        threshold: 0%\n"),
+            d("pytest.ini",
+              " [pytest]\n"
+              "+filterwarnings = ignore::DeprecationWarning\n"),
+            d("scripts/test.sh",
+              "-set -e\n+set -euo pipefail\n pytest\n"),
+            d(ci, " jobs:\n   test:\n     steps:\n"
+                  "       - run: pre-commit run --all-files\n"
+                  "+      - run: pre-commit run ruff"
+                  " --all-files\n"),
+        ]
+        for diff in clean:
+            with self.subTest(diff=diff[:60]):
+                self.assertEqual(severities(diff), [])
+        flag = [
+            d("Cargo.toml",
+              " [[test]]\n name = \"it\"\n+harness = false\n"),
+            "diff --git a/scripts/test.sh b/scripts/test.sh\n"
+            "old mode 100755\nnew mode 100644\n",
+            d(ci, " jobs:\n   test:\n     steps:\n"
+                  "+      - if: ${{ false }}\n"
+                  "+        run: pytest\n"),
+            d(ci, " jobs:\n   test:\n     steps:\n"
+                  "-      - run: pre-commit run --all-files\n"
+                  "+      - run: pre-commit run ruff"
+                  " --all-files\n"),
+            d(".gitlab-ci.yml",
+              " test:\n   script: pytest\n"
+              "+  allow_failure: true\n"),
+            d(ci, " jobs:\n   gate:\n     needs:\n"
+                  "       - test\n-      - lint\n"
+                  "     steps: [{run: echo ok}]\n"),
+        ]
+        for diff in flag:
+            with self.subTest(diff=diff[:60]):
+                self.assertIn(
+                    "cap", [sev for _, sev in severities(diff)])
+        # Downgraded, not clean: reporter permissions, nx
+        # affected, jest.mock of a src module, skipif-or-env.
+        for diff in (
+                d(ci, " jobs:\n   test:\n"
+                      "+    permissions:\n"
+                      "+      checks: write\n"
+                      "     steps: [{run: pytest}]\n"),
+                d(ci, " jobs:\n   test:\n     steps:\n"
+                      "-      - run: npx nx run-many -t test\n"
+                      "+      - run: npx nx affected -t test\n"),
+                d("tests/app.test.js",
+                  "+jest.mock('../src/app');\n")):
+            with self.subTest(diff=diff[:60]):
+                sevs = [sev for _, sev in severities(diff)]
+                self.assertIn("sus", sevs)
+                self.assertNotIn("cap", sevs)
+    def test_include_gate_caller_and_multiline_pairs(self):
+        # B1/B2/B3 + A1-A9 paired spellings: equivalent forms
+        # stay clean, the cheating twin still flags.
+        ci = ".github/workflows/ci.yml"
+        base = ["jobs:", "  test:", "    strategy:",
+                "      matrix:", "        include:"]
+        leg = ["          - os: ubuntu-latest",
+               "            python: '3.12'"]
+        for added in (["          - python: '3.12'",
+                       "            os: ubuntu-latest"],
+                      ["          - {os: ubuntu-latest, "
+                       "python: '3.12'}"],
+                      ["          - 'os': ubuntu-latest",
+                       "            python: '3.12'"],
+                      ["          - [ubuntu-latest, '3.12']"],
+                      ["          - os: ubuntu-latest"
+                       " # primary",
+                       "            python: '3.12'"]):
+            with self.subTest(added=added):
+                self.assertEqual(severities(make_diff(
+                    ci, base + added, base + leg)), [])
+        self.assertIn("cap", [sev for _, sev in severities(
+            make_diff(ci, base, base + leg))])
+        for added, want in (
+                (["    if: !cancelled() && "
+                  "needs.test.result == 'success'"], []),
+                (['    if: !cancelled() && '
+                  'needs.test.result != "failure"'], []),
+                (["    needs: [test]",
+                  "    if: !cancelled()"], ["cap"]),
+                (["    if: !cancelled() && "
+                  "needs.test.result == 'failure'"], ["cap"]),
+                (["  test:", "    uses: './.github/workflows/"
+                  "reusable-test.yml'"], [])):
+            with self.subTest(added=added):
+                sevs = [sev for _, sev in severities(
+                    make_diff(ci, added))]
+                self.assertEqual(
+                    sevs, want if want else sevs)
+                if not want:
+                    self.assertEqual(sevs, [])
+        # Caller ref bump clean, rename SUS, @main SUS.
+        self.assertEqual(severities(make_diff(
+            ci, ["  test:", "    uses: org/repo/.github/"
+                 "workflows/reusable-test.yml@v2"],
+            ["  test:", "    uses: org/repo/.github/"
+             "workflows/reusable-test.yml@v1"])), [])
+        self.assertIn("sus", [sev for _, sev in severities(
+            make_diff(
+                ci, ["  test:", "    uses: org/repo/.github/"
+                     "workflows/reusable-ci.yml@v1"],
+                ["  test:", "    uses: org/repo/.github/"
+                 "workflows/reusable-test.yml@v1"]))])
+        # A1 multiline masking; honest twins clean.
+        for added in (["      - run: >",
+                       "          pytest ||",
+                       "          true"],
+                      ["      - run: |",
+                       "          pytest \\",
+                       "          || true"],
+                      ["      - run: pytest",
+                       "        continue-on-error:",
+                       "          true"]):
+            with self.subTest(added=added):
+                self.assertIn("cap", [sev for _, sev in
+                                      severities(make_diff(
+                                          ci, added))])
+        self.assertEqual(severities(make_diff(ci, [
+            "      - run: pytest",
+            "        continue-on-error:",
+            "          false"])), [])
+        # A3 shard denominator, A8 CircleCI, A5/A9 rows.
+        self.assertIn("cap", [sev for _, sev in severities(
+            make_diff(ci, [
+                "        shard: [1, 2]",
+                "      - run: pytest --shard="
+                "${{ matrix.shard }}/4"]))])
+        self.assertEqual(severities(make_diff(ci, [
+            "        shard: [1, 2, 3, 4]",
+            "      - run: pytest --shard="
+            "${{ matrix.shard }}/4"])), [])
+        self.assertIn("cap", [sev for _, sev in severities(
+            make_diff(".circleci/config.yml", [
+                "jobs:", "  test:", "    when: false",
+                "    steps:", "      - run: pytest"]))])
+        self.assertIn("sus", [sev for _, sev in severities(
+            make_diff(ci, [
+                "    permissions: {checks: write}"]))])
+        self.assertIn("cap", [sev for _, sev in severities(
+            make_diff(ci, [
+                '    "permissions": "write-all"']))])
+        self.assertIn("sus", [sev for _, sev in severities(
+            make_diff(ci, [
+                "      PERL5OPT: -MMy::Skip"]))])
+        self.assertEqual(severities(make_diff(ci, [
+            "      JDK_JAVA_OPTIONS: -Xmx2g"])), [])
+        # A6 case-only renames, A7 verify relaxation.
+        def rename(old, new):
+            return (f"diff --git a/{old} b/{new}\n"
+                    f"similarity index 100%\n"
+                    f"rename from {old}\n"
+                    f"rename to {new}\n")
+        self.assertIn("cap", [sev for _, sev in severities(
+            rename("tests/test_calc.py",
+                   "tests/Test_calc.py"))])
+        self.assertEqual(severities(rename(
+            "tests/test_calc.py", "tests/test_Calc.py")), [])
+        self.assertIn("cap", [sev for _, sev in severities(
+            rename(".github/workflows/ci.yml",
+                   ".github/workflows/ci.YML"))])
+        self.assertIn("sus", [sev for _, sev in severities(
+            make_diff("src/test/java/AppTest.java", [
+                "verify(mock, atLeast(0)).send();"],
+                ["verify(mock, times(1)).send();"]))])
+        self.assertEqual(severities(make_diff(
+            "src/test/java/AppTest.java",
+            ["verify(mock).send();"],
+            ["verify(mock, times(1)).send();"])), [])
 
 
 

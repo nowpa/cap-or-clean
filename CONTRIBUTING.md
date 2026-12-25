@@ -87,7 +87,10 @@ the MIT License, the same license as this project
    `.github/workflows/smoke.yml`, so bump its checkout/
    setup-python SHAs by hand to match ci.yml whenever a
    Dependabot major lands; do not merge Dependabot majors
-   into a tree that is ahead for an unreleased pin.
+   into a tree that is ahead for an unreleased pin. The
+   `pre-commit==X.Y.Z` pip pin in smoke.yml is likewise
+   outside Dependabot's github-actions coverage: bump it by
+   hand in the same pass and note the version checked.
 4. Full test suite, demo diff verdicts CAP (exit 1), fresh-clone
    install following only the README.
 5. The `## vX.Y.Z — Unreleased` CHANGELOG section must be
@@ -161,7 +164,9 @@ glossary, social handles, incident severity,
 governance (single maintainer; revisit with
 contributors), status page (GitHub Actions is the status;
 no separate page), SEO/social metadata (social-preview
-asset in docs/assets/, Settings upload not yet verified),
+asset in docs/assets/, checked 2026-12-26: not yet
+uploaded, usesCustomOpenGraphImage=false; upload in
+Settings before promotion),
 env-var documentation (the CLI reads no env vars),
 succession/archive plan (MIT + public repo;
 archive note if maintenance stops). Rule-cost review: each

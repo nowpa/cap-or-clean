@@ -37,7 +37,7 @@ runs:
         CAPORCLEAN_STRICT: ${{ inputs.strict }}
         CAPORCLEAN_EXEMPTIONS: ${{ inputs.exemptions }}
         CAPORCLEAN_COMMENT: ${{ inputs.comment }}
-        GH_TOKEN: ${{ github.token }}
+        GH_TOKEN: ${{ inputs.comment == 'true' && github.token || '' }}
         CAPORCLEAN_PR: ${{ github.event.pull_request.number }}
         CAPORCLEAN_ACTION_PATH: ${{ github.action_path }}
       run: |
@@ -71,12 +71,18 @@ runs:
               exit 2
               ;;
           esac
-          ex_tmp="$(mktemp)"
+          # Preserve the repo-relative suffix under a temp dir
+          # so CapOrClean can match the path against the diff
+          # and flag a PR that edits the exemptions file
+          # itself (a bare mktemp path never matches).
+          ex_tmp_dir="$(mktemp -d)"
+          ex_tmp="$ex_tmp_dir/$CAPORCLEAN_EXEMPTIONS"
+          mkdir -p "$(dirname "$ex_tmp")"
           if ! git show "${CAPORCLEAN_BASE}:${CAPORCLEAN_EXEMPTIONS}" > "$ex_tmp" 2>/dev/null; then
             echo "::error::CapOrClean exemptions file '$CAPORCLEAN_EXEMPTIONS' does not exist at the base ref; exemptions are read from the base branch so a PR cannot exempt itself. Land the exemptions file first, then reference it."
             exit 2
           fi
-          args+=(--exemptions "$ex_tmp")
+          args+=(--exemptions "$ex_tmp" --exemptions-label "$CAPORCLEAN_EXEMPTIONS")
         fi
         case "$(printf '%s' "$CAPORCLEAN_STRICT" | tr '[:upper:]' '[:lower:]')" in
           true) args+=(--strict) ;;

@@ -2,6 +2,46 @@
 
 ## v0.4.0 — Unreleased
 
+- **Runner families + reformat pairs (A/B/C audit rounds)** —
+  CTest `--no-tests=ignore`/`--repeat until-pass`, Foundry
+  forge match selectors, Pester tag/path filters, R
+  testthat/devtools `filter=` and `R CMD check --no-tests`,
+  terraform/helm IaC test selectors, `tflint --only` (SUS),
+  sanitizer `*_OPTIONS` reporting disables (SUS), dbt
+  test/build select/exclude, cargo `--bins`/`--doc`, Stryker
+  `--mutate`/config mutate/thresholds, Jenkins
+  `when { expression { return false } }`. False positives
+  fixed: `if: true` no-op gate, needs/matrix reformats,
+  reusable-caller rename (SUS, not CAP) and `with:
+  run-tests: true`. Exemptions-file-edited SUS now fires in
+  Action mode (temp copy keeps the repo-relative suffix) and
+  names the repo path, never a temp/absolute path; SARIF URIs
+  percent-encode UTF-8 bytes; plain report truncates
+  evidence/message; GH_TOKEN is only populated when
+  `comment: true`.
+  Bolt-on false positives fixed with owning-job/section
+  context (production sort/filter, upload/notify gates,
+  bench harness, docs mode/symlink, matrix-exclude widening,
+  scanner allow_failure, cache-hit install, codecov
+  threshold 0%, targeted filterwarnings, set -euo pipefail);
+  checks:write / nx affected / bare jest.mock / skipif-or-env
+  downgraded CAP->SUS; step if:false, [[test]] harness and
+  dropped needs leg now CAP.
+  Include-leg equivalent spellings (key reorder, flow map/
+  list, quoted key, trailing comment), gate
+  `!cancelled() && needs.*.result` without `${{ }}`, and
+  reusable-caller quote/ref bumps stay clean; true leg
+  deletion, result-free `!cancelled()`, caller rename and
+  `@main` still flag. Multiline `|| true` /
+  continue-on-error, pwsh/cmd exit resets, shard
+  denominator > matrix legs, GITHUB_PATH fake runner,
+  flow/quoted permissions, case-only test/CI renames,
+  verify times(1)->atLeast(0), CircleCI when:false/
+  unless:true, PERL5OPT/JDK javaagent/DOTNET startup hooks
+  now flag; exempted reasons are truncated/cleaned and
+  capped at 20 in human reports; SARIF upload no longer
+  CAPs as report forgery.
+
 - **Spelling variants (A/B/C audit rounds)** — quoted/flow/
   commented/anchored YAML gates, cache paths over the tree in
   list/flow form, quoted jest sequencer/runner keys and
