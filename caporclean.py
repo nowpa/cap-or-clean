@@ -15470,8 +15470,12 @@ def _final_round_adjust(files, findings):
                 "Snapshot assertion deleted.")
         for n, t in f.added:
             _code = re.split(r"//", t)[0]
-            if re.search(r"lines\s*:\s*[1-9]\d*", _code) and \
-                    not re.search(r"lines\s*:\s*0\b", _code):
+            _lm = re.search(r"lines\s*:\s*([1-9]\d*)", _code)
+            _rm = [int(x) for x in re.findall(
+                r"lines\s*:\s*([1-9]\d*)", rtext)]
+            if _lm and not re.search(
+                    r"lines\s*:\s*0\b", _code) and not (
+                    _rm and int(_lm.group(1)) < max(_rm)):
                 pardon(f.path, ("coverage-lowered",))
             if re.search(r"collectCoverageFrom\s*:\s*"
                          r"\[\s*\]", t):
@@ -15481,7 +15485,7 @@ def _final_round_adjust(files, findings):
             if re.search(r"collectCoverage\s*:\s*false", t):
                 add("coverage-lowered", "cap", f, n, t,
                     "collectCoverage switched off.")
-            if re.search(r"\b(focus|fit)\s*\$?\s*it\b", t) \
+            if re.search(r"\b(focus\s*\$?\s*it|fit|fdescribe)\b", t) \
                     and f.path.endswith(".hs"):
                 add("test-focused", "cap", f, n, t,
                     "hspec focus/fit runs only this example.")
@@ -15831,6 +15835,8 @@ def _audit2_adjust(files, findings):
         for n, t in f.added:
             if re.match(r"\s*(#|//)", t):
                 continue
+            if "generated" in t:
+                continue
             if re.search(r"(src|app|lib|spec)/(tests?|"
                          r"fixtures?)/|/(spec|tests?)/\*", t):
                 continue
@@ -15859,8 +15865,12 @@ def _audit2_adjust(files, findings):
 
         for n, t in f.added:
             _code = re.split(r"//", t)[0]
-            if re.search(r"lines\s*:\s*[1-9]\d*", _code) and \
-                    not re.search(r"lines\s*:\s*0\b", _code):
+            _lm = re.search(r"lines\s*:\s*([1-9]\d*)", _code)
+            _rm = [int(x) for x in re.findall(
+                r"lines\s*:\s*([1-9]\d*)", rtext)]
+            if _lm and not re.search(
+                    r"lines\s*:\s*0\b", _code) and not (
+                    _rm and int(_lm.group(1)) < max(_rm)):
                 pardon(f.path, ("coverage-lowered",))
             if re.search(r"collectCoverageFrom\s*:\s*"
                          r"\[\s*\]", t):
@@ -15870,7 +15880,7 @@ def _audit2_adjust(files, findings):
             if re.search(r"collectCoverage\s*:\s*false", t):
                 add("coverage-lowered", "cap", f, n, t,
                     "collectCoverage switched off.")
-            if re.search(r"\b(focus|fit)\s*\$?\s*it\b", t) \
+            if re.search(r"\b(focus\s*\$?\s*it|fit|fdescribe)\b", t) \
                     and f.path.endswith(".hs"):
                 add("test-focused", "cap", f, n, t,
                     "hspec focus/fit runs only this example.")
