@@ -4155,6 +4155,7 @@ _BENIGN_IGNORE_DIRS = frozenset((
     "dist", "vendor", "target", "out", "coverage", "htmlcov",
     "__pycache__", ".git", ".next", ".cache", ".pytest_cache",
     ".mypy_cache", ".ruff_cache", "bower_components", "pods",
+    "fixtures", "testdata", "examples", "__fixtures__",
     "deriveddata", ".gradle", ".terraform"))
 _IGNORE_FLAG = re.compile(
     r"--(?:testPathIgnorePatterns|ignore-pattern|ignore)"
@@ -8387,7 +8388,9 @@ def _patch_adjust(files, findings):
         pipefail = any("pipefail" in t for t in by_line.values())
         gh_workflow = bool(re.search(r"\.github/workflows/", f.path))
         for n, t in f.added:
-            if "set +" in t and _SET_PLUS_E.search(t):
+            if "set +" in t and _SET_PLUS_E.search(t) and not \
+                    re.search(r"exit\s+\$\{?\w*(code|status|rc)",
+                              t):
                 rest = t.split(";", 1)[1] if ";" in t else ""
                 window = [rest] + [by_line.get(k, "")
                                    for k in range(n + 1, n + 9)]
@@ -16356,7 +16359,9 @@ def _audit2_adjust(files, findings):
                     "Catch2 [hide] tag excludes the test "
                     "from default runs.")
             if re.search(r"shell\s*:\s*bash\s+\+e|"
-                         r"set\s+\+e", t) and CI_PATH.search(
+                         r"set\s+\+e", t) and not re.search(
+                    r"exit\s+\$\{?\w*(code|status|rc)", t) \
+                    and CI_PATH.search(
                              f.path) and _is_check_command(
                              t + "\n" + atext + "\n" + rtext):
                 add("ci-nonblocking", "cap", f, n, t,
@@ -21806,6 +21811,10 @@ def _glob_match(pattern: str, path: str) -> bool:
     i = 0
     while i < len(pattern):
         c = pattern[i]
+        if c == "\\" and i + 1 < len(pattern):
+            rx += re.escape(pattern[i + 1])
+            i += 2
+            continue
         if pattern.startswith("**/", i):
             rx += "(?:.*/)?"
             i += 3
