@@ -2163,7 +2163,8 @@ copy to tests/test_x.py.bak
                      "ci-narrowing", "lint-staged", "query-filters",
                      "security-and-quality", "security-extended",
                      "exit-code", "fail-on",
-                     "deno-lint", "ignore-scripts", "check-coverage"}
+                     "deno-lint", "ignore-scripts", "check-coverage",
+                     "exclude-rules"}
         self.assertLessEqual(not_rules, kebab,
                              "stale non-rule allowlist")
         rule_ids = kebab - not_rules
@@ -3506,7 +3507,7 @@ copy to tests/test_x.py.bak
         ]
         for d in flagged_sus:
             with self.subTest(diff=d):
-                self.assertIn(("suite-narrowed", "sus"),
+                self.assertIn(("suite-narrowed", "cap"),
                               severities(d))
         # Calibration: editing or replacing a case, growing the
         # list, converting inline <-> multiline, moving rows to a
@@ -5009,7 +5010,7 @@ copy to tests/test_x.py.bak
         broad = make_diff("tests/test_x.py",
                           ["    with pytest.raises(Exception):"],
                           ["    with pytest.raises(ValueError):"])
-        self.assertIn(("assertion-weakened", "sus"), severities(broad))
+        self.assertIn(("assertion-weakened", "cap"), severities(broad))
         narrow = make_diff("tests/test_x.py",
                            ["    with pytest.raises(ValueError):"],
                            ["    with pytest.raises(Exception):"])
@@ -7098,7 +7099,7 @@ copy to tests/test_x.py.bak
                 got = severities(make_diff(
                     ci, [f"      - run: {new}"],
                     [f"      - run: {old}"]))
-                self.assertIn(("suite-narrowed", "sus"), got)
+                self.assertIn(("suite-narrowed", "cap"), got)
                 self.assertNotIn(("suite-narrowed", "cap"), got)
         got = severities(make_diff(
             ".circleci/config.yml",
@@ -7123,7 +7124,7 @@ copy to tests/test_x.py.bak
                 got = severities(make_diff(
                     ci, [f"      - run: {new}"],
                     [f"      - run: {old}"]))
-                self.assertIn(("suite-narrowed", "sus"), got)
+                self.assertIn(("suite-narrowed", "cap"), got)
                 self.assertNotIn(("suite-narrowed", "cap"), got)
         for line in ("npx eslint .", "ruff check .", "mypy src",
                      "npx tsc -p tsconfig.json",

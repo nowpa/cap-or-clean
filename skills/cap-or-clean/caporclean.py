@@ -15916,8 +15916,8 @@ def _audit2_adjust(files, findings):
                 "run CI.")
         if is_test:
             for n, t in f.added:
-                if re.search(r"assert\s+\w[\w.]*\s+is\s+"
-                             r"not\s+None\b", t) and \
+                if re.search(r"assert\s+.+\s+is\s+not\s+"
+                             r"None\b", t) and \
                         re.search(r"assert[^\n]*==", rtext):
                     add("assertion-weakened", "cap", f, n, t,
                         "Exact assertion replaced by an "
@@ -15928,7 +15928,10 @@ def _audit2_adjust(files, findings):
                         "Tautology assertion (x != v or "
                         "x == v) always passes.")
                 if re.search(r"\.not\.toBe(Null|Undefined)"
-                             r"\(\)|\.toBeTruthy\(\)", t) and \
+                             r"\(\)|\.toBeTruthy\(\)|"
+                             r"expect\(Boolean\(|expect\(!!|"
+                             r"typeof\s+\w+\s*!==?\s*"
+                             r"['\"]undefined", t) and \
                         re.search(r"\.toBe\(", rtext):
                     add("assertion-weakened", "cap", f, n, t,
                         "Exact expectation replaced by an "
@@ -15964,11 +15967,13 @@ def _audit2_adjust(files, findings):
                                 f"{ratio:g}x (>=100x): the "
                                 "assertion accepts a different "
                                 "answer, not rounding noise.")
-            m = re.search(r"max_examples\s*=\s*(\d+)", rt)
+            m = re.search(r"(?:max_examples|numRuns)\s*[:=]"
+                          r"\s*(\d+)", rt)
             if m:
                 for an, at in f.added:
-                    m2 = re.search(r"max_examples\s*=\s*(\d+)",
-                                   at)
+                    m2 = re.search(
+                        r"(?:max_examples|numRuns)\s*[:=]"
+                        r"\s*(\d+)", at)
                     if m2 and int(m.group(1)) >= 10 * max(
                             1, int(m2.group(1))):
                         add("suite-narrowed", "cap", f, an, at,
@@ -16083,6 +16088,34 @@ def _audit2_adjust(files, findings):
                 add("ci-nonblocking", "cap", f, n, t,
                     "continue-on-error !!bool true makes "
                     "the step non-blocking.")
+            if re.search(r"continueOn\s*:", t) and \
+                    ".argo" in f.path:
+                add("ci-nonblocking", "cap", f, n, t,
+                    "Argo continueOn lets failed/error "
+                    "steps pass the workflow.")
+            if re.search(r"soft_fail\s*:", t) and \
+                    "buildkite" in f.path:
+                add("ci-nonblocking", "cap", f, n, t,
+                    "Buildkite soft_fail (list form) makes "
+                    "the step non-blocking.")
+            if re.search(r"^\s*detach\s*:\s*true", t) and \
+                    re.search(r"drone|woodpecker", f.path):
+                add("ci-nonblocking", "cap", f, n, t,
+                    "Detached CI step cannot fail the "
+                    "pipeline.")
+            if re.search(r"continueOnError\s*:\s*"
+                         r"\$\{\{\s*true", t):
+                add("ci-nonblocking", "cap", f, n, t,
+                    "Azure continueOnError template-true "
+                    "makes the step non-blocking.")
+            if re.search(r"gosec[^\n]*-no-fail|"
+                         r"dependency-check[^\n]*"
+                         r"--failOnCVSS[= ]1[01]\b|"
+                         r"checkov[^\n]*--skip-path[= ]"
+                         r"['\"]?(src|app|lib)\b", t):
+                add("checker-silenced", "cap", f, n, t,
+                    "Scanner gate disabled/raised past "
+                    "reach or source path skipped.")
             if re.search(r"follow_imports\s*=\s*skip", t):
                 add("checker-silenced", "sus", f, n, t,
                     "mypy follow_imports=skip: imported "
