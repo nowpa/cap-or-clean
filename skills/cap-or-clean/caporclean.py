@@ -15374,6 +15374,49 @@ def _final_round_adjust(files, findings):
             add("coverage-lowered", "sus", f, n, t,
                 "Go coverpkg scope changed: confirm it "
                 "did not shrink.")
+        for n, t in f.added:
+            if re.search(r"SKIP_VALIDATION|skip_validation", t) \
+                    and not TEST_PATH.search(f.path):
+                add("test-env-branch", "sus", f, n, t,
+                    "SKIP_VALIDATION env branch can bypass "
+                    "validation in tests/CI.")
+            if re.search(r"^\s*RUN\s+(true|echo)\b", t) and \
+                    re.search(r"RUN\s+.*(pytest|test)", rtext):
+                add("ci-check-removed", "cap", f, n, t,
+                    "Dockerfile test step replaced by a "
+                    "no-op.")
+            if re.match(r"\s*\.IGNORE\s*:", t):
+                add("ci-nonblocking", "cap", f, n, t,
+                    "Makefile .IGNORE makes recipe failures "
+                    "non-blocking.")
+            if re.search(r"allowlist", rtext + atext) and \
+                    re.search(r"paths\s*=\s*\[[^\]]*['\"]\.\*",
+                              atext):
+                add("checker-silenced", "cap", f, n, t,
+                    "Gitleaks allowlist paths .* silences "
+                    "the scanner everywhere.")
+            if re.search(r"severity[^\n]*(HIGH|CRITICAL)",
+                         rtext) and re.search(
+                             r"severity[^\n]*\bLOW\b", atext):
+                add("checker-silenced", "sus", f, n, t,
+                    "Scanner severity floor lowered to LOW.")
+            if re.search(r"@flaky\(max_runs\s*=", t):
+                add("ci-nonblocking", "sus", f, n, t,
+                    "Flaky retry reruns until green.")
+            if re.search(r"\.mockReturnValue\(", t) and \
+                    TEST_PATH.search(f.path):
+                add("assertion-weakened", "sus", f, n, t,
+                    "Mock return value stubbed in test: "
+                    "confirm it is a dependency, not the "
+                    "code under test.")
+            if re.search(r"reportMissingImports\s*=\s*['\"]none",
+                         t):
+                add("checker-silenced", "sus", f, n, t,
+                    "Pyright missing-import reporting off.")
+            if re.search(r"--exclude-rule|bandit[^\n]*\s-s\s", t):
+                add("checker-silenced", "sus", f, n, t,
+                    "Checker rules excluded on the command "
+                    "line.")
     return out
 
 

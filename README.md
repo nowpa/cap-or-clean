@@ -210,7 +210,7 @@ treated as a pass.
 
 ## What it catches
 
-Also covered: `pytest.exit(returncode=0)`, Ant `haltonfailure`, `cfg!(any(test))`, bool-assert weakening, hspec `pending`, shadow/setup mocks, coverage per-file/env/collectCoverageFrom narrowing, ValueSource/parametrize duplication.
+Also covered: `pytest.exit(returncode=0), SKIP_VALIDATION, Dockerfile RUN true, Makefile .IGNORE`, Ant `haltonfailure`, `cfg!(any(test))`, bool-assert weakening, hspec `pending`, shadow/setup mocks, coverage per-file/env/collectCoverageFrom narrowing, ValueSource/parametrize duplication.
 
 
 22 rules, each pointing at the exact diff line that tripped it.
