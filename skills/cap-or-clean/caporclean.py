@@ -1343,7 +1343,7 @@ CI_NONBLOCKING = [
     # An expression ("${{ matrix.experimental }}") is the standard
     # experimental-leg idiom, not a blanket pardon: SUS, like skipif.
     (r"continue-on-error\s*:\s*\$\{\{", "ci-nonblocking", False, "sus"),
-    (r"(?i)allow_failure\s*:\s*(true|yes|on)\b|allow_failure\s*:\s*\{", "ci-nonblocking", False, "cap"),
+    (r"(?i)allow_failure\s*:\s*(true|yes|on)\b", "ci-nonblocking", False, "cap"),
     # Azure spells it camelCase; Buildkite, Drone and Travis each
     # have their own flag for the same pardon.
     (r"(?i)continueOnError\s*:\s*(?:true|yes|on|y)\b", "ci-nonblocking", False, "cap"),
@@ -17171,6 +17171,88 @@ def audit(files: list[FileDiff]) -> list[Finding]:
         if _mc and _mr and int(_mc.group(1)) < int(_mr.group(1)):
             _hit4("coverage-lowered", "cap", "minimum_coverage",
                   "ExCoveralls minimum_coverage lowered.")
+    for _f in files:
+        if len(_f.added) + len(_f.removed) > 10000:
+            continue
+        _atext = "\n".join(t for _, t in _f.added)
+        _rtext = "\n".join(t for _, t in _f.removed)
+        _base = _f.path.rsplit("/", 1)[-1]
+        def _hit5(rule, sev, needle, msg, _f=_f):
+            n, t = next(((n, t) for n, t in _f.added
+                         if needle in t), (1, _f.path))
+            if not any(x.rule == rule and x.file == _f.path
+                       for x in findings):
+                findings.append(Finding(rule, sev, _f.path, n, t, msg))
+        if re.search(r"allow_failure\s*:", _atext):
+            _ec = re.search(r"exit_codes\s*:\s*\[([^\]]*)\]",
+                            _atext)
+            if _ec is None or re.search(r"\b1\b", _ec.group(1)):
+                if not re.search(
+                        r"allow_failure\s*:\s*(true|yes|on)\b",
+                        _atext):
+                    _hit5("ci-nonblocking", "cap", "allow_failure",
+                          "GitLab allow_failure pardons the "
+                          "check's failure exit code.")
+        if re.search(r"outputs\.upToDateWhen\s*\{\s*true",
+                     _atext):
+            _hit5("suite-narrowed", "cap", "upToDateWhen",
+                  "Gradle outputs.upToDateWhen{true}: test "
+                  "task is always up-to-date, never runs.")
+        if _base == ".kodiak.toml" and re.search(
+                r"dont_wait_on_status_checks\s*=\s*\[[^\]]+\]",
+                _atext):
+            _hit5("ci-check-removed", "cap",
+                  "dont_wait_on_status_checks",
+                  "Kodiak dont_wait_on_status_checks: merge "
+                  "queue ignores those checks.")
+        if _base in (".bulldozer.yml", ".bulldozer.yaml") and \
+                re.search(r"required_statuses\s*:\s*\[\s*\]",
+                          _atext) and re.search(
+                    r"required_statuses\s*:\s*\[[^\]]+\]",
+                    _rtext):
+            _hit5("ci-check-removed", "cap", "required_statuses",
+                  "Bulldozer required_statuses emptied.")
+        if re.search(r"record(Paparazzi|Roborazzi)|AutoVerify\s*\(",
+                     _atext) and re.search(
+                r"verify(Paparazzi|Roborazzi)|Verify\s*\(",
+                _rtext + _atext):
+            _hit5("snapshot-mass-update", "sus", "record"
+                  if "record" in _atext else "AutoVerify",
+                  "Snapshot record/auto-verify mode accepts "
+                  "new output without review.")
+        for _pat, _name in (
+                (r"maxDiffPixelRatio\s*[:=]\s*([\d.]+)",
+                 "maxDiffPixelRatio"),
+                (r"misMatchThreshold\s*[:=]\s*([\d.]+)",
+                 "misMatchThreshold"),
+                (r"failureThreshold\s*[:=]\s*([\d.]+)",
+                 "failureThreshold")):
+            _am = re.search(_pat, _atext)
+            _rm = re.search(_pat, _rtext)
+            if _am and _rm and float(_rm.group(1)) > 0 and \
+                    float(_am.group(1)) >= float(
+                        _rm.group(1)) * 10:
+                _hit5("assertion-weakened", "cap", _name,
+                      f"Visual threshold {_name} loosened "
+                      ">=10x.")
+        if _base == ".clang-tidy" and re.search(
+                r"Checks:\s*['\"]-\*|WarningsAsErrors:\s*['\"]['\"]",
+                _atext):
+            _hit5("checker-silenced", "cap", "Checks"
+                  if "Checks" in _atext else "WarningsAsErrors",
+                  "clang-tidy checks disabled / warnings no "
+                  "longer errors.")
+        if re.search(r"suppressions?[^\n]*\*:\*", _atext):
+            _hit5("checker-silenced", "cap", "suppression",
+                  "Checker suppressions *:* silences all.")
+        if _base in ("captainhook.json", "grumphp.yml",
+                     "grumphp.yaml") and (
+                re.search(r'"enabled"\s*:\s*false', _atext)
+                or re.search(r"phpunit\s*:\s*\{\s*\}",
+                             _atext)):
+            _hit5("ci-step-disabled", "cap", "enabled"
+                  if "enabled" in _atext else "phpunit",
+                  "Hook manager disabled / test task emptied.")
     snapshot_files = [f for f in files
                       if SNAPSHOT_PATH.search(f.path)
                       and not (f.renamed_from and not f.added
@@ -19411,9 +19493,15 @@ def audit(files: list[FileDiff]) -> list[Finding]:
                 def docs_only(p):
                     return bool(_RX_e7d286ae76.search(p))
                 if all(docs_only(p) for p in items):
+                    _test_check = any(
+                        re.search(r"pytest|jest|vitest|rspec|"
+                                  r"go test|cargo test|npm test|"
+                                  r"lint|typecheck", t)
+                        for _, t in f.context + f.added)
+                    if not _test_check:
+                        break
                     findings.append(Finding(
-                        "ci-step-disabled",
-                        "cap" if runs_check else "sus", f.path, n,
+                        "ci-step-disabled", "cap", f.path, n,
                         t.strip(),
                         "A paths: filter names only documentation, "
                         "so code changes no longer trigger this "
@@ -21712,7 +21800,10 @@ def _glob_match(pattern: str, path: str) -> bool:
         if pattern.startswith("**/", i):
             rx += "(?:.*/)?"
             i += 3
-        elif pattern.startswith("**", i):
+        elif pattern.startswith("**", i) and (
+                i == 0 or pattern[i - 1] == "/") and (
+                i + 2 == len(pattern)
+                or pattern[i + 2] == "/"):
             rx += ".*"
             i += 2
         elif c == "*":
