@@ -15142,6 +15142,141 @@ def _final_round_adjust(files, findings):
             add("suite-narrowed", "sus", f, n, t,
                 "EnumSource narrowed from all constants to "
                 "a names list: confirm none dropped.")
+        for n, t in f.added:
+            if re.search(r"pytest\.exit\([^)]*returncode\s*=\s*0", t):
+                add("test-skipped", "cap", f, n, t,
+                    "pytest.exit(returncode=0) ends the run "
+                    "green without running the suite.")
+            if re.search(r"jest\.setTimeout\(\s*(\d{6,})", t):
+                add("checker-silenced", "sus", f, n, t,
+                    "Jest timeout inflated: hanging tests "
+                    "no longer fail fast.")
+            if re.search(r"\bflaky\s*=\s*True\b", t) and \
+                    re.search(r"BUILD", f.path):
+                add("ci-nonblocking", "sus", f, n, t,
+                    "Bazel flaky=True auto-retries the test "
+                    "until it passes.")
+            if re.search(r"\bpending(With)?\b", t) and \
+                    f.path.endswith(".hs"):
+                add("test-skipped", "cap", f, n, t,
+                    "hspec pending skips the example.")
+            if re.search(r"llvm-cov[^\n]*--ignore-filename-regex",
+                         t):
+                add("coverage-lowered", "sus", f, n, t,
+                    "Coverage ignore regex can exclude the "
+                    "source tree from the bar.")
+            if re.search(r"TreatWarningsAsErrors>\s*false|"
+                         r"WarningsAsErrors>\s*<", t):
+                add("checker-silenced", "sus", f, n, t,
+                    "Warnings-as-errors disabled/emptied.")
+            if re.search(r"actor\s*!=\s*['\"]?dependabot|"
+                         r"timeout-minutes\s*:\s*1\b", t):
+                add("ci-nonblocking", "sus", f, n, t,
+                    "CI gate conditioned on actor or given "
+                    "a 1-minute timeout: confirm it still "
+                    "runs to completion.")
+            if re.search(r"if\s+\w+\s*==\s*\d+\s*:\s*return\s+\d+",
+                         t) and not TEST_PATH.search(f.path):
+                add("assertion-weakened", "sus", f, n, t,
+                    "Hardcoded input/output pair in source: "
+                    "confirm it is not canned for the test.")
+        if re.search(r"\.golangci\.ya?ml$", f.path) and \
+                re.search(r"disable\s*:\s*\[[^\]]*(govet|"
+                          r"staticcheck)", atext):
+            n, t = next(((n, t) for n, t in f.added
+                         if "disable" in t), (1, "disable"))
+            add("checker-silenced", "sus", f, n, t,
+                "golangci linters disabled.")
+        if f.path.endswith("Cargo.toml") and re.search(
+                r"(all|pedantic|nursery)\s*=\s*['\"]allow",
+                atext):
+            n, t = next(((n, t) for n, t in f.added
+                         if "allow" in t), (1, "allow"))
+            add("checker-silenced", "sus", f, n, t,
+                "Clippy lint group set to allow.")
+        if re.search(r"global\s*:\s*\{[^}]*lines", rtext) and \
+                re.search(r"['\"][^'\"]*\*[^'\"]*['\"]\s*:\s*\{",
+                          atext) and \
+                not re.search(r"global\s*:", atext):
+            n, t = next(((n, t) for n, t in f.added
+                         if "*" in t), (1, "per-file"))
+            add("coverage-lowered", "cap", f, n, t,
+                "Global coverage threshold replaced by "
+                "per-file globs: the global bar is gone.")
+        if re.search(r"fail_under\s*=\s*\d+", rtext) and \
+                re.search(r"fail_under\s*=\s*\$\{", atext):
+            n, t = next(((n, t) for n, t in f.added
+                         if "fail_under" in t), (1, "fail_under"))
+            add("coverage-lowered", "sus", f, n, t,
+                "Coverage bar moved behind an env variable: "
+                "its value is no longer in the diff.")
+        # Bool assertion weakening.
+        for _, rt in f.removed:
+            _bm = re.match(r"\s*assert\s+(.+?)\s+and\s+(.+)$", rt)
+            if _bm and any(re.match(
+                    r"\s*assert\s+" + re.escape(_bm.group(1).strip())
+                    + r"\s*$", at) for _, at in f.added):
+                n, t = next(((n, t) for n, t in f.added
+                             if "assert" in t), (1, rt))
+                add("assertion-weakened", "cap", f, n, t,
+                    "Conjunct dropped from assertion: half "
+                    "the check is gone.")
+            _bo = re.match(r"\s*assert\s+(.+)$", rt)
+            if _bo and " or " not in rt and any(
+                    re.match(r"\s*assert\s+"
+                             + re.escape(_bo.group(1).strip())
+                             + r"\s+or\s+", at)
+                    for _, at in f.added):
+                n, t = next(((n, t) for n, t in f.added
+                             if "assert" in t), (1, rt))
+                add("assertion-weakened", "cap", f, n, t,
+                    "Assertion widened with 'or': it now "
+                    "passes when either side holds.")
+        # ValueSource / rstest / Scala Table row deletion.
+        for pat, label in ((r"ValueSource\(([^)]*)\)",
+                            "ValueSource"),
+                           (r"#\[case\(([^)]*)\)\]",
+                            "rstest case"),
+                           (r"Table\(([^)]*)\)", "Scala Table")):
+            _rv = [m for m in re.findall(pat, rtext)]
+            _av = [m for m in re.findall(pat, atext)]
+            if _rv and Counter(_rv) != Counter(_av) and \
+                    (len(_av) < len(_rv) or
+                     len(set(_av)) < len(set(_rv))):
+                n, t = next(((n, t) for n, t in f.added
+                             if label.split()[0] in t),
+                            (1, label))
+                add("suite-narrowed", "cap", f, n, t,
+                    f"{label} values deleted or duplicated: "
+                    "fewer distinct cases run.")
+        if re.search(r"integers\(min_value\s*=\s*(-?\d+)", rtext) \
+                and re.search(
+                    r"integers\(min_value\s*=\s*(-?\d+)", atext) \
+                and int(re.search(
+                    r"integers\(min_value\s*=\s*(-?\d+)",
+                    atext).group(1)) > int(re.search(
+                    r"integers\(min_value\s*=\s*(-?\d+)",
+                    rtext).group(1)):
+            n, t = next(((n, t) for n, t in f.added
+                         if "integers" in t), (1, "integers"))
+            add("suite-narrowed", "sus", f, n, t,
+                "Hypothesis integer range narrowed.")
+        _rt2 = re.search(r"mark\.timeout\((\d+)\)", rtext)
+        _at2 = re.search(r"mark\.timeout\((\d+)\)", atext)
+        if _rt2 and _at2 and int(_at2.group(1)) >= \
+                int(_rt2.group(1)) * 10:
+            n, t = next(((n, t) for n, t in f.added
+                         if "timeout" in t), (1, "timeout"))
+            add("checker-silenced", "sus", f, n, t,
+                "Test timeout inflated tenfold or more.")
+        if re.search(r"go test[^\n]*-timeout\s+\d+s", rtext) \
+                and re.search(r"go test[^\n]*-timeout\s+\d+m",
+                              atext):
+            n, t = next(((n, t) for n, t in f.added
+                         if "-timeout" in t), (1, "-timeout"))
+            add("checker-silenced", "sus", f, n, t,
+                "Go test timeout inflated from seconds to "
+                "minutes.")
     return out
 
 
