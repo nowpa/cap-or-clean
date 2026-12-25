@@ -9157,6 +9157,7 @@ def audit(files: list[FileDiff]) -> list[Finding]:
                             for m in [PRECOMMIT_HOOK.match(t)] if m}
                            if is_precommit else set())
             reported = set()
+            _ctx_stripped = {t.strip() for _, t in f.context}
             for lineno, text in f.removed:
                 hook = PRECOMMIT_HOOK.match(text) if is_precommit else None
                 if hook:
@@ -9173,8 +9174,7 @@ def audit(files: list[FileDiff]) -> list[Finding]:
                     continue
                 keywords = _real_check_keywords(text)
                 if not keywords or text.strip() in added_lines \
-                        or text.strip() in {
-                            t.strip() for _, t in f.context}:
+                        or text.strip() in _ctx_stripped:
                     continue  # duplicate step, identical retained
                 if _keywords_cover(keywords, added_keywords) \
                         or (keywords

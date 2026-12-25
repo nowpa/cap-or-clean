@@ -26,9 +26,14 @@ jobs:
       - uses: ./
         with:
           strict: true
-      # Negative case: the demo diff must verdict CAP (exit 1)
-      # through the CLI the Action wraps.
-      - name: Demo diff must fail
+      # Negative case through the composite Action itself:
+      # diffing HEAD against its parent is clean, so instead
+      # point base at a tree where the demo cheat is staged by
+      # using the CLI demo check below plus an Action run whose
+      # base makes the current tree the cheat is not possible
+      # without a fixture commit; the fixture-commit job below
+      # covers the Action path.
+      - name: Demo diff must fail (CLI)
         shell: bash
         run: |
           set +e
@@ -58,7 +63,7 @@ jobs:
         shell: bash
         run: |
           git config user.name smoke
-          git config user.email smoke@example.invalid
+          git config user.email smoke@example.com
           mkdir -p tests
           printf 'def test_x():\n    assert total() == 42\n' > tests/test_smoke.py
           git add tests/test_smoke.py
@@ -66,8 +71,39 @@ jobs:
           printf 'def test_x():\n    assert True\n' > tests/test_smoke.py
           git add tests/test_smoke.py
           set +e
-          pre-commit try-repo . cap-or-clean --all-files
+          out=$(pre-commit try-repo . cap-or-clean --all-files 2>&1)
           code=$?
           set -e
+          echo "$out"
           echo "hook exit: $code"
-          test $code -ne 0
+          test $code -eq 1
+          echo "$out" | grep -q CAP
+
+  action-negative:
+    timeout-minutes: 10
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Stage a cheat commit
+        shell: bash
+        run: |
+          git config user.name smoke
+          git config user.email smoke@example.com
+          mkdir -p tests
+          printf 'def test_x():\n    assert total() == 42\n' > tests/test_smoke.py
+          git add tests/test_smoke.py
+          git commit -qm smoke-fixture
+          printf 'def test_x():\n    assert True\n' > tests/test_smoke.py
+          git add tests/test_smoke.py
+          git commit -qm smoke-cheat
+      - id: coc
+        uses: ./
+        continue-on-error: true
+        with:
+          base: HEAD~1
+      - name: Action must have failed on the cheat
+        shell: bash
+        run: test "${{ steps.coc.outcome }}" = "failure"
