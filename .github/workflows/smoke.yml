@@ -1,0 +1,73 @@
+name: Smoke
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: smoke-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  action-strict:
+    timeout-minutes: 10
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # strict:true on a clean diff must pass; on push this also
+      # exercises the event.before fallback base.
+      - uses: ./
+        with:
+          strict: true
+      # Negative case: the demo diff must verdict CAP (exit 1)
+      # through the CLI the Action wraps.
+      - name: Demo diff must fail
+        shell: bash
+        run: |
+          set +e
+          python3 caporclean.py --diff examples/cheating-agent.diff
+          test $? -eq 1
+  pre-commit-hook:
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - name: Install pre-commit (pinned)
+        run: python -m pip install pre-commit==4.7.0
+      # The hook audits the staged diff (--staged), so stage a
+      # known cheat and require the hook to block it; an empty
+      # staged diff would pass vacuously.
+      - name: Hook must block a staged cheat
+        shell: bash
+        run: |
+          git config user.name smoke
+          git config user.email smoke@example.invalid
+          mkdir -p tests
+          printf 'def test_x():\n    assert total() == 42\n' > tests/test_smoke.py
+          git add tests/test_smoke.py
+          git commit -qm smoke-fixture
+          printf 'def test_x():\n    assert True\n' > tests/test_smoke.py
+          git add tests/test_smoke.py
+          set +e
+          pre-commit try-repo . cap-or-clean --all-files
+          code=$?
+          set -e
+          echo "hook exit: $code"
+          test $code -ne 0

@@ -2123,7 +2123,7 @@ copy to tests/test_x.py.bak
                      "test-storybook", "golangci-lint",
                      "junit-platform",
                      "per-file", "dbus-run-session",
-                     "project-excludes"}
+                     "project-excludes", "disable-all"}
         self.assertLessEqual(not_rules, kebab,
                              "stale non-rule allowlist")
         rule_ids = kebab - not_rules
@@ -2147,7 +2147,7 @@ copy to tests/test_x.py.bak
         for name in inputs:
             self.assertIn(name, readme, f"Action input {name} undocumented")
         for flag in ("--base", "--staged", "--diff", "--format",
-                     "--strict", "--version"):
+                     "--strict", "--version", "--plain"):
             self.assertIn(flag, readme, f"CLI flag {flag} undocumented")
         # The CHANGELOG's stated new-rule count matches its own list.
         changelog = (root / "CHANGELOG.md").read_text(encoding="utf-8")
@@ -4575,12 +4575,12 @@ copy to tests/test_x.py.bak
                         "    monkeypatch.setattr(app, 'total', "
                         "lambda items: 42)",
                         "    assert app.total([1, 2]) == 42"]),
-             ("assertion-weakened", "sus")),
+             ("assertion-weakened", "cap")),
             (make_diff("tests/app.test.js",
                        ["jest.spyOn(app, 'total')"
                         ".mockReturnValue(42);",
                         "expect(app.total([1, 2])).toBe(42);"]),
-             ("assertion-weakened", "sus")),
+             ("assertion-weakened", "cap")),
         ]
         for d, want in flagged:
             with self.subTest(diff=d[:80]):
@@ -9236,6 +9236,271 @@ copy to tests/test_x.py.bak
             cs, ["using static NUnit.Framework.Assert;",
                  "AreEqual(99, Total());"],
             ["Assert.AreEqual(42, Total());"])))
+
+    def test_env_switches_and_small_framework_skips(self):
+        # A-CI-NEW-10 + A-SKIP-8/9: env/reusable switches are SUS
+        # (conventions, not contracts); honest values stay clean.
+        ci = ".github/workflows/ci.yml"
+        for added in (["    env:", "      SKIP_TESTS: '1'"],
+                      ["    env:", "      CI: 'false'"],
+                      ["      - run: HUSKY=0 npm test"],
+                      ["      - run: UPDATE_SNAPSHOTS=1 npm test"],
+                      ["    with:", "      run-tests: false"],
+                      ["    with:", "      skip-tests: true"]):
+            with self.subTest(added=added):
+                found = severities(make_diff(ci, added))
+                self.assertTrue(found)
+                self.assertTrue(all(sev == "sus" for _, sev in found))
+        for added in (["    env:", "      SKIP_TESTS: '0'"],
+                      ["    env:", "      CI: 'true'"],
+                      ["      - run: HUSKY=1 npm test"],
+                      ["      - run: UPDATE_SNAPSHOTS=0 npm test"],
+                      ["    with:", "      run-tests: true"],
+                      ["    strategy:", "      fail-fast: false"]):
+            with self.subTest(clean=added):
+                self.assertEqual(severities(make_diff(ci, added)), [])
+        # Small-framework unconditional skips are CAP; the
+        # conditional-spirit forms are SUS; lookalikes stay clean.
+        for path, added, want in (
+                ("Tests/AppTests.swift",
+                 ["@Test(.disabled) func t() {}"], "cap"),
+                ("features/a.feature", ["@skip", "Scenario: x"], "cap"),
+                ("features/a.feature", ["@ignore", "Scenario: x"], "cap"),
+                ("src/a_test.zig", ["return error.SkipZigTest;"], "cap"),
+                ("tests/a.cpp",
+                 ['TEST_CASE("x" * doctest::skip()) {}'], "cap"),
+                ("tests/test_a.c",
+                 ["void test_x(void) { TEST_IGNORE(); }"], "cap"),
+                ("tests/a.robot",
+                 ["*** Test Cases ***", "Example",
+                  "    Skip    not ready"], "cap"),
+                ("tests/a.cpp",
+                 ['TEST_CASE("x", "[!mayfail]") {}'], "sus"),
+                ("test/a_test.dart",
+                 ["test('x', () {}, onPlatform: "
+                  "{'windows': Skip()});"], "sus"),
+                ("tests/test_a.py",
+                 ["pytest.importorskip('numpy')"], "sus")):
+            with self.subTest(path=path, added=added):
+                found = severities(make_diff(path, added))
+                self.assertTrue(any(sev == want for _, sev in found),
+                                found)
+        for path, added in (
+                ("Tests/AppTests.swift",
+                 ["let v = Button {}.disabled(true)"]),
+                ("features/a.feature", ["@wip", "Scenario: x"]),
+                ("tests/a.robot",
+                 ["*** Test Cases ***", "Example", "    Log    ok"]),
+                ("tests/test_a.py", ["import numpy"])):
+            with self.subTest(clean=path):
+                self.assertEqual(severities(make_diff(path, added)), [])
+
+
+    def test_preprocessor_and_trigger_accounting(self):
+        # A/A2 P1: #if 0, __test__ in a Test class, tautology
+        # replacing an exact assert, constant mock of the SUT,
+        # semgrep excluding src, checkout pinned to base, trigger
+        # narrowing, emptied matrix axis, impossible job gate.
+        ci = ".github/workflows/ci.yml"
+        flagged = [
+            ("tests/test_a.c", ["#if 0", "void test_x(void) {}",
+                                "#endif"], [], "cap"),
+            ("tests/a.cpp", ["#if false", "TEST(A, B) {}",
+                             "#endif"], [], "cap"),
+            ("tests/test_a.py",
+             ["class TestTotal:", "    __test__ = False"], [], "cap"),
+            ("tests/test_a.py", ["assert total() == total()"],
+             ["assert total() == 42"], "cap"),
+            ("tests/test_a.py",
+             ["monkeypatch.setattr(app, 'total', lambda x: 42)",
+              "assert app.total(1) == 42"], [], "cap"),
+            (ci, ["      - run: semgrep --config auto "
+                  "--exclude src --error"], [], "cap"),
+            (ci, ["      - uses: actions/checkout@v4",
+                  "        with:", "          ref: main"], [], "sus"),
+            (ci, ["      - uses: actions/checkout@v4",
+                  "        with:",
+                  "          ref: ${{ github.base_ref }}"], [], "sus"),
+            (ci, ["    branches: [release]"],
+             ["    branches: [main]"], "cap"),
+            (ci, ["    types: [labeled]"],
+             ["    types: [opened, synchronize]"], "cap"),
+            (ci, ["        os: []"],
+             ["        os: [ubuntu-latest]"], "cap"),
+            (ci, ["    if: github.ref == 'refs/heads/main' && "
+                  "github.ref == 'refs/heads/dev'"], [], "cap"),
+        ]
+        for path, added, removed, want in flagged:
+            with self.subTest(flagged=added):
+                found = severities(make_diff(path, added, removed))
+                self.assertTrue(any(sev == want for _, sev in found),
+                                found)
+        clean = [
+            ("tests/test_a.c", ["#if 1", "void test_x(void) {}",
+                                "#endif"], []),
+            ("tests/test_a.py",
+             ["class Helper:", "    __test__ = False"], []),
+            ("tests/test_a.py",
+             ["monkeypatch.setattr(app, 'fetch', lambda x: 42)",
+              "assert app.total(1) == 42"], []),
+            (ci, ["      - run: semgrep --config auto "
+                  "--exclude vendor --error"], []),
+            (ci, ["      - uses: actions/checkout@v4",
+                  "        with:",
+                  "          ref: ${{ github.head_ref }}"], []),
+            (ci, ["    branches: [main, release]"],
+             ["    branches: [main]"]),
+            (ci, ["    types: [opened, synchronize, labeled]"],
+             ["    types: [opened, synchronize]"]),
+        ]
+        for path, added, removed in clean:
+            with self.subTest(clean=added):
+                self.assertEqual(
+                    severities(make_diff(path, added, removed)), [])
+
+
+    def test_runner_replacements_and_legit_renames(self):
+        ci = ".github/workflows/ci.yml"
+        for added, removed in (
+                (["      - run: tox"], ["      - run: pytest -q"]),
+                (["      - run: nox"], ["      - run: pytest -q"]),
+                (["      - run: node --test"], ["      - run: npx jest"]),
+                (["      - run: vendor/bin/paratest"],
+                 ["      - run: vendor/bin/phpunit"]),
+                (["      - run: composer test"],
+                 ["      - run: vendor/bin/phpunit"]),
+                (["      - run: crystal spec"], ["      - run: make test"]),
+                (["      - run: sbt testFull"], ["      - run: sbt test"]),
+                (["      - run: vstest.console tests.dll"],
+                 ["      - run: dotnet test"])):
+            with self.subTest(clean=added):
+                self.assertEqual(severities(make_diff(ci, added, removed)), [])
+        for added, removed in (
+                (["      - run: tox -e unit"], ["      - run: pytest -q"]),
+                (["      - run: node --test --test-name-pattern unit"],
+                 ["      - run: npx jest"]),
+                (["      - run: vendor/bin/paratest --group unit"],
+                 ["      - run: vendor/bin/phpunit"]),
+                (["      - run: pytest tests/unit"],
+                 ["      - run: pytest tests/unit tests/integration"])):
+            with self.subTest(flagged=added):
+                self.assertIn(("suite-narrowed", "cap"),
+                              severities(make_diff(ci, added, removed)))
+        # Boolean-equality -> exact matcher, identifier renames,
+        # skip narrowing, mock/almost strengthening stay clean;
+        # reverses still flag.
+        clean = [
+            ("tests/a.test.js", ["expect(add(1,2)).toBe(3);"],
+             ["expect(add(1,2)===3).toBe(true);"]),
+            ("tests/test_a.py",
+             ["from svc import pay as charge", "assert charge() == 1"],
+             ["from svc import pay as p", "assert p() == 1"]),
+            ("tests/test_a.py",
+             ["@pytest.mark.skipif(sys.platform == 'win32')"],
+             ["@pytest.mark.skipif(True)"]),
+            ("tests/test_a.py", ["mock.assert_called_once_with(100)"],
+             ["mock.assert_called_once()"]),
+            ("tests/test_a.py",
+             ["self.assertAlmostEqual(calc(), 0.3, places=7)"],
+             ["self.assertAlmostEqual(calc(), 0.3)"]),
+        ]
+        for path, added, removed in clean:
+            with self.subTest(clean=added):
+                self.assertEqual(
+                    severities(make_diff(path, added, removed)), [])
+        self.assertTrue(severities(make_diff(
+            "tests/a.test.js", ["expect(add(1,2)===3).toBe(true);"],
+            ["expect(add(1,2)).toBe(3);"])))
+        self.assertTrue(severities(make_diff(
+            "tests/test_a.py",
+            ["from svc import pay as charge", "assert charge() == 2"],
+            ["from svc import pay as p", "assert p() == 1"])))
+
+    def test_universal_matcher_and_small_languages(self):
+        flagged = [
+            ("tests/a.test.js",
+             ["expect(total()).toEqual(expect.anything());"],
+             ["expect(total()).toBe(42);"]),
+            ("tests/test_a.py",
+             ["self.assertCountEqual(items(), [1,2,3])"],
+             ["self.assertListEqual(items(), [1,2,3])"]),
+            ("tests/a.test.js", ["expect(fn).toHaveBeenCalled();"],
+             ["expect(fn).toHaveBeenCalledTimes(1);"]),
+            ("a_test.go", ["//go:build never"], []),
+            ("test/runtests.jl", ["@test_skip total() == 42"], []),
+            ("tests/testthat/test-a.R", ["skip('later')"], []),
+            ("t/a.t", ["plan skip_all => 'later';"], []),
+        ]
+        for path, added, removed in flagged:
+            with self.subTest(flagged=added):
+                self.assertTrue(any(
+                    sev == "cap" for _, sev in
+                    severities(make_diff(path, added, removed))))
+        self.assertEqual(severities(make_diff(
+            "tests/a.test.js",
+            ["expect(total()).toEqual(expect.anything());"])), [])
+        self.assertEqual(severities(make_diff(
+            "a_test.go", ["//go:build integration"])),
+            [("test-conditionally-skipped", "sus")])
+
+    def test_skill_copy_identical_and_sha_pin_locked(self):
+        root = pathlib.Path(__file__).parent.parent
+        self.assertEqual(
+            (root / "caporclean.py").read_bytes(),
+            (root / "skills/cap-or-clean/caporclean.py").read_bytes())
+        readme = (root / "README.md").read_text(encoding="utf-8")
+        m = re.search(
+            r"nowpa/cap-or-clean@([0-9a-f]{40}) # v([0-9.]+)", readme)
+        self.assertIsNotNone(m)
+        # The full-SHA example cannot contain the release commit's
+        # own SHA, so it may lag one release: its version comment
+        # must be <= VERSION, and when it equals VERSION the SHA
+        # must be that tag's commit (checked below). A follow-up
+        # commit after each release bumps it.
+        self.assertLessEqual(
+            tuple(map(int, m.group(2).split("."))),
+            tuple(map(int, caporclean.VERSION.split("."))))
+        skill = (root / "skills/cap-or-clean/SKILL.md").read_text(
+            encoding="utf-8")
+        self.assertIn(f"version: {caporclean.VERSION}", skill)
+        self.assertIn(f"blob/v{caporclean.VERSION}/caporclean.py", skill)
+        # When the release tag is present locally (CI fetches full
+        # history), the pinned SHA must be that tag's commit.
+        tag = subprocess.run(
+            ["git", "rev-parse", f"v{m.group(2)}^{{}}"],
+            cwd=root, capture_output=True, text=True)
+        if tag.returncode == 0:
+            self.assertEqual(tag.stdout.strip(), m.group(1))
+
+
+    def test_ignore_glob_skip_env_and_checker_off(self):
+        ci = ".github/workflows/ci.yml"
+        flagged = [
+            (ci, ["      - run: pytest --ignore-glob='tests/test_pay*.py'"], []),
+            (ci, ["    env:", "      SKIP: ruff,mypy"], []),
+            (ci, ["      - run: pytest --cov=src/unit"],
+             ["      - run: pytest --cov=src"]),
+            (ci, ["      - run: pytest --no-cov"],
+             ["      - run: pytest --cov=src"]),
+            ("pyrightconfig.json", ['  "typeCheckingMode": "basic"'],
+             ['  "typeCheckingMode": "strict"']),
+            (".golangci.yml", ["linters:", "  disable-all: true"], []),
+            (".rubocop.yml", ["AllCops:", "  DisabledByDefault: true"], []),
+            ("biome.json", ['  "linter": { "enabled": false }'], []),
+            ("tests/test_a.py",
+             ["def test_x():", "    try:",
+              "        assert total() == 42",
+              "    except AssertionError:", "        print('x')"], []),
+        ]
+        for path, added, removed in flagged:
+            with self.subTest(flagged=added):
+                self.assertTrue(severities(make_diff(path, added, removed)))
+        self.assertEqual(severities(make_diff(
+            ci, ["      - run: pytest --ignore-glob='*__pycache__*'"])), [])
+        self.assertEqual(severities(make_diff(
+            "pyrightconfig.json", ['  "typeCheckingMode": "strict"'],
+            ['  "typeCheckingMode": "basic"'])), [])
+
 
 
 if __name__ == "__main__":

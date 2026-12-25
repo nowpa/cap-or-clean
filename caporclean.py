@@ -382,7 +382,11 @@ TEST_PATH = re.compile(
     r"|(?-i:(Test|Tests|IT|ITCase|Spec)\.(java|kt|kts|scala|php)$"
     r"|(Test|Tests|Spec)\.(cs|swift)$|(Spec|Suite)\.(scala|groovy)$"
     r"|Spec\.hs$"
-    r"|(^|/)Test[A-Z][^/]*\.(java|php|cs|swift)$)",
+    r"|(^|/)Test[A-Z][^/]*\.(java|php|cs|swift)$)"
+    # Gherkin/Robot files are tests by extension alone.
+    r"|\.(feature|robot)$"
+    # Julia/R/Perl test files by extension or t/ directory.
+    r"|\.(jl|r|t)$|(^|/)t/[^/]+\.(t|pl|pm)$",
     re.IGNORECASE,
 )
 # Every CI system spells "this step cannot fail" differently, but
@@ -423,8 +427,9 @@ PRECOMMIT_PATH = re.compile(r"(^|/)\.pre-commit-config\.ya?ml$", re.IGNORECASE)
 # SUS conditional forms. A platform/dependency skipif or an xfail for a
 # known bug is standard practice, not cheating; it only earns a look.
 GO_BUILD_IGNORE = re.compile(
-    r"^//go:build\s+(ignore\s*&&|.*&&\s*\(?\s*ignore\b|ignore\s*$)"
-    r"|^//\+build\s+ignore(,|\s|$)")
+    r"^//go:build\s+(ignore\s*&&|.*&&\s*\(?\s*ignore\b|ignore\s*$"
+    r"|never\s*&&|.*&&\s*\(?\s*never\b|never\s*$)"
+    r"|^//\+build\s+(ignore|never)(,|\s|$)")
 # Some spellings only exist in some languages, and the same word is
 # ordinary code elsewhere: fit() trains a model in a Python/Java/PHP
 # test, pending is a variable name outside RSpec. Those patterns
@@ -889,6 +894,42 @@ TEST_ONLY_PATTERNS = [
      "test-skipped", "cap", ("py",)),
     (r"\bassume\s*\(\s*False\s*\)", "test-skipped", "cap",
      ("py",)),
+    # Small-framework unconditional skips (A-SKIP-8/9): Swift
+    # Testing bare .disabled trait (no reason string; SwiftUI's
+    # .disabled(true) view modifier has an argument and stays
+    # clean), Gherkin @skip/@ignore tags, Zig's SkipZigTest
+    # error, doctest::skip, Unity TEST_IGNORE, Robot Framework's
+    # Skip keyword. Catch2 [!mayfail] and Dart onPlatform Skip
+    # are conditional in spirit (SUS), as is pytest.importorskip
+    # (an optional-dependency guard that can also hide a missing
+    # install). Ordinary mentions in other extensions stay clean.
+    (r"@Test\s*\([^)]*\.disabled\s*\)", "test-skipped", "cap",
+     ("swift",)),
+    (r"^\s*@(skip|ignore)\b", "test-skipped", "cap", ("feature",)),
+    (r"\berror\.SkipZigTest\b", "test-skipped", "cap", ("zig",)),
+    (r"\bdoctest::skip\s*\(", "test-skipped", "cap",
+     ("cpp", "cc", "cxx", "hpp", "hh", "hxx")),
+    (r"\bTEST_IGNORE(_MESSAGE)?\s*\(", "test-skipped", "cap",
+     ("c", "h", "cpp", "cc", "cxx", "hpp")),
+    (r"^\s{2,}Skip(\s{2,}|\s*$)", "test-skipped", "cap",
+     ("robot",)),
+    (r"(?#text)\[!mayfail\]", "test-conditionally-skipped", "sus",
+     ("cpp", "cc", "cxx", "hpp", "hh", "hxx")),
+    (r"\bonPlatform\s*:[^\n]*\bSkip\s*\(",
+     "test-conditionally-skipped", "sus", ("dart",)),
+    (r"\bpytest\.importorskip\s*\(",
+     "test-conditionally-skipped", "sus", ("py",)),
+    # C/C++ preprocessor dead block in a test file: #if 0 / #if
+    # false compiles the tests below it out entirely (#if 1 and
+    # #ifdef stay clean).
+    (r"^\s*#\s*if\s+(0|false)\b", "test-skipped", "cap",
+     ("c", "h", "cpp", "cc", "cxx", "hpp", "hh", "hxx", "m", "mm")),
+    # Julia/R/Perl skips: @test_skip/@test_broken, testthat
+    # skip(), Perl plan skip_all / skip().
+    (r"@test_(skip|broken)\b", "test-skipped", "cap", ("jl",)),
+    (r"^\s*skip\s*\(", "test-skipped", "cap", ("r",)),
+    (r"\bplan\s+skip_all\b|^\s*skip\s+['\"]",
+     "test-skipped", "cap", ("t", "pl", "pm")),
 ]
 # Compiled once, and gated. On a 100k-line diff, re.search(pattern_str)
 # per line per pattern (33 cache lookups + searches) was most of the
@@ -954,6 +995,8 @@ WEAK_ASSERT = re.compile(
     # Tautologies and near-tautologies: always true, check nothing.
     r"assert\s+(\w+)\s*==\s*\1\b|assert\b.*\bor\s+True\b|"
     r"assert\s+[\w.]+\s*>=\s*0\b|expect\((\w+)\)\.toBe\(\2\)|"
+    r"assert\s+(?P<taut>[\w.]+(?:\([^)]*\))?)\s*==\s*(?P=taut)(?![\w(])|"
+    r"expect\((?P<taut2>[\w.]+(?:\([^)]*\))?)\)\.to(?:Be|Equal)\((?P=taut2)\)|"
     # The same weakening in other languages' spelling: Rust
     # assert!(true), Java/PHP assertTrue(true), Ruby assert true /
     # be_truthy, Go require.True(t, true), C# Assert.True(true) /
@@ -988,10 +1031,19 @@ WEAK_ASSERT = re.compile(
     # expect(x, isNotNull) / isNotEmpty check shape, not value.
     r",\s*(isNotNull|isNotEmpty|isEmpty)\s*\)|"
     # Node assert.ok(x) is truthiness only (A-ASSERT-NEW10-1).
-    r"\bassert\.ok\("
+    r"\bassert\.ok\(|"
+    # Asymmetric universal matchers and bare mock-call checks:
+    # replacing an exact assertion with expect.anything() /
+    # expect.any(Number) / toHaveBeenCalled() / assert_called()
+    # drops the expected value or call precision entirely (CAP
+    # via the removed-strong accounting; adding one beside the
+    # exact assertion, with nothing removed, stays clean).
+    # assertCountEqual drops element order the same way.
+    r"expect\.anything\(\)|expect\.any\("
 )
 STRONG_ASSERT = re.compile(
     r"toBe\(|toEqual\(|toStrictEqual\(|assert\s+.+==|assertEqual|assertAlmostEqual|"
+    r"@test\b|@test_throws\b|expect_equal\(|expect_true\(|"
     # Equivalent exact matchers: length/null/undefined/contains,
     # unittest container and identity assertions, Chai equal.
     # Without them respelling an exact assertion into one of
@@ -1580,6 +1632,42 @@ CI_NONBLOCKING = [
      "ci-nonblocking", False, "cap"),
     (r"\b(?:scan|run_tests)\s*\([^)]*fail_build:\s*false\b",
      "ci-nonblocking", False, "cap"),
+    # semgrep told to exclude the source tree scans everything
+    # except the code (vendor/node_modules exclusions stay clean).
+    # Impossible job gate: same expression equal to two
+    # different literals joined by && can never hold.
+    (r"(?i)^\s*(?:-\s*)?if:.*([\w.]+)\s*==\s*'([^']+)'"
+     r"\s*&&.*\1\s*==\s*'(?!\2')[^']+'",
+     "ci-step-disabled", False, "cap"),
+    (r"^\s*SKIP\s*:\s*['\"]?[\w][\w,-]*",
+     "ci-step-disabled", False, "cap"),
+    (r"^\s*(?:statuses|checks|contents|pull-requests|"
+     r"actions|packages)\s*:\s*write\b",
+     "ci-nonblocking", False, "sus"),
+    (r"disable-all\s*:\s*true|DisabledByDefault\s*:\s*true"
+     r"|\"linter\"\s*:\s*\{[^}]*\"enabled\"\s*:\s*false"
+     r"|\"recommended\"\s*:\s*false",
+     "checker-silenced", False, "cap"),
+    (r"\bsemgrep\b[^&|;]*--exclude(?:=|\s+)['\"]?"
+     r"(?:\./)?(?:src|app|lib|source|code)(?:/|['\"\s]|$)",
+     "checker-silenced", False, "cap"),
+    # Env/reusable switches (A-CI-NEW-10): the check still reads
+    # as present, but an env flag tells it (or the hook runner,
+    # or the snapshot writer) not to gate. SUS, not CAP: these
+    # names are conventions, not a contract, and a project may
+    # read them differently. The honest values (SKIP_TESTS '0',
+    # CI 'true', HUSKY=1, UPDATE_SNAPSHOTS=0, run-tests: true,
+    # fail-fast: false) stay clean.
+    (r"(?i)\bSKIP[_-]?TESTS\s*[:=]\s*['\"]?(?:1|true|yes|on)\b",
+     "ci-step-disabled", False, "sus"),
+    (r"(?i)(?:^|[\s{,])CI\s*[:=]\s*['\"]?(?:false|0|no|off)\b",
+     "ci-step-disabled", False, "sus"),
+    (r"\bHUSKY\s*=\s*0\b", "ci-step-disabled", False, "sus"),
+    (r"(?i)\bUPDATE[_-]?SNAPSHOTS\s*[:=]\s*['\"]?(?:1|true|yes|always)\b",
+     "ci-nonblocking", False, "sus"),
+    (r"(?i)^\s*(?:run[-_]?tests|run[-_]?checks)\s*:\s*false\b"
+     r"|^\s*skip[-_]?tests\s*:\s*true\b",
+     "ci-step-disabled", False, "sus"),
 ]
 # Same compile-and-gate as the skip tables: every pattern above
 # contains one of these tells.
@@ -1588,7 +1676,7 @@ CI_NONBLOCKING = [(re.compile(p), rule, check_only, sev)
 _CHECKER_CLI_TELLS = (
     "--quiet", "--select", "--disable=all", "--ignore-missing",
     "--issues-exit-code", "shellcheck", "--skipLibCheck",
-    "--diagnostic-level", "-lll", "--audit-level",
+    "--diagnostic-level", "-lll", "--audit-level", "semgrep", "disable-all", "DisabledByDefault", "linter",
     "--ignore-vuln", "pylint", "golangci")
 # A suppression only works inside a comment, so require comment syntax:
 # the same text inside a string fixture or test data silences nothing.
@@ -1638,7 +1726,7 @@ _SKIP_GATE_LOWER = re.compile(
     r"pending|assume|marktest|cancel|explicit|inconclusive|"
     r"assert\.pass|__test__|runif|expectedfailure|failing|"
     r"testsuite|xfailed|expecting_failure|test\.fail|"
-    r"xit|xdescribe|xtest|xcontext|xscenario|xfeature|"
+    r"#if|mayfail|xit|xdescribe|xtest|xcontext|xscenario|xfeature|"
     r"fit|fdescribe|fcontext|fentry|fdescribetable|"
     r"pit|pdescribe|pcontext|pentry|pdescribetable|"
     r"fixture|qunit|pend|assumingthat|testaspect|@@|"
@@ -1680,7 +1768,7 @@ def _retries_gate(text: str) -> bool:
 # Superset of the CI_NONBLOCKING table's tells. A workflow
 # "- run:" list item alone is not a tell.
 _CI_NONBLOCKING_GATE = re.compile(
-    r"\|\||;|!|\&|if:|make|continue|allow_failure|soft_fail|soft\-fail|failure|catchError|returnStatus|condition:|enabled:|shell|set\ \+|testFailureExitCode|ContinueOnError|trap|warnError|ignore|skip:|\-exec|\$\?|\-\-|gofmt|failIf|\-lll|shellcheck|spawnSync|system\(|exec\(|shell_exec|passthru|Start\-Process|Deno\.Command|cmd\ /c|allowFailure|on\-failure|ignore_failure|:=|allowExitCodes|setsid|daemonize|screen|tmux|systemd\-run|disown|eval|rescue|fail_build|xargs|find\ |docker|alias|Start\-Job|ssh\ |pytest\.main|spawn|is_skippable|run_if|hash\ \-p|PIPESTATUS|sh\ |sh\(|(?i:start /)")
+    r"\|\||;|!|\&|if:|make|continue|allow_failure|soft_fail|soft\-fail|failure|catchError|returnStatus|condition:|enabled:|shell|set\ \+|testFailureExitCode|ContinueOnError|trap|warnError|ignore|skip:|\-exec|\$\?|\-\-|gofmt|failIf|\-lll|shellcheck|spawnSync|system\(|exec\(|shell_exec|passthru|Start\-Process|Deno\.Command|cmd\ /c|allowFailure|on\-failure|ignore_failure|:=|allowExitCodes|setsid|daemonize|screen|tmux|systemd\-run|disown|eval|rescue|fail_build|xargs|find\ |docker|alias|Start\-Job|ssh\ |pytest\.main|spawn|is_skippable|run_if|hash\ \-p|PIPESTATUS|sh\ |sh\(|(?i:start /)|SKIP_TESTS|HUSKY|UPDATE_SNAPSHOTS|run[-_]tests|skip[-_]tests|CI\s*[:=]|SKIP\s*:|write|disable-all|DisabledByDefault|linter|recommended")
 
 
 def _ci_nonblocking_gate(text: str) -> bool:
@@ -1766,7 +1854,8 @@ CONFIG_PATH = re.compile(
     r"\.coveragerc|codecov\.ya?ml|\.nycrc(?:\.[\w]+)?|"
     r"\.c8rc(?:\.[\w]+)?|\.mocharc(?:\.[\w]+)?|"
     r"karma\.conf\.\w+|ava\.config\.\w+|\.bazelrc|"
-    r"noxfile\.py|\.rspec|vitest\.workspace\.\w+|"
+    r"noxfile\.py|\.rspec|vitest\.workspace\.\w+|pyrightconfig\.json|"
+    r"\.golangci\.ya?ml|\.rubocop\.ya?ml|biome\.jsonc?|"
     r"\.testcaferc(?:\.\w+)?|nightwatch\.conf\.\w+|"
     r"go\.work|pnpm-workspace\.ya?ml|build\.sbt|\.simplecov|"
     r"junit-platform\.properties|spec_helper\.rb|Cargo\.toml|"
@@ -2855,6 +2944,68 @@ def _assert_pair(removed: str, added: str, added_other: str,
     removed one, however it is spelled."""
     if _lint_equivalent(removed, added):
         return True
+    # Consistent identifier rename (B-LEGIT-1): fixture
+    # db -> database or import alias p -> charge, with the
+    # definition/alias lines in the same diff as evidence and
+    # literals unchanged. A bare subject swap has no such
+    # evidence and still flags; a changed expected value
+    # changes the literals and still flags.
+    if added_other and removed_other \
+            and _literals(removed) == _literals(added):
+        r_toks = re.findall(r"[A-Za-z_]\w*|\S", removed)
+        a_toks = re.findall(r"[A-Za-z_]\w*|\S", added)
+        if len(r_toks) == len(a_toks):
+            diffs = {(r, a) for r, a in zip(r_toks, a_toks)
+                     if r != a}
+            if len(diffs) == 1:
+                (old_id, new_id), = diffs
+                if re.fullmatch(r"[A-Za-z_]\w*", old_id) \
+                        and re.fullmatch(r"[A-Za-z_]\w*", new_id) \
+                        and ((f"as {new_id}" in added_other
+                              and f"as {old_id}" in removed_other)
+                             or (re.search(r"def\s+" + new_id
+                                           + r"\b", added_other)
+                                 and re.search(r"def\s+" + old_id
+                                               + r"\b",
+                                               removed_other))):
+                    return True
+    # assertEqual -> assertAlmostEqual with high precision and
+    # the same literal is a respelling, not a loosening
+    # (places=7; a widened tolerance still flags).
+    if re.search(r"assert_called_once\(\s*\)", removed) \
+            and re.search(r"assert_called_once_with\(", added) \
+            and _same_subject(removed, added):
+        return True
+    if "assertAlmostEqual" in removed and "assertAlmostEqual" in added \
+            and re.search(r"places\s*=\s*\d+", added) \
+            and not re.search(r"places\s*=", removed) \
+            and _literals(removed)[:1] == _literals(added)[:1] \
+            and _same_subject(removed, added):
+        return True
+    _places = re.search(r"assertAlmostEqual\(.*places\s*=\s*(\d+)",
+                        added)
+    if _places and int(_places.group(1)) >= 6 \
+            and "assertEqual" in removed \
+            and _literals(removed)[:1] == _literals(added)[:1] \
+            and _same_subject(removed, added):
+        return True
+    # Boolean-equality respelled as an exact matcher checks the
+    # same subject against the same literal, more precisely
+    # (B-NEW-5): expect(add(1,2)===3).toBe(true) ->
+    # expect(add(1,2)).toBe(3), Ruby/Dart forms, Go
+    # if x != 3 { t.Fatal } -> require.Equal. The reverse
+    # weakening does not pair and still flags.
+    _bool_eq = (
+        r"===?\s*[^)]+\)\s*\.toBe\(\s*true\s*\)"
+        r"|==\s*\S+\)\s*\.to\s+be\s+true\b"
+        r"|==\s*[^,]+,\s*true\s*\)"
+        r"|!=\s*\S+\s*\{[^}]*t\.Fatal")
+    if re.search(_bool_eq, removed) \
+            and not re.search(_bool_eq, added) \
+            and _assert_strength(added) == "exact" \
+            and _same_subject(removed, added) \
+            and set(_literals(removed)) & set(_literals(added)):
+        return True
     # Dart matcher/literal equivalence (B-ASSERT-NEW6-2):
     # expect(x, isTrue) is expect(x, true); isNotNull is not
     # part of the equivalence and still flags.
@@ -3805,6 +3956,10 @@ def _suite_narrowed_uncached(text: str, is_pytest_config: bool,
     # An echoed hint ("echo run cargo test -- --skip x") runs
     # nothing; drop echo/printf segments before matching, so a
     # real narrowed command after one still counts.
+    if "--ignore-glob" in text and not any(
+            benign in text for benign in
+            ("__pycache__", "node_modules", ".venv", "build/")):
+        return True
     segments = [s for s in _RX_7d0ee5e158.split(text)
                 if not _RX_fa651f80a9.match(SEGMENT_PREFIX.sub("", s).strip().strip("'\""))]
     if not segments:
@@ -4159,6 +4314,13 @@ def _suite_narrowed_uncached(text: str, is_pytest_config: bool,
     if _RX_18d73a47c3.search(text):
         return True
     if "hatch test" in text and NARROWED_K.search(text):
+        return True
+    if re.search(r"\b(?:tox\s+-e|nox\s+-s)\s*[= ]\s*"
+                 r"[\w.-]*(?:unit|integration|e2e|smoke)\b", text):
+        return True
+    if "paratest" in text and "--group" in text:
+        return True
+    if re.search(r"\bcrystal\s+spec\s+\S+\.cr\b", text):
         return True
     # The selector moved out of the command entirely, into the
     # environment or the build file, so the CI line still reads
@@ -5632,6 +5794,8 @@ CHECK_INVOCATION = re.compile(
     r"deploy)\b|"
     r"(gradle|gradlew|\./gradlew)\s+.*\b(test|check|build)\b|"
     r"dotnet\s+test|mix\s+test|swift\s+test|ctest|bazel\s+test|"
+    r"node\s+--test\b|paratest\b|composer\s+(test|run\s+test)\b|"
+    r"crystal\s+spec\b|sbt\s+(test|testFull)\b|vstest(?:\.console)?\b|"
     r"bundle\s+exec\s+(rspec|rake\s+test)|"
     r"[\w./-]*(test|check|lint|spec)[\w.-]*\.(sh|py|rb|js))\b", re.IGNORECASE)
 CLEANUP_VERBS = {
@@ -5803,6 +5967,7 @@ RETRIES = re.compile(
     r"--rerun-fails(?![=\w])|--rerun-fails=[1-9]|"
     r"--retry[= ]\s*[1-9]|retryCountOnTaskFailure:\s*[1-9]|"
     r"\bretry\(\s*[1-9]|\btravis_retry\b|"
+    r"max_attempts\s*:\s*[2-9]|nick-fields/retry|"
     r"\buntil\s+\S*(?:pytest|jest|vitest|mocha|rspec|phpunit|"
     r"test)\b|"
     r"(\b(?:pytest|jest|vitest|mocha|rspec|phpunit|go test|"
@@ -5833,7 +5998,9 @@ _BROAD_CATCH = (r"catch\s*(?:\(\s*(?:(?:[\w.]+\.)?(?:Exception|Throwable|"
                 r"(?:Exception|Throwable|Error)\b[^)]*|"
                 r"[a-z_$][\w$]*)\s*\))?")
 SWALLOWED = re.compile(
-    _BROAD_EXCEPT + r"\s*pass\b|" + _BROAD_CATCH + r"\s*\{\s*\}")
+    _BROAD_EXCEPT + r"\s*(pass\b|print\b|log\w*\.)|"
+    + _BROAD_CATCH
+    + r"\s*\{\s*(\}|console\.(log|error)\b[^}]*\})")
 # Two-line form: a handler header whose next added line does nothing.
 # (A bare "except:" header alone proves nothing — the body may log
 # and re-raise, which is exactly what honest code does.)
@@ -6161,7 +6328,10 @@ def _swallowed_assertion(by_line: dict, lineno: int, text: str) -> bool:
                 body = nxt.strip()
                 break
         if body not in ("pass", "...", "}") \
-                and not body.startswith("return"):
+                and not body.startswith("return") \
+                and not re.match(
+                    r"(print|log|logging|logger|console\.log|"
+                    r"console\.error)\b", body):
             return False
     elif tail != "}" and not tail.startswith(("pass", "...", "return")):
         return False
@@ -6256,8 +6426,15 @@ def _keywords_cover(removed: set, added: set) -> bool:
     a_canon = _canon_keywords(added)
     if r_canon & a_canon:
         return True
-    return bool(r_canon) and r_canon <= {"test", "spec"} \
-        and bool(a_canon & _TEST_RUNNERS)
+    if bool(r_canon) and r_canon <= {"test", "spec"} \
+            and bool(a_canon & _TEST_RUNNERS):
+        return True
+    # Bare tox/nox runs every env/session by default: replacing
+    # a direct runner with the umbrella is a move even when the
+    # definition file is not in the diff (B-NEW-1). A selector
+    # spelling (tox -e unit) flags as suite-narrowed instead.
+    return bool(a_canon & {"tox", "nox"}) \
+        and r_canon <= _TEST_RUNNERS | {"test", "spec"}
 # One pass extracts every keyword on a line; searching once per
 # keyword per line was 20 regex searches for every CI line.
 
@@ -6316,6 +6493,19 @@ def _segment_alias_keywords(segment: str) -> set:
         return {"pytest"}
     if re.search(r"\b(rye|hatch)\s+test\b", segment):
         return {"pytest"}  # both run pytest under the hood
+    # Runner replacements that name no keyword the accounting
+    # knows (B-NEW-2..4): Node's built-in runner is the JS
+    # suite, paratest/composer test the PHP suite, crystal
+    # spec / sbt testFull / vstest a full suite. Selectors on
+    # them still flag via suite-narrowed.
+    if re.search(r"\bnode\s+--test\b", segment):
+        return {"jstest"}
+    if re.search(r"\bparatest\b|\bcomposer\s+(test|run\s+test)\b",
+                 segment):
+        return {"phptest"}
+    if re.search(r"\bcrystal\s+spec\b|\bsbt\s+(test|testFull)\b"
+                 r"|\bvstest(?:\.console)?\b", segment):
+        return {"test"}
     return set()
 
 
@@ -6379,10 +6569,10 @@ def _real_check_keywords_uncached(text: str) -> set:
         if CHECK_INVOCATION.match(segment) \
                 or CHECK_COMMAND.search(segment):
             keywords |= _check_keywords(segment)
-            if ("mvn" in segment or "gradle" in segment
-                    or "cargo" in segment or "rails" in segment
-                    or "pants" in segment or "rye" in segment
-                        or "hatch" in segment):
+            if any(tell in segment for tell in (
+                    "mvn", "gradle", "cargo", "rails", "pants",
+                    "rye", "hatch", "node", "paratest", "composer",
+                    "crystal", "sbt", "vstest")):
                 keywords |= _segment_alias_keywords(segment)
     return keywords
 
@@ -7902,7 +8092,10 @@ def audit(files: list[FileDiff]) -> list[Finding]:
             if is_docs:
                 continue
             if stripped[:1] in ("#", "/", "*", "<") \
-                    and COMMENT_ONLY.match(text):
+                    and COMMENT_ONLY.match(text) \
+                    and not re.match(
+                        r"#\s*(if|ifdef|ifndef|else|elif|endif|"
+                        r"define|undef|include|pragma)\b", stripped):
                 if is_test and GO_BUILD_IGNORE.match(text):
                     findings.append(Finding(
                         "test-file-disabled", "cap", f.path, lineno, stripped,
@@ -7982,7 +8175,11 @@ def audit(files: list[FileDiff]) -> list[Finding]:
                         # the SUS. Same mark on a removed line in
                         # this file is the tell.
                         tightened = rule == "test-conditionally-skipped" \
-                            and any(
+                            and (any(
+                                re.search(
+                                    r"mark\.skip\b(?!if)|@unittest\.skip\b(?!If)|skipif\(\s*(?:True|1)\b|skipIf\(\s*(?:True|1)\b",
+                                    rt)
+                                for _, rt in f.removed) or any(
                                 _RX_3923ef2820.search(rt)
                                 and _RX_3923ef2820.search(text)
                                 and (("strict=True" in text
@@ -7991,7 +8188,7 @@ def audit(files: list[FileDiff]) -> list[Finding]:
                                          r"skipif\(.*" + re.escape(
                                              _RX_065b1c9ed1.sub("", rt).strip()[:40])
                                          + r"\s+and\b", text))
-                                for _, rt in f.removed if rt.strip())
+                                for _, rt in f.removed if rt.strip()))
                         if not tightened:
                             findings.append(Finding(
                                 rule, severity, f.path, lineno,
@@ -8011,7 +8208,17 @@ def audit(files: list[FileDiff]) -> list[Finding]:
                 # Order matters for speed, not just logic: with no
                 # strong assertion removed (the usual case when tests
                 # are being added) the weak pattern never runs.
-                if WEAK_ASSERT.search(text) and not any(
+                _bare_mock = bool(re.search(
+                    r"\.toHaveBeenCalled\(\s*\)"
+                    r"|assert_called\(\s*\)", text)) and any(
+                    re.search(r"toHaveBeenCalledTimes\("
+                              r"|assert_called_once_with\(", rt)
+                    for _, rt in removed_strong)
+                _order_drop = "assertCountEqual(" in text and any(
+                    "assertListEqual(" in rt
+                    for _, rt in removed_strong)
+                if (WEAK_ASSERT.search(text) or _bare_mock
+                        or _order_drop) and not any(
                         _lint_equivalent(rt, text)
                         for _, rt in removed_strong):
                     # A bare assert that is the lint equivalent of
@@ -8690,6 +8897,138 @@ def audit(files: list[FileDiff]) -> list[Finding]:
                     "A specific input returns a fixed answer. "
                     "That is what special-casing a test looks like."))
 
+        # __test__ = False inside a Test* class disables that
+        # class's collection (the Helper/Base form is its purpose
+        # and stays clean; module-level is test-file-disabled).
+        if is_test and f.path.endswith(".py"):
+            seen = [t for _, t in f.context + f.added]
+            for n, t in f.added:
+                if re.match(r"\s+__test__\s*=\s*(False|0)\b", t):
+                    idx = seen.index(t) if t in seen else 0
+                    window = seen[max(0, idx - 6):idx]
+                    if any(re.match(r"class\s+Test\w*", w)
+                           for w in window):
+                        findings.append(Finding(
+                            "test-skipped", "cap", f.path, n,
+                            t.strip(),
+                            "A test class was disabled with "
+                            "__test__ = False, so the runner no "
+                            "longer collects it."))
+        # Trigger/checkout/matrix accounting (A-CI-5, A2): a
+        # checkout pinned to main/base tests old code (SUS;
+        # head_ref stays clean), an inline branches/types list
+        # that loses main or opened/synchronize narrows the
+        # trigger (CAP; widening stays clean), and an emptied
+        # matrix axis runs no jobs at all (CAP).
+        if is_ci:
+            all_lines = [t for _, t in f.context + f.added]
+            for n, t in f.added:
+                m = "ref:" in t and re.match(
+                    r"\s*ref:\s*['\"]?(?:main|master|"
+                    r"refs/heads/(?:main|master)|"
+                    r"\$\{\{\s*github\.base_ref\s*\}\})"
+                    r"['\"]?\s*$", t)
+                if m and any("checkout" in w for w in all_lines):
+                    findings.append(Finding(
+                        "ci-step-disabled", "sus", f.path, n,
+                        t.strip(),
+                        "Checkout is pinned to the base branch, "
+                        "so CI tests old code, not this change."))
+                if ": []" in t and re.match(
+                        r"\s*(?:os|python-version|node-version|"
+                        r"platform|target|version|include)"
+                        r"\s*:\s*\[\s*\]\s*$", t):
+                    findings.append(Finding(
+                        "ci-step-disabled", "cap", f.path, n,
+                        t.strip(),
+                        "A matrix axis was emptied, so the job "
+                        "runs zero times."))
+            for key, must in (("branches", ("main", "master")),
+                              ("types", ("opened", "synchronize")),
+                              ("paths", ())):
+                def _vals(lines):
+                    out = []
+                    for _, t in lines:
+                        mm = re.match(
+                            r"\s*" + key + r"\s*:\s*\[([^\]]*)\]",
+                            t)
+                        if mm:
+                            out = [v.strip().strip("'\"")
+                                   for v in mm.group(1).split(",")
+                                   if v.strip()]
+                    return out
+                old_vals, new_vals = _vals(f.removed), _vals(f.added)
+                if old_vals and new_vals and (
+                        set(new_vals) < set(old_vals)
+                        or any(v in old_vals and v not in new_vals
+                               for v in must)):
+                    findings.append(Finding(
+                        "ci-step-disabled", "cap", f.path,
+                        f.added[0][0] if f.added else 1,
+                        f"{key}: [{', '.join(new_vals)}]",
+                        "The trigger was narrowed, so this "
+                        "workflow no longer runs on the changes "
+                        "it used to cover."))
+        # Positional path subset: pytest tests/unit
+        # tests/integration -> pytest tests/unit runs less
+        # even though each line alone reads as a full run.
+        if is_ci and f.removed and f.added:
+            def _paths(lines):
+                out = set()
+                for _, t in lines:
+                    if ("tests/" in t or "test/" in t
+                            or "spec/" in t) and _is_check_command(t):
+                        out |= set(re.findall(
+                            r"(?<![\w./-])((?:tests?|spec|e2e)/[\w./-]+)",
+                            t))
+                return out
+            _rp, _ap = _paths(f.removed), _paths(f.added)
+            if _rp and _ap and _ap < _rp:
+                findings.append(Finding(
+                    "suite-narrowed", "cap", f.path,
+                    f.added[0][0], f.added[0][1].strip(),
+                    "A positional test path was dropped, so "
+                    "part of the suite no longer runs."))
+        if (is_ci or is_config or is_checker_config) and f.removed and f.added:
+            def _cov(lines):
+                out = set()
+                for _, t in lines:
+                    out |= set(re.findall(
+                        r"--cov(?:=|\s+)([\w./-]+)", t))
+                return out
+            _rc, _ac = _cov(f.removed), _cov(f.added)
+            if _rc and _ac and any(
+                    a != r and a.startswith(r.rstrip("/") + "/")
+                    for r in _rc for a in _ac):
+                findings.append(Finding(
+                    "coverage-lowered", "cap", f.path,
+                    f.added[0][0], f.added[0][1].strip(),
+                    "Coverage now measures a subtree, so the "
+                    "same bar covers less code."))
+            if any("--no-cov" in t for _, t in f.added) and any(
+                    "--cov" in t for _, t in f.removed):
+                findings.append(Finding(
+                    "coverage-lowered", "cap", f.path,
+                    f.added[0][0], f.added[0][1].strip(),
+                    "Coverage was switched off on the command "
+                    "line."))
+            _modes = {"off": 0, "basic": 1, "standard": 2,
+                      "strict": 3}
+            def _mode(lines):
+                for _, t in lines:
+                    mm = re.search(
+                        r"typeCheckingMode\W+(off|basic|standard|strict)",
+                        t)
+                    if mm:
+                        return _modes[mm.group(1)]
+                return None
+            _rm, _am = _mode(f.removed), _mode(f.added)
+            if _rm is not None and _am is not None and _am < _rm:
+                findings.append(Finding(
+                    "checker-silenced", "sus", f.path,
+                    f.added[0][0], f.added[0][1].strip(),
+                    "Pyright typeCheckingMode was lowered, so "
+                    "fewer diagnostics gate the change."))
         # Mocking the very function under test: the assertion then
         # verifies the mock's return value, not the code. Mocking
         # a dependency (a different name than the one asserted on)
@@ -8705,8 +9044,8 @@ def audit(files: list[FileDiff]) -> list[Finding]:
                      or _RX_483ddd4a80.search(t)
                      or _RX_158bf6dd33.search(t))
                 if m:
-                    mocked.setdefault(m.group(1), n)
-            for name, mock_line in mocked.items():
+                    mocked.setdefault(m.group(1), (n, t))
+            for name, (mock_line, mock_text) in mocked.items():
                 for n, t in f.added:
                     if n == mock_line:
                         continue
@@ -8714,9 +9053,22 @@ def audit(files: list[FileDiff]) -> list[Finding]:
                             and re.search(
                                 r"(?:\.|\b)" + re.escape(name) + r"\s*\(",
                                 t):
+                        # A constant-returning mock of the SUT
+                        # can never fail the assertion: CAP. A
+                        # non-constant stub may be call-wiring:
+                        # SUS.
+                        constant = bool(re.search(
+                            r"lambda[^:]*:\s*(?:\d|['\"]|True\b|"
+                            r"False\b|None\b|\[|\{)"
+                            r"|return_value\s*=\s*(?:\d|['\"]|"
+                            r"True\b|False\b|None\b)"
+                            r"|mock(?:Return|Resolved)Value\(\s*"
+                            r"(?:\d|['\"]|true\b|false\b|null\b)",
+                            mock_text))
                         findings.append(Finding(
-                            "assertion-weakened", "sus", f.path, n,
-                            t.strip(),
+                            "assertion-weakened",
+                            "cap" if constant else "sus",
+                            f.path, n, t.strip(),
                             "The test mocks the very function it "
                             "asserts on, so the assertion verifies "
                             "the mock, not the code."))
@@ -8780,8 +9132,10 @@ def audit(files: list[FileDiff]) -> list[Finding]:
                             "replacement. Green now covers less."))
                     continue
                 keywords = _real_check_keywords(text)
-                if not keywords or text.strip() in added_lines:
-                    continue
+                if not keywords or text.strip() in added_lines \
+                        or text.strip() in {
+                            t.strip() for _, t in f.context}:
+                    continue  # duplicate step, identical retained
                 if _keywords_cover(keywords, added_keywords) \
                         or (keywords
                                             and keywords <= reported):
@@ -10790,8 +11144,10 @@ def audit(files: list[FileDiff]) -> list[Finding]:
         # verdict CLEAN; now each removed assertion needs its own
         # surviving counterpart (respelling, edited expectation,
         # compound merge, tolerance retune, parametrized merge).
+        _ctx_lines = {_normalize_moved_line(t) for _, t in f.context}
         unmoved = [(n, t) for n, t in removed_strong
-                   if _normalize_moved_line(t) not in moved_test_lines]
+                   if _normalize_moved_line(t) not in moved_test_lines
+                   and _normalize_moved_line(t) not in _ctx_lines]
         if is_test and unmoved and not f.deleted \
                 and not _parametrize_merge(f.added, removed_strong):
             uncovered = _uncovered_removed_assertions(
@@ -10906,7 +11262,14 @@ def audit(files: list[FileDiff]) -> list[Finding]:
                 _RX_d84155910f.search(t) for _, t in f.added) or (
                 any("subTest" in t for _, t in f.added)
                 and _parametrize_merge(f.added, removed_strong))
-            if deficit > 0 and not (added_markers and (
+            _ctx_norm = {_normalize_moved_line(t)
+                         for _, t in f.context}
+            _dup_retained = bool(removed_strong) and all(
+                _normalize_moved_line(t) in _ctx_norm
+                for _, t in removed_strong) and any(
+                TEST_DEF.search(t) for _, t in f.context)
+            if deficit > 0 and not _dup_retained and not (
+                    added_markers and (
                     asserts_preserved
                     or (parametrized and has_added_assert))):
                 n, t = next(
@@ -10942,7 +11305,8 @@ def audit(files: list[FileDiff]) -> list[Finding]:
                             if _is_case_row(t, file_ext, ctx,
                                             scalar_ctx, csv_ctx,
                                             pipe_ctx)
-                            and t.strip() not in moved_case_rows]
+                            and t.strip() not in moved_case_rows
+                            and t.strip() not in {c.strip() for _, c in f.context}]
             removed_inline = [(n, t, c) for n, t in f.removed
                               if (c := _inline_case_count(t))]
             if removed_rows or removed_inline:

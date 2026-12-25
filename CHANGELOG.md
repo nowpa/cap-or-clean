@@ -2,6 +2,60 @@
 
 ## Unreleased
 
+- **Env/reusable switches and small-framework skips** —
+  `SKIP_TESTS: '1'`, `CI: 'false'`, `HUSKY=0`,
+  `UPDATE_SNAPSHOTS=1`, and reusable-workflow
+  `run-tests: false` / `skip-tests: true` are SUS (honest
+  values stay clean); Swift Testing bare `@Test(.disabled)`,
+  Gherkin `@skip`/`@ignore`, Zig `error.SkipZigTest`, doctest
+  `doctest::skip()`, Unity `TEST_IGNORE()`, and Robot
+  Framework `Skip` are CAP, while Catch2 `[!mayfail]`, Dart
+  `onPlatform` `Skip()`, and `pytest.importorskip(…)` are SUS.
+
+- **Preprocessor/trigger accounting** — C/C++ `#if 0` in test
+  files, `__test__ = False` inside a `Test*` class, a tautology
+  (`assert total() == total()`) replacing an exact assertion, a
+  constant-returning mock of the function under test, and
+  `semgrep --exclude src` are CAP; checkout pinned to
+  `ref: main`/`github.base_ref` is SUS, inline trigger
+  `branches:`/`types:` narrowing, an emptied matrix axis, and
+  an impossible job `if:` are CAP. Honest counterparts
+  (`#if 1`, helper-class `__test__`, mocking a dependency,
+  `--exclude vendor`, `head_ref`, trigger widening) stay clean.
+- **Runner replacements and legitimate renames** — bare
+  `tox`/`nox`, `node --test`, `paratest`/`composer test`,
+  `crystal spec`, `sbt testFull`, and `vstest.console` replacing
+  a direct runner stay clean (selector spellings and dropped
+  positional test paths flag `suite-narrowed`); boolean-equality
+  respelled as an exact matcher, consistent fixture/import-alias
+  renames, skip-condition narrowing, duplicate-test deletion
+  with the identical body retained, and mock/almost
+  strengthening stay clean, reverses still flag. Universal
+  asymmetric matchers (`expect.anything()`), bare mock-call
+  checks, and `assertListEqual` → `assertCountEqual` replacing
+  an exact assertion are CAP; Go `//go:build never`, Julia
+  `@test_skip`, R `skip()`, and Perl `plan skip_all` are CAP.
+- **More laundering spellings** — `pytest --ignore-glob`,
+  pre-commit `SKIP:` env blocks, coverage scope narrowing /
+  `--no-cov`, pyright mode downgrade, checker config switched
+  off wholesale, workflow write permissions (SUS), retry-action
+  `max_attempts`, and assertion handlers that only print/log.
+  Duplicate parametrize rows and duplicate CI steps whose
+  identical copy is retained stay clean.
+- **Install-path smoke tests** — a Smoke workflow runs the
+  Action with `strict: true` (and the push `event.before`
+  fallback) and executes the pre-commit hook via
+  `pre-commit try-repo` on Ubuntu/Windows/macOS; tests lock the
+  skill copy byte-identical to the main file and the README
+  full-SHA pin to the release tag. The skill declares its
+  version and points at the matching tag, not floating `main`.
+- Documentation: the 22-rule spelling catalogue collapses
+  behind a details toggle, known limitations name the missing
+  SARIF/config/exemptions and unpublished false-positive rate,
+  the Greenwash comparison carries its owner/repo qualifier
+  (EggsInAJar/greenwash-action), the full-SHA pin example tracks
+  the latest release, and blank issues are disabled in favour
+  of the templates.
 - Repository infrastructure: Dependabot updates for GitHub Actions,
   CODEOWNERS, dependency review on pull requests, full-SHA action
   pinning, Ubuntu/Windows/macOS CI, and a tag-driven release

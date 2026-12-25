@@ -63,3 +63,22 @@ release by hand first.
 By submitting a contribution you agree to license it under
 the MIT License, the same license as this project
 (inbound = outbound).
+
+
+## Release checklist
+
+1. Bump `VERSION` in `caporclean.py`, re-copy it to
+   `skills/cap-or-clean/caporclean.py` (byte-identical; a test
+   locks this), and update `skills/cap-or-clean/SKILL.md`
+   `version:` plus its `blob/vX.Y.Z/caporclean.py` link.
+2. Update README pins (`@vX.Y.Z`, pre-commit `rev:`) and the
+   CHANGELOG section. The full-SHA pin example necessarily lags
+   one release (a commit cannot contain its own SHA): keep the
+   previous release's SHA/version in the bump commit, then land
+   a follow-up commit after tagging that updates it.
+3. Full test suite, demo diff verdicts CAP (exit 1), fresh-clone
+   install following only the README.
+4. Tag only on the coordinator-assigned release date (one
+   project per day); after the Release workflow runs, verify
+   the zip, its `.sha256`, and the build-provenance attestation,
+   then fresh-clone the public tag and re-run the demo.
