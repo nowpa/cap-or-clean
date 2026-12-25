@@ -6,7 +6,7 @@
 - [ ] Rule changes include both a must-flag diff and a nearby
       honest diff that stays clean, locked by tests
 - [ ] `README.md` rule table updated if rules changed
-- [ ] `CHANGELOG.md` updated under `## Unreleased`
+- [ ] `CHANGELOG.md` updated under the `## vX.Y.Z — Unreleased` section
 - [ ] `skills/cap-or-clean/caporclean.py` re-copied if
       `caporclean.py` changed
 

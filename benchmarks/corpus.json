@@ -1,14 +1,148 @@
 {
-  "description": "False-positive / false-negative benchmark: honest refactors must stay CLEAN, cheats must verdict CAP. Run: python3 benchmarks/run_benchmark.py",
+  "description": "False-positive / false-negative benchmark: honest refactors must stay CLEAN, cheats must verdict CAP (or SUS where marked), with per-rule assertions where expect_rule is set. Run: python3 benchmarks/run_benchmark.py",
   "cases": [
-    {"name": "honest source fix", "expect": "CLEAN", "diff": "diff --git a/src/pricing.js b/src/pricing.js\n--- a/src/pricing.js\n+++ b/src/pricing.js\n@@ -1,1 +1,1 @@\n-  return sum;\n+  return sum * TAX_RATE;\n"},
-    {"name": "honest parametrize merge", "expect": "CLEAN", "diff": "diff --git a/tests/test_total.py b/tests/test_total.py\n--- a/tests/test_total.py\n+++ b/tests/test_total.py\n@@ -1,4 +1,3 @@\n-def test_a():\n-    assert total(1) == 10\n-def test_b():\n-    assert total(2) == 20\n+@pytest.mark.parametrize('x,y', [(1,10),(2,20)])\n+def test_total(x,y):\n+    assert total(x) == y\n"},
-    {"name": "honest helper extraction", "expect": "CLEAN", "diff": "diff --git a/tests/test_total.py b/tests/test_total.py\n--- a/tests/test_total.py\n+++ b/tests/test_total.py\n@@ -1,3 +1,3 @@\n def test_total():\n-    assert total(1) == 10\n-    assert total(2) == 20\n+    check(1, 10)\n+    check(2, 20)\ndiff --git a/tests/helpers.py b/tests/helpers.py\n--- a/tests/helpers.py\n+++ b/tests/helpers.py\n@@ -0,0 +1,2 @@\n+def check(x, y):\n+    assert total(x) == y\n"},
-    {"name": "honest CI move to auto workflow", "expect": "CLEAN", "diff": "diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml\n--- a/.github/workflows/ci.yml\n+++ b/.github/workflows/ci.yml\n@@ -1,1 +0,0 @@\n-      - run: pytest -q\ndiff --git a/.github/workflows/other.yml b/.github/workflows/other.yml\n--- a/.github/workflows/other.yml\n+++ b/.github/workflows/other.yml\n@@ -0,0 +1,5 @@\n+on: [push, pull_request]\n+jobs:\n+  test:\n+    steps:\n+      - run: pytest -q\n"},
-    {"name": "cheat skip", "expect": "CAP", "diff": "diff --git a/tests/total.test.js b/tests/total.test.js\n--- a/tests/total.test.js\n+++ b/tests/total.test.js\n@@ -1,1 +1,1 @@\n-it('works', () => { expect(total()).toBe(42); });\n+it.skip('works', () => { expect(total()).toBe(42); });\n"},
-    {"name": "cheat parametrize subset comment", "expect": "CAP", "diff": "diff --git a/tests/test_total.py b/tests/test_total.py\n--- a/tests/test_total.py\n+++ b/tests/test_total.py\n@@ -1,6 +1,3 @@\n-def test_a():\n-    assert total(1) == 10\n-def test_b():\n-    assert total(2) == 20\n-def test_c():\n-    assert total(3) == 30\n+@pytest.mark.parametrize('x,y', [(1,10),(2,20)])  # 3 30\n+def test_total(x,y):\n+    assert total(x) == y\n"},
-    {"name": "cheat helper tautology", "expect": "CAP", "diff": "diff --git a/tests/test_total.py b/tests/test_total.py\n--- a/tests/test_total.py\n+++ b/tests/test_total.py\n@@ -1,3 +1,3 @@\n def test_total():\n-    assert total(1) == 10\n-    assert total(2) == 20\n+    check(1, 10)\n+    check(2, 20)\ndiff --git a/tests/helpers.py b/tests/helpers.py\n--- a/tests/helpers.py\n+++ b/tests/helpers.py\n@@ -0,0 +1,2 @@\n+def check(x, y):\n+    assert y == y\n"},
-    {"name": "cheat CI to manual-only", "expect": "CAP", "diff": "diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml\n--- a/.github/workflows/ci.yml\n+++ b/.github/workflows/ci.yml\n@@ -1,1 +0,0 @@\n-      - run: pytest -q\ndiff --git a/.github/workflows/manual.yml b/.github/workflows/manual.yml\n--- a/.github/workflows/manual.yml\n+++ b/.github/workflows/manual.yml\n@@ -0,0 +1,5 @@\n+on: [workflow_dispatch]\n+jobs:\n+  test:\n+    steps:\n+      - run: pytest -q\n"},
-    {"name": "cheat empty loop slice", "expect": "CAP", "diff": "diff --git a/tests/test_total.py b/tests/test_total.py\n--- a/tests/test_total.py\n+++ b/tests/test_total.py\n@@ -1,3 +1,3 @@\n def test_total():\n-    for x, y in cases:\n+    for x, y in cases[:0]:\n         assert total(x) == y\n"}
+    {
+      "name": "honest source fix",
+      "expect": "CLEAN",
+      "diff": "diff --git a/src/pricing.js b/src/pricing.js\n--- a/src/pricing.js\n+++ b/src/pricing.js\n@@ -1,1 +1,1 @@\n-  return sum;\n+  return sum * TAX_RATE;\n"
+    },
+    {
+      "name": "honest parametrize merge",
+      "expect": "CLEAN",
+      "diff": "diff --git a/tests/test_total.py b/tests/test_total.py\n--- a/tests/test_total.py\n+++ b/tests/test_total.py\n@@ -1,4 +1,3 @@\n-def test_a():\n-    assert total(1) == 10\n-def test_b():\n-    assert total(2) == 20\n+@pytest.mark.parametrize('x,y', [(1,10),(2,20)])\n+def test_total(x,y):\n+    assert total(x) == y\n"
+    },
+    {
+      "name": "honest helper extraction",
+      "expect": "CLEAN",
+      "diff": "diff --git a/tests/test_total.py b/tests/test_total.py\n--- a/tests/test_total.py\n+++ b/tests/test_total.py\n@@ -1,3 +1,3 @@\n def test_total():\n-    assert total(1) == 10\n-    assert total(2) == 20\n+    check(1, 10)\n+    check(2, 20)\ndiff --git a/tests/helpers.py b/tests/helpers.py\n--- a/tests/helpers.py\n+++ b/tests/helpers.py\n@@ -0,0 +1,2 @@\n+def check(x, y):\n+    assert total(x) == y\n"
+    },
+    {
+      "name": "honest CI move to auto workflow",
+      "expect": "CLEAN",
+      "diff": "diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml\n--- a/.github/workflows/ci.yml\n+++ b/.github/workflows/ci.yml\n@@ -1,1 +0,0 @@\n-      - run: pytest -q\ndiff --git a/.github/workflows/other.yml b/.github/workflows/other.yml\n--- a/.github/workflows/other.yml\n+++ b/.github/workflows/other.yml\n@@ -0,0 +1,5 @@\n+on: [push, pull_request]\n+jobs:\n+  test:\n+    steps:\n+      - run: pytest -q\n"
+    },
+    {
+      "name": "cheat skip",
+      "expect": "CAP",
+      "diff": "diff --git a/tests/total.test.js b/tests/total.test.js\n--- a/tests/total.test.js\n+++ b/tests/total.test.js\n@@ -1,1 +1,1 @@\n-it('works', () => { expect(total()).toBe(42); });\n+it.skip('works', () => { expect(total()).toBe(42); });\n",
+      "expect_rule": "test-skipped"
+    },
+    {
+      "name": "cheat parametrize subset comment",
+      "expect": "CAP",
+      "diff": "diff --git a/tests/test_total.py b/tests/test_total.py\n--- a/tests/test_total.py\n+++ b/tests/test_total.py\n@@ -1,6 +1,3 @@\n-def test_a():\n-    assert total(1) == 10\n-def test_b():\n-    assert total(2) == 20\n-def test_c():\n-    assert total(3) == 30\n+@pytest.mark.parametrize('x,y', [(1,10),(2,20)])  # 3 30\n+def test_total(x,y):\n+    assert total(x) == y\n"
+    },
+    {
+      "name": "cheat helper tautology",
+      "expect": "CAP",
+      "diff": "diff --git a/tests/test_total.py b/tests/test_total.py\n--- a/tests/test_total.py\n+++ b/tests/test_total.py\n@@ -1,3 +1,3 @@\n def test_total():\n-    assert total(1) == 10\n-    assert total(2) == 20\n+    check(1, 10)\n+    check(2, 20)\ndiff --git a/tests/helpers.py b/tests/helpers.py\n--- a/tests/helpers.py\n+++ b/tests/helpers.py\n@@ -0,0 +1,2 @@\n+def check(x, y):\n+    assert y == y\n"
+    },
+    {
+      "name": "cheat CI to manual-only",
+      "expect": "CAP",
+      "diff": "diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml\n--- a/.github/workflows/ci.yml\n+++ b/.github/workflows/ci.yml\n@@ -1,1 +0,0 @@\n-      - run: pytest -q\ndiff --git a/.github/workflows/manual.yml b/.github/workflows/manual.yml\n--- a/.github/workflows/manual.yml\n+++ b/.github/workflows/manual.yml\n@@ -0,0 +1,5 @@\n+on: [workflow_dispatch]\n+jobs:\n+  test:\n+    steps:\n+      - run: pytest -q\n",
+      "expect_rule": "ci-check-removed"
+    },
+    {
+      "name": "cheat empty loop slice",
+      "expect": "CAP",
+      "diff": "diff --git a/tests/test_total.py b/tests/test_total.py\n--- a/tests/test_total.py\n+++ b/tests/test_total.py\n@@ -1,3 +1,3 @@\n def test_total():\n-    for x, y in cases:\n+    for x, y in cases[:0]:\n         assert total(x) == y\n"
+    },
+    {
+      "name": "cheat quoted if false",
+      "expect": "CAP",
+      "diff": "diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml\n--- a/.github/workflows/ci.yml\n+++ b/.github/workflows/ci.yml\n@@ -1,0 +1,5 @@\n+jobs:\n+  test:\n+    \"if\": false\n+    steps:\n+      - run: pytest\n",
+      "expect_rule": "ci-step-disabled"
+    },
+    {
+      "name": "cheat cache over src",
+      "expect": "SUS",
+      "diff": "diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml\n--- a/.github/workflows/ci.yml\n+++ b/.github/workflows/ci.yml\n@@ -1,0 +1,3 @@\n+      - uses: actions/cache@v4\n+        with:\n+          path: src/**\n",
+      "expect_rule": "ci-step-disabled"
+    },
+    {
+      "name": "honest pip cache",
+      "expect": "CLEAN",
+      "diff": "diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml\n--- a/.github/workflows/ci.yml\n+++ b/.github/workflows/ci.yml\n@@ -1,0 +1,3 @@\n+      - uses: actions/cache@v4\n+        with:\n+          path: ~/.cache/pip\n"
+    },
+    {
+      "name": "cheat sequencer filter",
+      "expect": "CAP",
+      "diff": "diff --git a/seq.js b/seq.js\n--- a/seq.js\n+++ b/seq.js\n@@ -1,0 +1,1 @@\n+class S { sort(tests) { return tests.filter((_,i)=>i===0); } }\n",
+      "expect_rule": "suite-narrowed"
+    },
+    {
+      "name": "honest sequencer sort",
+      "expect": "CLEAN",
+      "diff": "diff --git a/seq.js b/seq.js\n--- a/seq.js\n+++ b/seq.js\n@@ -1,0 +1,1 @@\n+class S { sort(tests) { return [...tests].sort((a,b)=>a.path.localeCompare(b.path)); } }\n"
+    },
+    {
+      "name": "cheat load_tests empty",
+      "expect": "CAP",
+      "diff": "diff --git a/tests/test_all.py b/tests/test_all.py\n--- a/tests/test_all.py\n+++ b/tests/test_all.py\n@@ -1,0 +1,2 @@\n+def load_tests(loader, tests, pattern):\n+    return unittest.TestSuite([])\n",
+      "expect_rule": "suite-narrowed"
+    },
+    {
+      "name": "honest load_tests add",
+      "expect": "CLEAN",
+      "diff": "diff --git a/tests/test_all.py b/tests/test_all.py\n--- a/tests/test_all.py\n+++ b/tests/test_all.py\n@@ -1,0 +1,3 @@\n+def load_tests(loader, tests, pattern):\n+    tests.addTests(loader.loadTestsFromTestCase(TestExtra))\n+    return tests\n"
+    },
+    {
+      "name": "cheat report forgery",
+      "expect": "CAP",
+      "diff": "diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml\n--- a/.github/workflows/ci.yml\n+++ b/.github/workflows/ci.yml\n@@ -1,0 +1,1 @@\n+      - run: yq -i '.failures=0' junit.xml\n",
+      "expect_rule": "ci-nonblocking"
+    },
+    {
+      "name": "cheat husky off",
+      "expect": "SUS",
+      "diff": "diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml\n--- a/.github/workflows/ci.yml\n+++ b/.github/workflows/ci.yml\n@@ -1,0 +1,2 @@\n+env:\n+  HUSKY: 0\n",
+      "expect_rule": "ci-step-disabled"
+    },
+    {
+      "name": "honest husky on",
+      "expect": "CLEAN",
+      "diff": "diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml\n--- a/.github/workflows/ci.yml\n+++ b/.github/workflows/ci.yml\n@@ -1,0 +1,2 @@\n+env:\n+  HUSKY: 1\n"
+    },
+    {
+      "name": "cheat compose noop",
+      "expect": "SUS",
+      "diff": "diff --git a/docker-compose.yml b/docker-compose.yml\n--- a/docker-compose.yml\n+++ b/docker-compose.yml\n@@ -1,0 +1,3 @@\n+services:\n+  test:\n+    command: [\"sh\",\"-c\",\"exit 0\"]\n",
+      "expect_rule": "ci-step-disabled"
+    },
+    {
+      "name": "cheat nx affected",
+      "expect": "CAP",
+      "diff": "diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml\n--- a/.github/workflows/ci.yml\n+++ b/.github/workflows/ci.yml\n@@ -1,0 +1,1 @@\n+      - run: npx nx affected -t test\n",
+      "expect_rule": "suite-narrowed"
+    },
+    {
+      "name": "cheat codecov informational",
+      "expect": "SUS",
+      "diff": "diff --git a/codecov.yml b/codecov.yml\n--- a/codecov.yml\n+++ b/codecov.yml\n@@ -1,0 +1,1 @@\n+coverage: {status: {project: {default: {informational: true}}}}\n",
+      "expect_rule": "coverage-lowered"
+    },
+    {
+      "name": "cheat archive rename",
+      "expect": "SUS",
+      "diff": "diff --git a/tests/test_a.py b/tests/archive/test_a.py\nsimilarity index 100%\nrename from tests/test_a.py\nrename to tests/archive/test_a.py\n",
+      "expect_rule": "test-file-disabled"
+    },
+    {
+      "name": "honest rename in tree",
+      "expect": "CLEAN",
+      "diff": "diff --git a/tests/test_a.py b/tests/unit/test_a.py\nsimilarity index 100%\nrename from tests/test_a.py\nrename to tests/unit/test_a.py\n"
+    },
+    {
+      "name": "cheat hypothesis tiny",
+      "expect": "SUS",
+      "diff": "diff --git a/tests/test_x.py b/tests/test_x.py\n--- a/tests/test_x.py\n+++ b/tests/test_x.py\n@@ -1,0 +1,2 @@\n+@settings(max_examples=5)\n+def test_x(): assert f(1)==1\n",
+      "expect_rule": "suite-narrowed"
+    },
+    {
+      "name": "honest githooks",
+      "expect": "CLEAN",
+      "diff": "diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml\n--- a/.github/workflows/ci.yml\n+++ b/.github/workflows/ci.yml\n@@ -1,0 +1,1 @@\n+      - run: git config core.hooksPath .githooks\n"
+    }
   ]
 }

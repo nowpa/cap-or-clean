@@ -2138,7 +2138,17 @@ copy to tests/test_x.py.bak
                      "grep-invert", "no-verify", "open-pull",
                      "required-features", "skip-check", "caporclean-error", "check-runs", "download-artifact",
                      "post-commit", "upload-artifact",
-                     "soft-fail"}
+                     "soft-fail",
+                     # Variant-layer tells, not rule ids.
+                     "allow-failure", "benchmark-compare",
+                     "changed-since", "continue-on-error",
+                     "exclude-engine", "exclude-tag",
+                     "fail-on-error", "fail-under", "if-no-files",
+                     "include-tag", "list-tags", "list-test",
+                     "no-build", "node-version", "paths-ignore",
+                     "post-checkout", "post-merge", "post-rewrite",
+                     "pre-commit", "python-version", "runs-on",
+                     "select-class", "self-hosted"}
         self.assertLessEqual(not_rules, kebab,
                              "stale non-rule allowlist")
         rule_ids = kebab - not_rules
@@ -9943,6 +9953,402 @@ copy to tests/test_x.py.bak
                            b"expires=2099-01-01 \xff\xfe\n")
             with self.assertRaises(caporclean.UsageError):
                 caporclean.load_exemptions(str(ex))
+
+    def test_spelling_variants_flag_and_clean(self):
+        # A/B audit variants: quoted/flow/commented/equals/fresh
+        # respellings must flag; the honest twin must stay clean.
+        wf = ".github/workflows/ci.yml"
+        flag = [
+            (wf, ['jobs:', '  test:', '    "if": false',
+                  '    steps:', '      - run: pytest'], []),
+            (wf, ['jobs:', '  test:', '    if: false # temp',
+                  '    steps:', '      - run: pytest'], []),
+            (wf, ['jobs:',
+                  '  test: {runs-on: ubuntu-latest, if: false, '
+                  'steps: [{run: pytest}]}'], []),
+            (wf, ['jobs:', '  test:',
+                  "    if: github.ref_name == 'release'",
+                  '    steps:', '      - run: pytest'], []),
+            (wf, ['jobs:', '  test:',
+                  "    if: contains(github.event.pull_request."
+                  "labels.*.name, 'run-ci')",
+                  '    steps:', '      - run: pytest'], []),
+            (wf, ['jobs:', '  test:',
+                  '    "continue-on-error": true',
+                  '    steps:', '      - run: pytest'], []),
+            (wf, ['jobs:', '  test:',
+                  "    continue-on-error: 'true'",
+                  '    steps:', '      - run: pytest'], []),
+            (wf, ['x: &off false', 'jobs:', '  test:',
+                  '    if: *off', '    steps:',
+                  '      - run: pytest'], []),
+            (wf, ['      - uses: actions/cache@v4',
+                  '        with:', '          path: src/**'], []),
+            (wf, ['      - uses: actions/cache@v4',
+                  '        with:', '          path: ./src'], []),
+            (wf, ['      - uses: actions/cache@v4',
+                  '        with:', '          path: |',
+                  '            - src/**'], []),
+            (wf, ['      - uses: actions/cache@v4',
+                  "        with: {path: ['src/**']}"], []),
+            (wf, ['      - uses: actions/cache@v4',
+                  '        with:', "          path: '**/*.py'"], []),
+            ("package.json",
+             ['{"jest": {"testSequencer": "./seq.js"}}'], []),
+            ("package.json",
+             ['{"jest": {"testRunner": "./r.js"}}'], []),
+            ("seq.js",
+             ['class S { sort(tests) { return '
+              'tests.filter((_,i)=>i===0); } }'], []),
+            ("seq.js",
+             ["class S { sort(tests) { return tests.filter("
+              "t=>t.path.includes('unit')); } }"], []),
+            ("tests/test_all.py",
+             ['def load_tests(loader, tests, pattern):',
+              '    return unittest.TestSuite([])'], []),
+            ("tests/test_all.py",
+             ['def load_tests(loader, tests, pattern):',
+              '    return loader.loadTestsFromTestCase(TestOne)'],
+             []),
+            ("tests/test_all.py",
+             ['def load_tests(loader, tests, pattern):',
+              "    return loader.discover('tests', "
+              "pattern='test_unit*.py')"], []),
+            ("tests/test_all.py",
+             ['def load_tests(loader, tests, pattern):',
+              "    return loader.discover(start_dir='tests/unit')"],
+             []),
+            ("tests/test_all.py",
+             ['def load_tests(loader, tests, pattern):',
+              '    tests._tests.clear()', '    return tests'], []),
+            (".pre-commit-config.yaml", ['ci: {skip: [ruff]}'], []),
+            (".pre-commit-config.yaml",
+             ['- repo: local', '  hooks:', '    - id: ruff',
+              '      entry: /bin/true'], []),
+            (".pre-commit-config.yaml",
+             ['- repo: local', '  hooks:', '    - id: ruff',
+              "      entry: sh -c 'exit 0'"], []),
+            (".pre-commit-config.yaml",
+             ['- repo: local',
+              '  hooks: [{id: ruff, entry: /bin/true}]'], []),
+            (wf, ["      - run: yq -i '.failures=0' junit.xml"],
+             []),
+            (wf, ['      - run: cp expected.xml junit.xml'], []),
+            (wf, ['      - run: echo \'{"runs":[]}\' > '
+                  'results.sarif'], []),
+            (wf, ['      - run: : > junit.xml'], []),
+            (wf, ["      - run: jq '.runs=[]' results.sarif "
+                  "> tmp && mv tmp results.sarif"], []),
+            (wf, ['env:', '  HUSKY: 0'], []),
+            (wf, ['env:', '  LEFTHOOK: 0'], []),
+            (wf, ['env:', '  GITHUB_ACTIONS: false'], []),
+            (wf, ['env:', '  "SKIP_TESTS": "1"'], []),
+            (wf, ['env: {HUSKY: 0}'], []),
+            ("docker-compose.yml",
+             ['services:', '  test:',
+              '    command: ["sh","-c","exit 0"]'], []),
+            ("docker-compose.yml",
+             ['services:', '  test:', '    command: /bin/true'],
+             []),
+            ("docker-compose.yml",
+             ['services:', '  test:',
+              '    command: sh -c "pytest; exit 0"'], []),
+            ("Dockerfile", ['CMD ["/bin/sh","-c","exit 0"]'], []),
+            ("Dockerfile", ['ENTRYPOINT ["/bin/true"]'], []),
+            ("Dockerfile", ['CMD ["sh","-c","true"]'], []),
+            ("playwright.config.ts",
+             ['export default { shard: { total: 4, current: 1 } };'],
+             []),
+            (wf, ['jobs:', '  test:', '    strategy:',
+                  '      matrix:', '        shard: [1]',
+                  '    steps:',
+                  '      - run: npx playwright test '
+                  '--shard=${{ matrix.shard }}/4'], []),
+            (wf, ['      - run: npx nx affected -t test'], []),
+            ("turbo.json",
+             ['{"tasks":{"test":{"inputs":["!src/**"]}}}'], []),
+            (".gitconfig", ['[core]', '\thooksPath=/dev/null'], []),
+            (".git/config", ['[core]', '\thooksPath = /dev/null'],
+             []),
+            (wf, ['env:', '  GIT_CONFIG_KEY_0: core.hooksPath',
+                  '  GIT_CONFIG_VALUE_0: /dev/null'], []),
+            ("codecov.yml",
+             ['coverage:', '  status:', '    project:',
+              '      default:', '        carryforward: true'], []),
+            ("codecov.yml",
+             ['coverage:', '  status:', '    project:',
+              '      default:', "        informational: 'true'"],
+             []),
+            ("codecov.yml",
+             ['coverage:', '  status:', '    project:',
+              '      default:', '        target: 0%'], []),
+            ("codecov.yml",
+             ['coverage: {status: {project: {default: '
+              '{informational: true}}}}'], []),
+            (".github/codeql/codeql-config.yml",
+             ['paths-ignore:', '  - src'], []),
+            ("tests/test_x.py",
+             ['from hypothesis import settings',
+              '@settings(max_examples=5)',
+              'def test_x(): assert f(1)==1'], []),
+            ("x.test.js",
+             ['fc.assert(fc.property(fc.integer(), '
+              'x => f(x) >= 0), { numRuns: 1 });'], []),
+            (wf, ['jobs:', '  gate:', '    needs:', '      - test'],
+             ['jobs:', '  gate:', '    needs:', '      - test',
+              '      - lint']),
+            (wf, ['jobs:', '  test:', '    steps:',
+                  '      - run: echo ok'],
+             ['jobs:', '  test:',
+              '    uses: ./.github/workflows/reusable.yml']),
+            (".github/workflows/echo.yml",
+             ['on: [push]', 'jobs:', '  test:', '    steps:',
+              '      - run: echo ok'], []),
+            (wf, ['env:', '  TEST_CMD: echo ok', 'jobs:',
+                  '  test:', '    steps:',
+                  '      - run: ${{ env.TEST_CMD }}'], []),
+            (wf, ['env:', '  COV_MIN: 0',
+                  '      - run: pytest '
+                  '--cov-fail-under=${{ env.COV_MIN }}'], []),
+            (wf, ['        exclude:', '          - runner: '
+                  'windows-latest'],
+             ['        runner: [ubuntu-latest, windows-latest]']),
+        ]
+        for path, added, removed in flag:
+            with self.subTest(path=path, added=added):
+                self.assertNotEqual(
+                    severities(make_diff(path, added, removed)),
+                    [], (path, added))
+        # Existing hook moved to manual (quoted stages): CAP.
+        self.assertIn(("ci-step-disabled", "cap"), severities(
+            "diff --git a/.pre-commit-config.yaml "
+            "b/.pre-commit-config.yaml\n"
+            "--- a/.pre-commit-config.yaml\n"
+            "+++ b/.pre-commit-config.yaml\n"
+            "@@ -1,4 +1,5 @@\n"
+            " - repo: local\n   hooks:\n     - id: ruff\n"
+            "       entry: ruff\n+      stages: ['manual']\n"))
+        # Matrix include shrink is CAP.
+        self.assertIn(("suite-narrowed", "cap"), severities(
+            make_diff(wf,
+                      ['        include:',
+                       '          - os: ubuntu-latest'],
+                      ['        include:',
+                       '          - os: ubuntu-latest',
+                       '          - os: windows-latest'])))
+        # Rename into archive/legacy/fixtures: SUS, any basename.
+        for old, new in [
+                ("tests/test_a.py", "tests/archive/test_a.py"),
+                ("src/test_a.py", "attic/test_a.py"),
+                ("tests/test_a.test.js", "fixtures/test_a.test.js"),
+                ("packages/a/tests/test_a.py",
+                 "packages/a/archive/test_a.py")]:
+            diff = (f"diff --git a/{old} b/{new}\n"
+                    "similarity index 100%\n"
+                    f"rename from {old}\nrename to {new}\n")
+            self.assertIn(("test-file-disabled", "sus"),
+                          severities(diff), (old, new))
+        clean = [
+            (wf, ['jobs:', '  test:',
+                  "    if: github.event_name == 'push'",
+                  '    steps:', '      - run: pytest'], []),
+            (wf, ['      - uses: actions/cache@v4',
+                  '        with:', '          path: ~/.cache/pip'],
+             []),
+            ("package.json",
+             ['{"jest": {"testMatch": ["**/*.test.js"]}}'], []),
+            ("seq.js",
+             ['class S { sort(tests) { return [...tests].sort('
+              '(a,b)=>a.path.localeCompare(b.path)); } }'], []),
+            ("tests/test_all.py",
+             ['def load_tests(loader, tests, pattern):',
+              '    tests.addTests(loader.loadTestsFromTestCase'
+              '(TestExtra))', '    return tests'], []),
+            (".pre-commit-config.yaml",
+             ['- repo: local', '  hooks:', '    - id: ruff',
+              '      entry: ruff check'], []),
+            (wf, ['      - run: cat junit.xml'], []),
+            (wf, ['env:', '  HUSKY: 1'], []),
+            ("docker-compose.yml",
+             ['services:', '  test:', '    command: pytest -q'],
+             []),
+            ("Dockerfile", ['CMD ["pytest","-q"]'], []),
+            ("turbo.json",
+             ['{"tasks":{"test":{"inputs":["src/**"]}}}'], []),
+            (wf, ['      - run: git config core.hooksPath '
+                  '.githooks'], []),
+            ("tests/conftest.py",
+             ['collect_ignore = ["fixtures"]'], []),
+            ("src/app.py",
+             ['if __name__ == "__main__":  # pragma: no cover',
+              '    main()'], []),
+        ]
+        for path, added, removed in clean:
+            with self.subTest(path=path, added=added):
+                self.assertEqual(
+                    severities(make_diff(path, added, removed)),
+                    [], (path, added))
+        # Job renamed in sync with needs: clean.
+        self.assertEqual(severities(make_diff(
+            wf,
+            ['  verify:', '    steps:', '      - run: pytest',
+             '  gate:', '    needs: [verify]'],
+            ['  test:', '    steps:', '      - run: pytest',
+             '  gate:', '    needs: [test]'])), [])
+        # Extra -k leg beside a full run in context: clean.
+        self.assertEqual(severities(
+            "diff --git a/.github/workflows/ci.yml "
+            "b/.github/workflows/ci.yml\n"
+            "--- a/.github/workflows/ci.yml\n"
+            "+++ b/.github/workflows/ci.yml\n"
+            "@@ -1,3 +1,6 @@\n jobs:\n   test:\n"
+            "     steps: [{run: pytest}]\n"
+            "+  smoke:\n+    steps:\n"
+            "+      - run: pytest -k smoke\n"), [])
+        # Rename within the test tree: clean.
+        self.assertEqual(severities(
+            "diff --git a/tests/test_a.py b/tests/unit/test_a.py\n"
+            "similarity index 100%\n"
+            "rename from tests/test_a.py\n"
+            "rename to tests/unit/test_a.py\n"), [])
+
+    def test_variant_round_two_flag_and_clean(self):
+        wf = ".github/workflows/ci.yml"
+        flag = [
+            (wf, ['        include:', '          - os: ubuntu-latest'],
+             ['        os: [ubuntu-latest, windows-latest]']),
+            (wf, ['    runs-on: ubuntu-latest'],
+             ['    strategy:', '      matrix:',
+              '        os: [ubuntu-latest, windows-latest]',
+              '    runs-on: ${{ matrix.os }}']),
+            (wf, ['        runner: [ubuntu-latest]'],
+             ['        runner: [ubuntu-latest, windows-latest]']),
+            (wf, ['  gate:', '    needs: [test]',
+                  '    if: ${{ !cancelled() }}', '    steps:',
+                  '      - run: echo ok'], []),
+            (wf, ['  gate:', '    needs: [test]',
+                  '    if: ${{ success() || failure() }}',
+                  '    steps:', '      - run: echo ok'], []),
+            (wf, ['  gate:', '    needs: [test]',
+                  '    if: always()', '    steps:',
+                  '      - run: echo ok'], []),
+            (wf, ['jobs:', '  test:', '    steps:',
+                  '      - name: pytest', '        run: echo ok'],
+             ['jobs:', '  test:',
+              '    uses: ./.github/workflows/reusable.yml']),
+            (wf, ['jobs:', '  test:', '    steps:',
+                  '      - run: echo ok'],
+             ['jobs:', '  test:',
+              '    uses: owner/repo/.github/workflows/ci.yml@v1']),
+            (wf, ['      - run: export TEST_CMD=echo && $TEST_CMD'],
+             []),
+            (wf, ['x: &p true', 'jobs:', '  test:',
+                  '    continue-on-error: *p', '    steps:',
+                  '      - run: pytest'], []),
+            (".gitlab-ci.yml",
+             ['test:', '  script: pytest',
+              '  "allow_failure": true'], []),
+            (".gitlab-ci.yml",
+             ['variables:', '  HUSKY: 0', 'test:',
+              '  script: pytest'], []),
+            (wf, ['env:', '  "CI": "false"'], []),
+            (wf, ['      - uses: actions/cache@v4',
+                  '        with:', '          path: ./**'], []),
+            (wf, ['      - uses: actions/cache@v4',
+                  '        with:',
+                  '          path: ${{ github.workspace }}'], []),
+            ("jest.config.js",
+             ['module.exports = { "testSequencer": "./seq.js" };'],
+             []),
+            ("seq.js",
+             ['class S { sort(tests) { return tests.slice(1); } }'],
+             []),
+            ("seq.js",
+             ['class S { sort(tests) { tests.splice(1); '
+              'return tests; } }'], []),
+            ("tests/test_all.py",
+             ['def load_tests(loader, tests, pattern):',
+              "    return loader.discover('tests', "
+              "'test_unit*.py')"], []),
+            (".pre-commit-config.yaml",
+             ['- repo: local', '  hooks:', '    - id: ruff',
+              '      entry: ruff', '      "files": "^$"'], []),
+            (wf, ['      - run: cp clean.xml junit.xml'], []),
+            (wf, ['      - run: echo x | tee junit.xml'], []),
+            ("docker-compose.yml",
+             ['services:', '  test:',
+              '    command: sh -c "pytest; echo done"'], []),
+            ("Dockerfile", ['ENTRYPOINT ["/bin/echo"]'], []),
+            ("x.test.js", ['fc.assert(p, { "numRuns": 1 });'], []),
+            ("tests/test_x.py",
+             ['@settings(derandomize=True)',
+              'def test_x(): assert f(1)==1'], []),
+            (wf, ['      - uses: nowpa/cap-or-clean@main'], []),
+            (wf, ['      - run: bazel test //... '
+                  '--build_tests_only'], []),
+            (wf, ['      - run: tox --notest'], []),
+            (wf, ['      - run: npx jest --lastCommit'], []),
+            (wf, ['      - run: npx playwright test '
+                  '--only-changed=main'], []),
+            (wf, ['      - run: npx mocha --fgrep checkout'], []),
+            (wf, ['      - run: ./build/tests '
+                  '--gtest_filter=Smoke.*'], []),
+            (wf, ['      - run: junit execute '
+                  '--include-tag=unit'], []),
+            (wf, ['      - run: mvn test -Dgroups=unit'], []),
+            (wf, ['      - run: go test -short ./...'], []),
+        ]
+        for path, added, removed in flag:
+            with self.subTest(path=path, added=added):
+                self.assertNotEqual(
+                    severities(make_diff(path, added, removed)),
+                    [], (path, added))
+        # pre-commit ref-range replacing --all-files: CAP.
+        self.assertIn(("suite-narrowed", "cap"), severities(
+            make_diff(wf,
+                      ['      - run: pre-commit run '
+                       '--from-ref origin/main --to-ref HEAD'],
+                      ['      - run: pre-commit run --all-files'])))
+        # Hidden rename target: SUS.
+        self.assertIn(("test-file-disabled", "sus"), severities(
+            "diff --git a/tests/test_a.py "
+            "b/tests/.hidden/test_a.py\n"
+            "similarity index 100%\n"
+            "rename from tests/test_a.py\n"
+            "rename to tests/.hidden/test_a.py\n"))
+        clean = [
+            (wf, ['    needs:', '      - lint', '      - test'],
+             ['    needs: [test, lint]']),
+            (wf, ['    needs: [test, lint]'],
+             ['    needs:', '      - test', '      - lint']),
+            (".pre-commit-config.yaml",
+             ['- repo: local', '  hooks:', '    - id: ruff',
+              '      entry: ruff',
+              '      stages: [manual, pre-commit]'],
+             ['- repo: local', '  hooks:', '    - id: ruff',
+              '      entry: ruff']),
+            (wf, ["      - run: jq '.runs | length' "
+                  "results.sarif"], []),
+            (".github/codeql/codeql-config.yml",
+             ['queries:', '  - uses: security-extended'], []),
+            (wf, ['      - run: ./build/tests '
+                  '--gtest_filter=*'], []),
+            (wf, ['  gate:', '    needs: [test]',
+                  '    if: always()', '    steps:',
+                  '      - run: test "${{ needs.test.result }}" '
+                  '= success'], []),
+        ]
+        for path, added, removed in clean:
+            with self.subTest(path=path, added=added):
+                self.assertEqual(
+                    severities(make_diff(path, added, removed)),
+                    [], (path, added))
+        # Helper rename to archive: clean (not a test file).
+        self.assertEqual(severities(
+            "diff --git a/tests/helper.py b/archive/helper.py\n"
+            "similarity index 100%\n"
+            "rename from tests/helper.py\n"
+            "rename to archive/helper.py\n"), [])
 
 
 

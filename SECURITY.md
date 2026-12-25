@@ -39,6 +39,11 @@ reporting: the **Security** tab of this repository, then
 details. If that option is unavailable, open a public issue that
 only asks for a private channel, without any details of the flaw.
 
+The in-repo `.well-known/security.txt` is an archival copy
+only — GitHub does not serve it from the repository, so it is
+not a live security.txt. The effective reporting paths are
+private vulnerability reporting (above) and this file.
+
 Include the smallest diff or invocation that reproduces the
 problem and what you expected instead. You will get an
 acknowledgement and a fix or an explanation; there is no bounty

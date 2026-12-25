@@ -29,7 +29,9 @@ vocabulary; most rule tests are a clean list and a caps list of
 
 Keep the rule table in `README.md` in sync — a test checks it
 against the rule ids in the code. Note the change under
-`## Unreleased` in `CHANGELOG.md`.
+`## vX.Y.Z — Unreleased` section in `CHANGELOG.md` (the
+section heading carries the version; there is no separate
+bare `## Unreleased` heading).
 
 `skills/cap-or-clean/caporclean.py` is a byte-for-byte copy of
 `caporclean.py` so the skill folder is self-contained; copy the
@@ -51,10 +53,15 @@ tool asks of everyone else, too.
 
 ## Maintainer releases
 
-Bump `VERSION` in `caporclean.py` and the bundled skill copy, move
-the `## Unreleased` notes in `CHANGELOG.md` under the new version,
+Bump `VERSION` in `caporclean.py` and the bundled skill copy, date
+the `## vX.Y.Z — Unreleased` section in `CHANGELOG.md`,
 update the README version pins, run the full test suite, then push
-a matching `vX.Y.Z` tag. The release workflow re-runs the tests and
+a matching `vX.Y.Z` tag. The README/SKILL pins name the new
+version, so they are dead links until the tag exists: the
+ahead-of-origin commits carrying the new pin must never be
+pushed on their own — push and tag land in the same window,
+on the coordinator-assigned date, so no public tree ever
+points at a nonexistent tag. The release workflow re-runs the tests and
 demo, verifies that the tag, `--version`, and changelog section
 agree, packages the zip and its SHA-256 checksum, attests the zip's
 build provenance, and creates the GitHub release. Do not create the
@@ -76,17 +83,27 @@ the MIT License, the same license as this project
    one release (a commit cannot contain its own SHA): keep the
    previous release's SHA/version in the bump commit, then land
    a follow-up commit after tagging that updates it.
-3. Full test suite, demo diff verdicts CAP (exit 1), fresh-clone
+3. Action pins move together: Dependabot PRs have not covered
+   `.github/workflows/smoke.yml`, so bump its checkout/
+   setup-python SHAs by hand to match ci.yml whenever a
+   Dependabot major lands; do not merge Dependabot majors
+   into a tree that is ahead for an unreleased pin.
+4. Full test suite, demo diff verdicts CAP (exit 1), fresh-clone
    install following only the README.
-4. `CHANGELOG.md` Unreleased must be empty at tag time (the
+5. The `## vX.Y.Z — Unreleased` CHANGELOG section must be
+   dated and no Unreleased heading may remain at tag time (the
    release workflow enforces this and exactly one version
    section); a minor bump is required when new CAP spellings
    make previously-clean diffs flag. Re-running the release
    workflow repairs assets/notes (`upload --clobber` + edit),
    it does not skip.
-5. Tag only on the coordinator-assigned release date (one
-   project per day); after the Release workflow runs, verify
-   the zip, its `.sha256`, and the build-provenance attestation,
+6. Tag only on the coordinator-assigned release date (one
+   project per day), in the same push window as the pinned
+   tree (never push the ahead tree early — the pin would be a
+   dead link); date the CHANGELOG section that day. After
+   the Release workflow runs, verify
+   the zip, its `.sha256`, and the build-provenance attestation;
+   add `date-released` to CITATION.cff on the tag date,
    then fresh-clone the public tag and re-run the demo.
 
 ## Standing-rule applicability (156 rules, 2026-12-25)
@@ -166,7 +183,8 @@ or enterprise use appears.
 Queue record (2026-12-25, 24-item implementation queue):
 SARIF, exemptions, opt-in PR comment, and the regression
 corpus (benchmarks/; not a measured false-positive rate)
-are implemented for v0.4.0 (unreleased; queue date pending); 繁中 README, social-preview
+are implemented for v0.4.0 (unreleased; release date is
+coordinator-assigned, one project per day); 繁中 README, social-preview
 asset, demo GIF, security.txt, accessibility statement, and
 the promotion baseline are in-repo (docs/). PyPI/uvx,
 Homebrew/Docker, MCP, and VS Code are prepared as packaging

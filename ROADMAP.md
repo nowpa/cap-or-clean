@@ -1,13 +1,14 @@
 # Roadmap
 
-Implemented for v0.4.0 (unreleased, queue date pending):
+Implemented for v0.4.0 (unreleased; release date
+coordinator-assigned, one project per day):
 SARIF output, reviewed time-boxed exemptions, opt-in PR
 comment, regression corpus in benchmarks/ (honest/cheat
 cases; not a measured false-positive rate).
 
-Prepared, not published (need account/commercial decisions):
-PyPI/uvx packaging, Homebrew formula, Docker image, MCP server,
-VS Code extension. The single-file, zero-dependency design is
+Packaging notes prepared, nothing published (need
+account/commercial decisions before any of these exist):
+PyPI/uvx, Homebrew, Docker, MCP server, VS Code extension. The single-file, zero-dependency design is
 the constraint each must preserve.
 
 Waiting for users: Discussions, a docs site, Sponsor/FUNDING,

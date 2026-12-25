@@ -13,9 +13,11 @@ corpus = json.loads(
     .read_text(encoding="utf-8"))
 failed = 0
 for case in corpus["cases"]:
-    got = caporclean.verdict(
-        caporclean.audit(caporclean.parse_diff(case["diff"])))
-    ok = got == case["expect"]
+    findings = caporclean.audit(caporclean.parse_diff(case["diff"]))
+    got = caporclean.verdict(findings)
+    ok = got == case["expect"] and (
+        "expect_rule" not in case
+        or case["expect_rule"] in [f.rule for f in findings])
     failed += not ok
     print(f"{'ok  ' if ok else 'FAIL'} {case['name']}: "
           f"expected {case['expect']}, got {got}")

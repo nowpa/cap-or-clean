@@ -2,6 +2,37 @@
 
 ## v0.4.0 — Unreleased
 
+- **Spelling variants (A/B/C audit rounds)** — quoted/flow/
+  commented/anchored YAML gates, cache paths over the tree in
+  list/flow form, quoted jest sequencer/runner keys and
+  filtering sequencers, `load_tests` empty/subset/discover
+  narrowing, pre-commit manual/skip/no-op-entry respellings,
+  report forgery (yq/jq/python -c/cp/echo/truncate), unquoted
+  and flow env disables, compose/Dockerfile no-op and
+  exit-masking commands, Playwright shard objects and
+  single-leg matrix shards, `nx affected`, negation-only turbo
+  inputs, hooksPath equals-form/.git/config/GIT_CONFIG pair,
+  codecov carryforward/informational/fresh-0%, CodeQL config
+  path narrowing, fresh tiny hypothesis/fast-check knobs,
+  block `needs:` shrink, matrix include shrink upgraded to
+  CAP, reusable-caller-to-echo, echo-only gate workflows,
+  env-variable command/coverage laundering, and archive/
+  legacy/fixtures renames. False positives fixed: `.githooks`,
+  benign `collect_ignore`, job/needs rename sync, extra `-k`
+  leg beside a full run, `__main__` pragma. Benchmark corpus
+  grown to 26 cases with SUS and per-rule assertions.
+  Second round: matrix axis/include-only/strategy/runs-on
+  shrink, gate bypass (`!cancelled()`, `success()||failure()`,
+  `always()` without reading `needs.*.result`), remote/local
+  reusable removal, hidden-directory renames and delete+add
+  laundering, anchor/GitLab-quoted gates, cache glob/workspace
+  paths, sequencer slice/splice/pop, report forgery via
+  tee/statuses/scripts, and runner narrowing (bazel
+  --build_tests_only, tox --notest, jest --lastCommit,
+  playwright --only-changed, mocha --fgrep, gtest_filter,
+  junit tags, mvn -Dgroups). Semantic reformats
+  (needs/include flow/block/quoted, same set) stay clean.
+
 - **Quarantine splits, fixture answer keys, cache/report
   forgery (A/B audit rounds)** — a `-m 'not X'` main job plus
   a dedicated `-m X` job (or `--ignore` plus a positional
@@ -133,7 +164,9 @@
   version and points at the matching tag, not floating `main`.
 - Documentation: the 22-rule spelling catalogue collapses
   behind a details toggle, known limitations name the missing
-  SARIF/config/exemptions and unpublished false-positive rate,
+  SARIF/config/exemptions (all implemented in v0.4.0; this
+  entry records the v0.3.x state) and unpublished
+  false-positive rate,
   the Greenwash comparison carries its owner/repo qualifier
   (EggsInAJar/greenwash-action), the full-SHA pin example tracks
   the latest release, and blank issues are disabled in favour
@@ -146,9 +179,9 @@
   locale-dependent test encoding and an `action.yml` description
   that strict YAML parsers (including Dependabot) rejected; both
   are fixed.
-- Repository infrastructure: code of conduct and support guide;
-  CI now runs once per pull request instead of duplicating push and
-  pull-request runs, with job timeouts and checkout credentials not
+  Code of conduct and support guide added; CI runs once per
+  pull request instead of duplicating push and pull-request
+  runs, with job timeouts and checkout credentials not
   persisted; Dependabot groups minor/patch action updates.
 
 ## v0.3.1 — 2026-12-25

@@ -247,7 +247,25 @@ perl/jq/gh-api/base64 report forgery, literal shards,
 release-tag-only or non-PR jobs, `SKIP_TESTS`-style env
 constants in source, `HUSKY: '0'`, `PYTHONWARNINGS=ignore`,
 hypothesis collapsed to one example, and global
-`freeze_time` in conftest. A quarantine split (`-m 'not X'`
+`freeze_time` in conftest. Respellings count too: quoted YAML
+keys/values, flow mappings, trailing comments and anchors
+(`"if": false`, `env: {HUSKY: 0}`, `ci: {skip: [ruff]}`),
+equals-form git config, fresh no-baseline configs (codecov
+`target: 0%`, hypothesis `max_examples=5`), container/compose
+no-op commands, report forgery via `yq`/`jq`/`cp`/truncate,
+`nx affected`, single-leg matrix shards, block-style
+`needs:`/matrix-include shrink, a reusable-workflow caller
+swapped for `echo`, an echo-only gate-named workflow, check
+commands laundered through env variables, and tests renamed
+into `archive/`/`legacy/`/`fixtures/` trees. Honest twins stay
+clean: `.githooks`, `collect_ignore` of fixture dirs, a job
+renamed in sync with `needs:`, an extra `-k` leg beside the
+full run, and `load_tests` that only adds cases. Severity
+calibration: a `needs:` shrink is SUS (the gate may be
+intentionally re-scoped), a matrix include/axis shrink is
+CAP (legs silently stop running), and a gate job that runs
+`always()` without reading `needs.*.result` is CAP while the
+honest result-checking form stays clean. A quarantine split (`-m 'not X'`
 plus a dedicated `-m X` job) stays clean; a missing or
 non-blocking complement flags.
 
@@ -393,12 +411,12 @@ that part is table stakes, not a differentiator.
 
 | | CapOrClean | Greenwash (EggsInAJar/greenwash-action) | checkwash (taipei49314/checkwash) |
 |---|---|---|---|
-| Run it | One Python 3.9+ file, nothing to install; Action, pre-commit hook, or copy-in agent skill | `npx greenwash`, GitHub Action, or paste a public PR URL into its web scanner | Python 3.11+ via pipx or a single-file `.pyz`; GitHub Action, pre-commit hook; also checks Go |
+| Run it | One Python 3.9+ file, nothing to install; Action, pre-commit hook, or copy-in agent skill | `npx greenwash`, GitHub Action, or paste a public PR URL into its web scanner | Python 3.11+ via pipx or a single-file `.pyz`; GitHub Action, pre-commit hook; JS/TS and Go (`go test`) checks in the live v0.15.0 (2026-12-06) |
 | On a PR | Line annotations plus job-log / step-summary report; posts no comment by default (opt-in `comment: true`), so the default mode never asks for `pull-requests: write` | One updating PR comment plus annotations, a 0–100 integrity score, severity threshold (`fail-on`) | Required status check, `doctor` to verify the workflow wiring, SARIF output |
-| Breadth | 22 rules; skip spellings across many languages (incl. Swift, Elixir, Scala, C++, Dart, Haskell) and non-blocking spellings named for GitHub, GitLab, Azure, CircleCI, Bitbucket, Travis, Drone, Buildkite, Jenkins, AppVeyor, Gitea/Forgejo, SourceHut, Cloud Build and pre-commit | 23 rules; test syntax for JS/TS, Python, Go, Rust, Java, Kotlin, Ruby, C# and PHP; CI config for GitHub, GitLab, CircleCI, Azure, Jenkins, Buildkite, Travis and Bitbucket | Python-first depth (assertion-strength ranking, tolerance loosening), bounded JS/TS patterns by its own account |
+| Breadth | 22 rules; skip spellings across many languages (incl. Swift, Elixir, Scala, C++, Dart, Haskell) and non-blocking spellings named for GitHub, GitLab, Azure, CircleCI, Bitbucket, Travis, Drone, Buildkite, Jenkins, AppVeyor, Gitea/Forgejo, SourceHut, Cloud Build and pre-commit | 23 rules; test syntax for JS/TS, Python, Go, Rust, Java, Kotlin, Ruby, C# and PHP; CI config for GitHub, GitLab, CircleCI, Azure, Jenkins, Buildkite, Travis, Bitbucket, Drone and pre-commit | Python-first depth (assertion-strength ranking, tolerance loosening), bounded JS/TS patterns by its own account, Go test checks since v0.15.0 |
 | Agent-side | Self-contained skill folder any agent that can run Python can use on its own diff before claiming "tests pass" | — | Claude Code hooks: a PreToolUse prompt and a Stop hook, integrated specifically with Claude Code |
-| Tuning | `--strict`, SARIF output, reviewed time-boxed exemptions read only when explicitly passed (base-branch copy) | Ignore list | Reviewed, time-boxed exemptions read from the base side, so a PR cannot exempt itself |
-| Failure mode | Runs locally or in your CI; no service to be down, and a usage error is exit 2, never a pass | Action and CLI run in your CI / locally, so there is no external service to be down; the web scanner's and the not-yet-available GitHub App's failure behaviour was not checked | Not checked |
+| Tuning | `--strict`, SARIF output, reviewed time-boxed exemptions read only when explicitly passed (base-branch copy) | ignore-rules list | Reviewed, time-boxed exemptions read from the base side, so a PR cannot exempt itself |
+| Failure mode | Runs locally or in your CI; no service to be down, and a usage error is exit 2, never a pass | Action and CLI run in your CI / locally, so there is no external service to be down; the web scanner's failure behaviour was not checked | Not checked |
 | Evidence | New project; legitimate-case guidance in this README; no per-rule pages, no published false-positive rate yet | Rule pages explaining each pattern and when it is legitimate | Published corpora with measured false-positive / false-block rates |
 
 Pick Greenwash (EggsInAJar/greenwash-action) if you want the PR comment, the score and the
@@ -410,7 +428,7 @@ install and a default mode that never asks for write permission, coverage of CI 
 spellings beyond the GitHub/Python centre of gravity, or an agent
 skill that is not tied to one vendor's agent. Others in the same space, checked the same day and not
 compared column-by-column here: [foreman](https://github.com/PedValme/foreman)
-(31 stars; Hermes plugin + Action, multiple agent adapters) and
+(31 stars; Hermes plugin + Action; multiple agent adapters under construction, not yet released) and
 [agent-roast](https://github.com/Nari-Ab/agent-roast) (12 stars;
 agent stop-hooks for multiple agents, an MCP server, a published
 benchmark, and SARIF). Greenwash had 0 stars and checkwash 2
