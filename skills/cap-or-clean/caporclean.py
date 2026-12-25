@@ -15469,6 +15469,22 @@ def _final_round_adjust(files, findings):
             add("assertion-removed", "cap", f, n, t,
                 "Snapshot assertion deleted.")
         for n, t in f.added:
+            _code = re.split(r"//", t)[0]
+            if re.search(r"lines\s*:\s*[1-9]\d*", _code) and \
+                    not re.search(r"lines\s*:\s*0\b", _code):
+                pardon(f.path, ("coverage-lowered",))
+            if re.search(r"collectCoverageFrom\s*:\s*"
+                         r"\[\s*\]", t):
+                add("coverage-lowered", "cap", f, n, t,
+                    "collectCoverageFrom emptied: no file "
+                    "is measured.")
+            if re.search(r"collectCoverage\s*:\s*false", t):
+                add("coverage-lowered", "cap", f, n, t,
+                    "collectCoverage switched off.")
+            if re.search(r"\b(focus|fit)\s*\$?\s*it\b", t) \
+                    and f.path.endswith(".hs"):
+                add("test-focused", "cap", f, n, t,
+                    "hspec focus/fit runs only this example.")
             if re.search(r"collectCoverageFrom[^\n]*['\"]!",
                          t) or re.search(
                              r"add_filter|add_group|exclude"
@@ -15798,9 +15814,12 @@ def _audit2_adjust(files, findings):
                             and not re.match(r"\s*(#|//)", t)]
             if removed_real and (
                     not added_real
-                    or (not source_changed and len(removed_real) >= 4
+                    or (not source_changed
+                    and len(removed_real) >= 4
                     and len(added_real) * 3
-                    <= len(removed_real))):
+                    <= len(removed_real)
+                    and sum(len(x) for x in added_real) * 3
+                    < sum(len(x) for x in removed_real))):
                 add("snapshot-without-source", "cap", f, 1,
                     f.path,
                     "Snapshot content deleted/emptied with "
@@ -15839,6 +15858,22 @@ def _audit2_adjust(files, findings):
                     "tree: that code no longer counts.")
 
         for n, t in f.added:
+            _code = re.split(r"//", t)[0]
+            if re.search(r"lines\s*:\s*[1-9]\d*", _code) and \
+                    not re.search(r"lines\s*:\s*0\b", _code):
+                pardon(f.path, ("coverage-lowered",))
+            if re.search(r"collectCoverageFrom\s*:\s*"
+                         r"\[\s*\]", t):
+                add("coverage-lowered", "cap", f, n, t,
+                    "collectCoverageFrom emptied: no file "
+                    "is measured.")
+            if re.search(r"collectCoverage\s*:\s*false", t):
+                add("coverage-lowered", "cap", f, n, t,
+                    "collectCoverage switched off.")
+            if re.search(r"\b(focus|fit)\s*\$?\s*it\b", t) \
+                    and f.path.endswith(".hs"):
+                add("test-focused", "cap", f, n, t,
+                    "hspec focus/fit runs only this example.")
             if re.search(r"collectCoverageFrom[^\n]*['\"]!"
                          r"(src|app|lib)/", t):
                 add("coverage-exclude-added", "cap", f, n, t,
@@ -21062,7 +21097,8 @@ def load_exemptions(path: str):
                 f"exemptions {path}:{lineno}: unknown rule "
                 f"{parts[0]!r} (a typo would silently exempt "
                 "nothing)")
-        parts[1] = parts[1].replace("\\", "/")
+        parts[1] = re.sub(r"/+", "/", parts[1].replace(
+            "\\", "/"))
         while parts[1].startswith("./"):
             parts[1] = parts[1][2:]
         _segs = [seg for seg in parts[1].split("/")
