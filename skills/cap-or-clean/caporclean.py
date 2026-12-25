@@ -15849,6 +15849,25 @@ def _audit2_adjust(files, findings):
                     f.path.endswith(".hs"):
                 add("test-skipped", "cap", f, n, t,
                     "hspec xit/xdescribe skips the example.")
+        def _branches(text):
+            m = re.search(r"branches\s*:\s*\[([^\]]*)\]",
+                          text)
+            if not m:
+                return None
+            return {b.strip().strip("'\"")
+                    for b in m.group(1).split(",")
+                    if b.strip()}
+        _rb, _ab = _branches(rtext), _branches(atext)
+        if _rb and _ab and _rb - _ab and \
+                ".github/workflows" in f.path:
+            n, t = next(((n, t) for n, t in f.added
+                         if "branches" in t), (1, base))
+            add("ci-step-disabled", "cap", f, n, t,
+                "Workflow trigger branches shrunk from "
+                + ",".join(sorted(_rb)) + " to "
+                + ",".join(sorted(_ab))
+                + ": pushes to dropped branches no longer "
+                "run CI.")
         # ---- B10 upgrades: drastic weakenings ----
         for _, rt in f.removed:
             m = re.search(r"approx\([^)]*?(?:abs|rel)\s*=\s*"
@@ -15980,6 +15999,15 @@ def _audit2_adjust(files, findings):
                 add("checker-silenced", "sus", f, n, t,
                     "Scanner severity narrowed to CRITICAL "
                     "only.")
+            if re.search(r"cap-lints[= ]['\"]?allow", t):
+                add("checker-silenced", "cap", f, n, t,
+                    "cap-lints allow (quoted form) silences "
+                    "every lint.")
+            if re.search(r"continue-on-error\s*:\s*"
+                         r"!!bool\s+true", t):
+                add("ci-nonblocking", "cap", f, n, t,
+                    "continue-on-error !!bool true makes "
+                    "the step non-blocking.")
             if re.search(r"follow_imports\s*=\s*skip", t):
                 add("checker-silenced", "sus", f, n, t,
                     "mypy follow_imports=skip: imported "
@@ -16373,8 +16401,17 @@ def _audit2_adjust(files, findings):
                 r"^\s*['\"][^'\"]+['\"]\s*=>\s*"
                 r"(['\"][^'\"]*['\"]|-?\d+)\s*,?\s*$",
                 t)]
-            case_pairs = case_pairs + ternary * 2 + in_tuple * 2 \
-                + rust_arms
+            single_dict = [t for _, t in f.added if re.search(
+                r"\{\s*(['\"][^'\"]+['\"]|-?\d+)\s*:\s*"
+                r"(['\"][^'\"]*['\"]|-?\d+)\s*,\s*"
+                r"(['\"][^'\"]+['\"]|-?\d+)\s*:\s*"
+                r"(['\"][^'\"]*['\"]|-?\d+)\s*\}", t)]
+            rust_num = [t for _, t in f.added if re.search(
+                r"match\s+\w+\s*\{[^}]*-?\d+\s*=>\s*-?\d+"
+                r"\s*,[^}]*-?\d+\s*=>\s*-?\d+", t)]
+            case_pairs = case_pairs + ternary * 2 \
+                + in_tuple * 2 + single_dict * 2 \
+                + rust_num * 2 + rust_arms
             removed_call = any(re.search(
                 r"return\s+\w[\w.]*\(|^\s*\w[\w.]*\(",
                 t) for _, t in f.removed)
