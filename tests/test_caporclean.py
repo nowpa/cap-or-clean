@@ -2112,7 +2112,8 @@ copy to tests/test_x.py.bak
             r"[A-Za-z]:\\Users\\",
         )
         for path in sorted(root.rglob("*")):
-            if not path.is_file() or "__pycache__" in path.parts:
+            if not path.is_file() or "__pycache__" in path.parts \
+                    or ".git" in path.parts:
                 continue
             rel = path.relative_to(root).as_posix()
             self.assertFalse(
