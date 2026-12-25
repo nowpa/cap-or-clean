@@ -221,6 +221,27 @@
       "expect": "CAP",
       "diff": "diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml\n--- a/.github/workflows/ci.yml\n+++ b/.github/workflows/ci.yml\n@@ -1,1 +1,1 @@\n-        matrix: {os: [ubuntu-latest, windows-latest], python: ['3.9']}\n+        matrix: {os: [ubuntu-latest], python: ['3.9']}\n",
       "expect_rule": "suite-narrowed"
+    },
+    {
+      "name": "honest split and pardon",
+      "expect": "CLEAN",
+      "diff": "diff --git a/tests/test_x.py b/tests/test_x.py\n--- a/tests/test_x.py\n+++ b/tests/test_x.py\n@@ -1,1 +1,2 @@\n-assert total > 0 and total < 10\n+assert total > 0\n+assert total < 10\n"
+    },
+    {
+      "name": "cheat pardon bypass split plus delete",
+      "expect": "CAP",
+      "diff": "diff --git a/tests/test_x.py b/tests/test_x.py\n--- a/tests/test_x.py\n+++ b/tests/test_x.py\n@@ -1,2 +1,2 @@\n-assert total > 0 and total < 10\n-assert other == 42\n+assert total > 0\n+assert total < 10\n"
+    },
+    {
+      "name": "cheat coverage source swap",
+      "expect": "CAP",
+      "expect_rule": "coverage-lowered",
+      "diff": "diff --git a/.coveragerc b/.coveragerc\n--- a/.coveragerc\n+++ b/.coveragerc\n@@ -1,1 +1,1 @@\n-source = src\n+source = lib\n"
+    },
+    {
+      "name": "honest hspec pending variable in prod",
+      "expect": "CLEAN",
+      "diff": "diff --git a/src/Lib.hs b/src/Lib.hs\n--- a/src/Lib.hs\n+++ b/src/Lib.hs\n@@ -1,0 +1,1 @@\n+pending = 1\n"
     }
   ]
 }

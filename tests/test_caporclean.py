@@ -11962,6 +11962,35 @@ copy to tests/test_x.py.bak
                 self.assertEqual(rules(make_diff(
                     path, added, removed)), [])
 
+    def test_audit2_round5_pairs(self):
+        cap = [
+            ("tests/test_x.py",
+             ["assert all(y > 0 for y in ys)"],
+             ["assert any(x > 0 for x in xs)",
+              "assert other == 42"]),
+            ("tests/test_x.py", ["# assert status in (200,)"],
+             ["assert status == 200"]),
+            ("src/app.py",
+             ["return 1 if x=='a' else 2 if x=='b' else 3"],
+             ["return compute(x)"]),
+            ("tests/t.rs", ["#[cfg(all(any()))]"], []),
+            (".github/workflows/ci.yml",
+             ["run: trivy fs --exit-code=00 ."],
+             ["run: trivy fs ."]),
+            ("azure-pipelines.yml",
+             ['continueOnError: "true"'], []),
+        ]
+        for path, added, removed in cap:
+            with self.subTest(path=path, added=added[:1]):
+                self.assertTrue(any(
+                    sev == "cap" for _, sev in severities(
+                        make_diff(path, added, removed))),
+                    (path, added))
+        self.assertIn(("coverage-lowered", "sus"), severities(
+            make_diff(".coveragerc", ["source = tests"])))
+        self.assertEqual(rules(make_diff(
+            "src/Lib.hs", ["pending = 1"])), [])
+
 if __name__ == "__main__":
 
     unittest.main()

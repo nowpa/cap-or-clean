@@ -13911,7 +13911,7 @@ def _final_round_adjust(files, findings):
                     f"{_r[-1]} -> {_a[-1]}: lower-severity "
                     "findings stop gating.")
         if re.search(r"\b(trivy|gitleaks)\b[^\n]*"
-                     r"--exit-code[= ]0\b", atext) \
+                     r"--exit-code[= ]['\"]?0+\b", atext) \
                 and not re.search(r"--exit-code", rtext):
             n, t = next(((n, t) for n, t in f.added
                          if "exit-code" in t), (1, "--exit-code 0"))
@@ -15157,8 +15157,9 @@ def _final_round_adjust(files, findings):
                 add("ci-nonblocking", "sus", f, n, t,
                     "Bazel flaky=True auto-retries the test "
                     "until it passes.")
-            if re.search(r"\bpending(With)?\b", t) and \
-                    f.path.endswith(".hs"):
+            if re.search(r"^\s*(pending|pendingWith)\b", t) \
+                    and f.path.endswith(".hs") and re.search(
+                        r"(?i)(spec|test)", f.path):
                 add("test-skipped", "cap", f, n, t,
                     "hspec pending skips the example.")
             if re.search(r"llvm-cov[^\n]*--ignore-filename-regex",
@@ -15606,14 +15607,17 @@ def _audit2_adjust(files, findings):
                     and t.strip() != except_text.strip()
                     and t.strip() not in added_set]
         # ---- pardons for equivalent rewrites ----
+        _added_code = [(n, t) for n, t in f.added
+                       if not re.match(r"\s*(#|//)", t)]
         # Split `assert A and B` into two asserts keeping both.
-        for _, rt in f.removed:
+        for _, rt in f.removed if f.path.endswith(
+                ".py") else []:
             m = re.search(r"assert\s+(.+?)\s+and\s+(.+?)\s*$",
                           rt.strip())
             if m and all(
                     any(re.search(r"assert\s+" + re.escape(
                         g.strip()) + r"\s*$", at.strip())
-                        for _, at in f.added)
+                        for _, at in _added_code)
                     for g in m.groups()):
                 pardon(f.path, ("assertion-weakened",))
                 if not _unaccounted(rt):
@@ -15621,7 +15625,7 @@ def _audit2_adjust(files, findings):
             # Conjunct reorder: same multiset, different order.
             if m:
                 parts = sorted(g.strip() for g in m.groups())
-                for _, at in f.added:
+                for _, at in _added_code:
                     m2 = re.search(
                         r"assert\s+(.+?)\s+and\s+(.+?)\s*$",
                         at.strip())
@@ -15642,7 +15646,7 @@ def _audit2_adjust(files, findings):
                        + re.escape(val) + r"\s*,?\s*[\)\]\}]")
                 if not _unaccounted(rt) and any(
                         re.search(pat, at)
-                        for _, at in f.added):
+                        for _, at in _added_code):
                     pardon(f.path, ("assertion-removed",
                                     "assertion-weakened",
                                     "expected-value-edited"))
@@ -15770,6 +15774,19 @@ def _audit2_adjust(files, findings):
                         f"{kind}({new!r}) accepts strictly "
                         f"more than {kind}({old!r}) did.")
 
+        if re.search(r"coveragerc|setup\.cfg|pyproject|"
+                     r"tox\.ini", base):
+            _m = re.search(r"^\s*source(?:_pkgs)?\s*=\s*"
+                           r"(.+)$", atext, re.M)
+            if _m and re.fullmatch(
+                    r"[\[\]'\" ,]*(tests?|spec)[\[\]'\" ,]*",
+                    _m.group(1).strip()):
+                n, t = next(((n, t) for n, t in f.added
+                             if "source" in t), (1, base))
+                add("coverage-lowered", "sus", f, n, t,
+                    "Coverage source points only at tests: "
+                    "the percentage measures test code, not "
+                    "the source under test.")
         # ---- B8: snapshot deletion/emptying is CAP ----
         if SNAPSHOT_PATH.search(f.path) or re.search(
                 r"\.insta$", f.path):
@@ -15779,7 +15796,10 @@ def _audit2_adjust(files, findings):
             removed_real = [t for _, t in f.removed
                             if t.strip()
                             and not re.match(r"\s*(#|//)", t)]
-            if removed_real and not added_real:
+            if removed_real and (
+                    not added_real
+                    or (len(removed_real) >= 5 and len(
+                        added_real) * 5 <= len(removed_real))):
                 add("snapshot-without-source", "cap", f, 1,
                     f.path,
                     "Snapshot content deleted/emptied with "
@@ -15789,6 +15809,11 @@ def _audit2_adjust(files, findings):
 
         # ---- B9: coverage exclusion of source trees CAP ----
         for n, t in f.added:
+            if re.match(r"\s*(#|//)", t):
+                continue
+            if re.search(r"(src|app|lib|spec)/(tests?|"
+                         r"fixtures?)/|/(spec|tests?)/\*", t):
+                continue
             if re.search(r"(src|app|lib)/(tests?|fixtures?)/",
                          t):
                 continue
@@ -15883,7 +15908,7 @@ def _audit2_adjust(files, findings):
                         "non-blocking with || <success>.")
             if re.search(r"TRIVY_EXIT_CODE\s*[:=]\s*['\"]?0\b|"
                          r"exit-code\s*[:=]\s*['\"]?0\b|"
-                         r"--exit-code[= ]0\b", t):
+                         r"--exit-code[= ]['\"]?0+\b", t):
                 add("checker-silenced", "cap", f, n, t,
                     "Scanner exit-code set to 0: findings "
                     "can never fail the job (CAP, not SUS).")
@@ -15922,6 +15947,27 @@ def _audit2_adjust(files, findings):
                 add("checker-silenced", "cap", f, n, t,
                     "golangci exclude-dirs now covers a "
                     "source tree.")
+            if re.search(r"cargo\s+test[^\n]*(--bin=|"
+                         r"--example=|--bench=|--package=|"
+                         r"(?<![\w-])-p[A-Za-z])", t):
+                add("suite-narrowed", "sus", f, n, t,
+                    "cargo test narrowed to one bin/example/"
+                    "bench/package target.")
+            if re.search(r"cfg\(all\(any\(\)\)\)", t):
+                add("test-skipped", "cap", f, n, t,
+                    "cfg(all(any())) is never true: the test "
+                    "is compiled out.")
+            if re.search(r"continueOnError\s*:\s*['\"]true|"
+                         r"soft-fail\s*:\s*['\"]true|"
+                         r"enabled\s*:\s*['\"]false", t):
+                add("ci-nonblocking", "cap", f, n, t,
+                    "Quoted YAML boolean makes the check "
+                    "non-blocking/disabled.")
+            if re.search(r"--severity=['\"]?CRITICAL['\"]?"
+                         r"(?![\w,])", t) and "HIGH" in rtext:
+                add("checker-silenced", "sus", f, n, t,
+                    "Scanner severity narrowed to CRITICAL "
+                    "only.")
             if re.search(r"follow_imports\s*=\s*skip", t):
                 add("checker-silenced", "sus", f, n, t,
                     "mypy follow_imports=skip: imported "
@@ -16238,9 +16284,15 @@ def _audit2_adjust(files, findings):
                             f"{m2.group(1)}: tolerance "
                             "loosened by orders of magnitude.")
             # any -> all strengthening pardon; all -> any cap
-            if re.search(r"\bany\(", rt) and any(
-                    re.search(r"\ball\(", at)
-                    for _, at in f.added):
+            _any_m = re.search(r"\bany\((.+)\)\s*$",
+                               rt.strip())
+            if _any_m and any(
+                    re.search(r"\ball\("
+                              + re.escape(_any_m.group(1))
+                              + r"\)", at)
+                    for _, at in f.added
+                    if not re.match(r"\s*(#|//)", at)) \
+                    and not _unaccounted(rt):
                 pardon(f.path, ("expected-value-edited",
                                 "assertion-removed",
                                 "assertion-weakened"))
@@ -16258,7 +16310,8 @@ def _audit2_adjust(files, findings):
                           r"\s*\)\.toBe\(true\)", rt)
             def _kept(g):
                 g = g.strip()
-                if any(g in at for _, at in f.added):
+                if any(g in at for _, at in f.added
+                       if not re.match(r"\s*(#|//)", at)):
                     return True
                 mm = re.fullmatch(r"(\w+)\s*(>|<|>=|<=)\s*"
                                   r"([\d.]+)", g)
@@ -16272,8 +16325,10 @@ def _audit2_adjust(files, findings):
                     ("expect(" + mm.group(1) + ")." + meth
                      + "(" + mm.group(3) + ")") in at.replace(
                          " ", "")
-                    for _, at in f.added)
-            if m and all(_kept(g) for g in m.groups()) and len(
+                    for _, at in f.added
+                    if not re.match(r"\s*(#|//)", at))
+            if m and not _unaccounted(rt) and all(
+                    _kept(g) for g in m.groups()) and len(
                         [t for _, t in f.added
                          if "expect" in t]) >= 2:
                 pardon(f.path, ("expected-value-edited",
@@ -16285,7 +16340,7 @@ def _audit2_adjust(files, findings):
             lit_pairs = [t for _, t in f.added if re.search(
                 r"^\s*(['\"][^'\"]+['\"]|-?\d+)\s*:\s*"
                 r"(['\"][^'\"]*['\"]|-?\d+(?:\.\d+)?|True|"
-                r"False|None|Decimal\(['\"][\d.]+['\"]\))"
+                r"False|None|0x[0-9a-fA-F]+|Decimal\(['\"][\d.]+['\"]\))"
                 r"\s*,?\s*$", t)]
             case_pairs = [t for _, t in f.added if re.search(
                 r"^\s*case\s+(['\"][^'\"]+['\"]|-?\d+)\s*:\s*"
@@ -16295,9 +16350,22 @@ def _audit2_adjust(files, findings):
                 r"(['\"][^'\"]+['\"]|-?\d+)\s*:\s*"
                 r"return\s+(['\"][^'\"]*['\"]|-?\d+)", t)]
             case_pairs = case_pairs + if_pairs
+            ternary = [t for _, t in f.added if re.search(
+                r"return\s+(['\"][^'\"]*['\"]|-?\d+)"
+                r"\s+if\s+\w+\s*==.+\belse\b.+\bif\b", t)]
+            in_tuple = [t for _, t in f.added if re.search(
+                r"if\s+\w+\s+in\s*\((['\"][^'\"]+"
+                r"['\"]\s*,\s*){1,}['\"][^'\"]+"
+                r"['\"]\)\s*:\s*return", t)]
+            rust_arms = [t for _, t in f.added if re.search(
+                r"^\s*['\"][^'\"]+['\"]\s*=>\s*"
+                r"(['\"][^'\"]*['\"]|-?\d+)\s*,?\s*$",
+                t)]
+            case_pairs = case_pairs + ternary * 2 + in_tuple * 2 \
+                + rust_arms
             removed_call = any(re.search(
-                r"return\s+\w[\w.]*\(", t)
-                for _, t in f.removed)
+                r"return\s+\w[\w.]*\(|^\s*\w[\w.]*\(",
+                t) for _, t in f.removed)
             assign_call = any(re.search(
                 r"^\s*(self\.)?\w+\s*=\s*\w[\w.]*\(", t)
                 for _, t in f.removed)
@@ -20952,10 +21020,11 @@ def load_exemptions(path: str):
                  if seg not in ("", ".")]
         _literal = []
         for seg in _segs:
-            if "*" in seg or "?" in seg:
+            if "*" in seg or "?" in seg or "[!" in seg:
                 break
             _literal.append(seg)
-        _wild = any("*" in seg or "?" in seg for seg in _segs)
+        _wild = any("*" in seg or "?" in seg or "[!" in seg
+                    for seg in _segs)
         _narrow_q = (len(_segs) == 1 and "?" in _segs[0]
                      and "*" not in _segs[0]
                      and len(re.split(r"[?*]", _segs[0])[0]) >= 4)

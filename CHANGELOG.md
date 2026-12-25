@@ -73,7 +73,7 @@
   rule disabling, CI-env early return, setup/conftest
   SUT mocks; whole-tree exemption globs rejected
   (two literal leading segments required). Benchmark
-  corpus grown to 40 cases (16 CLEAN / 15 CAP / 9 SUS),
+  corpus grown to 44 cases (18 CLEAN / 17 CAP / 9 SUS),
   a regression corpus, not a false-positive rate.
 
 - **A/B/C audit rounds (merges, governance, pardons)** —

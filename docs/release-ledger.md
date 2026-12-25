@@ -6,8 +6,8 @@ Local `main` carries the unreleased v0.4.0 batch on top of
 before the designated day (one project per day,
 Asia/Taipei; queue collisions are the coordinator's
 ledger, not this file's). Skill copy byte-identical to
-`caporclean.py`, benchmark corpus 40/40 (16 CLEAN /
-15 CAP / 9 SUS; a regression corpus, not a measured
+`caporclean.py`, benchmark corpus 44/44 (18 CLEAN /
+17 CAP / 9 SUS; a regression corpus, not a measured
 false-positive rate), demo diff CAP, clean example CLEAN.
 
 Release sequence (one version in every document), in
@@ -187,7 +187,7 @@ ledger records disposition, not the rules themselves.
   and block-if gates, cargo alias semantics, matrix
   flow-map legs, Go wantErr/require.True, Cucumber
   rows/tags, coverage thresholds, whole-tree exemption
-  globs; benchmark 40/40. Zip allowlist exact-match
+  globs; benchmark 44/44. Zip allowlist exact-match
   with parent directory entries allowed, ROADMAP and
   demo.gif ship, this ledger does not. 156+24 items
   remain grouped above by disposition; no per-item

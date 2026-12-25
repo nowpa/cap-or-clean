@@ -342,7 +342,7 @@ earns a SUS so the change is reviewed. **PR comment** — the
 Action input `comment: true` posts/updates one marked PR
 comment; it is opt-in because it needs `pull-requests: write`,
 unlike the default zero-write mode. The regression corpus lives in `benchmarks/` (`python3
-benchmarks/run_benchmark.py`): 40 cases (16 CLEAN / 15 CAP / 9 SUS):
+benchmarks/run_benchmark.py`): 44 cases (18 CLEAN / 17 CAP / 9 SUS):
 honest refactors must stay CLEAN, cheats must verdict
 CAP, borderline conventions SUS. It is a regression corpus,
 not a measured false-positive rate -- no rate is published
@@ -440,8 +440,8 @@ of explanation is reviewable, and reviewers can wave it through.
   tuning knobs. Exemptions are only read when explicitly
   passed — pass the base-branch copy, or a PR could exempt
   itself.
-- The regression corpus (`benchmarks/`, 40 cases:
-16 CLEAN / 15 CAP / 9 SUS) is a small
+- The regression corpus (`benchmarks/`, 44 cases:
+18 CLEAN / 17 CAP / 9 SUS) is a small
   regression corpus, not a measured rate on real-world PRs;
   the legitimate-case guidance above is the calibration aid.
 - The default working-tree run reads untracked files up to a cap
@@ -463,7 +463,7 @@ that part is table stakes, not a differentiator.
 
 | | CapOrClean | Greenwash (EggsInAJar/greenwash-action) | checkwash (taipei49314/checkwash) |
 |---|---|---|---|
-| Run it | One Python 3.9+ file, nothing to install; Action, pre-commit hook, or copy-in agent skill | `npx greenwash`, GitHub Action, or paste a public PR URL into its web scanner | Python 3.11+ via pipx or a single-file `.pyz`; GitHub Action, pre-commit hook; GitHub release v0.15.0 (2026-12-06) and PyPI 0.15.0, checked 2026-12-26; note the upstream README examples still pin 0.14.0 and describe its Go checks as a development version, while the v0.15.0 release notes include Go tests — both statements are upstream's, and the contradiction is recorded rather than resolved here |
+| Run it | One Python 3.9+ file, nothing to install; Action, pre-commit hook, or copy-in agent skill | `npx greenwash`, GitHub Action, or paste a public PR URL into its web scanner | Python 3.11+ via pipx or a single-file `.pyz`; GitHub Action, pre-commit hook; GitHub Releases lists v0.15.0 as Latest (2026-12-06, release notes include Go tests) and PyPI has 0.15.0, checked 2026-12-26; upstream's own docs elsewhere still describe 0.15.0 as a candidate with 0.14.0 the verified install, its README examples pin 0.14.0, and Go is called a development version there — all of these are upstream statements, recorded here without resolving the contradiction or discounting the project |
 | On a PR | Line annotations plus job-log / step-summary report; posts no comment by default (opt-in `comment: true`), so the default mode never asks for `pull-requests: write` | One updating PR comment plus annotations, a 0–100 integrity score, severity threshold (`fail-on`) | Required status check, `doctor` to verify the workflow wiring, SARIF output |
 | Breadth | 22 rules; skip spellings across many languages (incl. Swift, Elixir, Scala, C++, Dart, Haskell) and non-blocking spellings named for GitHub, GitLab, Azure, CircleCI, Bitbucket, Travis, Drone, Buildkite, Jenkins, AppVeyor, Gitea/Forgejo, SourceHut, Cloud Build and pre-commit | 23 rules; test syntax for JS/TS, Python, Go, Rust, Java, Kotlin, Ruby, C# and PHP; CI config for GitHub, GitLab, CircleCI, Azure, Jenkins, Buildkite, Travis, Bitbucket, Drone and pre-commit | Python-first depth (assertion-strength ranking, tolerance loosening), bounded JS/TS patterns by its own account, Go tests in the v0.15.0 release notes (2026-12-06), though its README still calls Go a development version at 0.14.0 (checked 2026-12-26) |
 | Agent-side | Self-contained skill folder any agent that can run Python can use on its own diff before claiming "tests pass" | — | Claude Code hooks: a PreToolUse prompt and a Stop hook, integrated specifically with Claude Code |
