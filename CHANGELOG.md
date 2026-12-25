@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Repository infrastructure: Dependabot updates for GitHub Actions,
+  CODEOWNERS, dependency review on pull requests, full-SHA action
+  pinning, Ubuntu/Windows/macOS CI, and a tag-driven release
+  workflow that packages the zip, publishes its SHA-256 checksum,
+  and attests build provenance.
+
 ## v0.3.1 — 2026-12-25
 
 Patch release: false-positive fixes and self-protection, no new

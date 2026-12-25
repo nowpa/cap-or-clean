@@ -43,11 +43,22 @@ verdict you expected. The issue templates ask for exactly that.
 
 ## Pull requests
 
-CI runs the test suite on Python 3.9 and 3.12 and dogfoods
-CapOrClean on the PR diff itself. If your change intentionally
-trips a CAP (a genuinely intentional skip, say), explain why in
-the PR description — that is the workflow the tool asks of
-everyone else, too.
+CI runs the test suite on Ubuntu, Windows, and macOS with Python
+3.9 and 3.12 and dogfoods CapOrClean on the PR diff itself. If your
+change intentionally trips a CAP (a genuinely intentional skip,
+say), explain why in the PR description — that is the workflow the
+tool asks of everyone else, too.
+
+## Maintainer releases
+
+Bump `VERSION` in `caporclean.py` and the bundled skill copy, move
+the `## Unreleased` notes in `CHANGELOG.md` under the new version,
+update the README version pins, run the full test suite, then push
+a matching `vX.Y.Z` tag. The release workflow re-runs the tests and
+demo, verifies that the tag, `--version`, and changelog section
+agree, packages the zip and its SHA-256 checksum, attests the zip's
+build provenance, and creates the GitHub release. Do not create the
+release by hand first.
 
 By submitting a contribution you agree to license it under
 the MIT License, the same license as this project

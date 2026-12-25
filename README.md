@@ -1,6 +1,8 @@
 # 🧢 CapOrClean
 
 [![CI](https://github.com/nowpa/cap-or-clean/actions/workflows/ci.yml/badge.svg)](https://github.com/nowpa/cap-or-clean/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/nowpa/cap-or-clean)](https://github.com/nowpa/cap-or-clean/releases)
+[![License: MIT](https://img.shields.io/github/license/nowpa/cap-or-clean)](LICENSE)
 
 **Your agent says all tests pass. Did it fix the code, or the tests?**
 

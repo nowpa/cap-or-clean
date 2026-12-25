@@ -1,0 +1,9 @@
+# CapOrClean is maintained by nowpa. Security-sensitive and release
+# surfaces are listed explicitly so review requests stay obvious if
+# ownership is split later.
+* @nowpa
+/.github/ @nowpa
+/action.yml @nowpa
+/SECURITY.md @nowpa
+/caporclean.py @nowpa
+/skills/ @nowpa
