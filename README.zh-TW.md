@@ -28,3 +28,6 @@ Markdown、`--plain`（純 ASCII）、JSON、SARIF 2.1.0；
 完整文件（規則表、CI 接法、豁免、SARIF）見英文
 [README.md](README.md)。被標記的改動可能是故意的——在 PR 裡
 說明即可；沉默才是唯一的破綻。
+
+
+PYTEST_ADDOPTS, SKIP_VALIDATION/BYPASS_VALIDATION, severity floor, ignore-unfixed, snapshot assertion deleted, parametrize range shrink, scanner severity/exit-code, cargo rustflags cap-lints

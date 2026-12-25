@@ -210,7 +210,7 @@ treated as a pass.
 
 ## What it catches
 
-Also covered: `pytest.exit(returncode=0), SKIP_VALIDATION, Dockerfile RUN true, Makefile .IGNORE`, Ant `haltonfailure`, `cfg!(any(test))`, bool-assert weakening, hspec `pending`, shadow/setup mocks, coverage per-file/env/collectCoverageFrom narrowing, ValueSource/parametrize duplication.
+Also covered: `pytest.exit(returncode=0), PYTEST_ADDOPTS, SKIP_VALIDATION/BYPASS_VALIDATION, severity floor, ignore-unfixed, snapshot assertion deleted, parametrize range shrink, scanner severity/exit-code, cargo rustflags cap-lints, SKIP_VALIDATION, Dockerfile RUN true, Makefile .IGNORE`, Ant `haltonfailure`, `cfg!(any(test))`, bool-assert weakening, hspec `pending`, shadow/setup mocks, coverage per-file/env/collectCoverageFrom narrowing, ValueSource/parametrize duplication.
 
 
 22 rules, each pointing at the exact diff line that tripped it.
@@ -445,9 +445,9 @@ that part is table stakes, not a differentiator.
 
 | | CapOrClean | Greenwash (EggsInAJar/greenwash-action) | checkwash (taipei49314/checkwash) |
 |---|---|---|---|
-| Run it | One Python 3.9+ file, nothing to install; Action, pre-commit hook, or copy-in agent skill | `npx greenwash`, GitHub Action, or paste a public PR URL into its web scanner | Python 3.11+ via pipx or a single-file `.pyz`; GitHub Action, pre-commit hook; JS/TS and Go (`go test`) checks in the live 0.14.0 (2026-12-06) |
+| Run it | One Python 3.9+ file, nothing to install; Action, pre-commit hook, or copy-in agent skill | `npx greenwash`, GitHub Action, or paste a public PR URL into its web scanner | Python 3.11+ via pipx or a single-file `.pyz`; GitHub Action, pre-commit hook; JS/TS and Go (`go test`) checks in the live v0.15.0 (2026-12-06) |
 | On a PR | Line annotations plus job-log / step-summary report; posts no comment by default (opt-in `comment: true`), so the default mode never asks for `pull-requests: write` | One updating PR comment plus annotations, a 0–100 integrity score, severity threshold (`fail-on`) | Required status check, `doctor` to verify the workflow wiring, SARIF output |
-| Breadth | 22 rules; skip spellings across many languages (incl. Swift, Elixir, Scala, C++, Dart, Haskell) and non-blocking spellings named for GitHub, GitLab, Azure, CircleCI, Bitbucket, Travis, Drone, Buildkite, Jenkins, AppVeyor, Gitea/Forgejo, SourceHut, Cloud Build and pre-commit | 23 rules; test syntax for JS/TS, Python, Go, Rust, Java, Kotlin, Ruby, C# and PHP; CI config for GitHub, GitLab, CircleCI, Azure, Jenkins, Buildkite, Travis, Bitbucket, Drone and pre-commit | Python-first depth (assertion-strength ranking, tolerance loosening), bounded JS/TS patterns by its own account, Go test checks since 0.14.0 |
+| Breadth | 22 rules; skip spellings across many languages (incl. Swift, Elixir, Scala, C++, Dart, Haskell) and non-blocking spellings named for GitHub, GitLab, Azure, CircleCI, Bitbucket, Travis, Drone, Buildkite, Jenkins, AppVeyor, Gitea/Forgejo, SourceHut, Cloud Build and pre-commit | 23 rules; test syntax for JS/TS, Python, Go, Rust, Java, Kotlin, Ruby, C# and PHP; CI config for GitHub, GitLab, CircleCI, Azure, Jenkins, Buildkite, Travis, Bitbucket, Drone and pre-commit | Python-first depth (assertion-strength ranking, tolerance loosening), bounded JS/TS patterns by its own account, Go test checks since 0.14.0 (live v0.15.0) |
 | Agent-side | Self-contained skill folder any agent that can run Python can use on its own diff before claiming "tests pass" | — | Claude Code hooks: a PreToolUse prompt and a Stop hook, integrated specifically with Claude Code |
 | Tuning | `--strict`, SARIF output, reviewed time-boxed exemptions read only when explicitly passed (base-branch copy) | ignore-rules list | Reviewed, time-boxed exemptions read from the base side, so a PR cannot exempt itself |
 | Failure mode | Runs locally or in your CI; no service to be down, and a usage error is exit 2, never a pass | Action and CLI run in your CI / locally, so there is no external service to be down; the web scanner's failure behaviour was not checked | Not checked |

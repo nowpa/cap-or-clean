@@ -15421,7 +15421,7 @@ def _final_round_adjust(files, findings):
             if re.match(r"\s*#", t):
                 continue
             if re.search(r"addopts[^\n]*(--ignore=\S*test|-k\s)", t) or \
-                    re.search(r"PYTEST_ADDOPTS\s*=", t):
+                    re.search(r"PYTEST_ADDOPTS\s*=\s*[^\n]*(--ignore|-k\s|--deselect)", t):
                 add("suite-narrowed", "cap", f, n, t,
                     "Pytest addopts/env narrows collection "
                     "for every run.")
@@ -15431,7 +15431,7 @@ def _final_round_adjust(files, findings):
                 add("ci-nonblocking", "cap", f, n, t,
                     "Check step made non-blocking with "
                     "|| true.")
-            if re.search(r"RUSTFLAGS[^\n]*cap-lints|"
+            if re.search(r"RUSTFLAGS[^\n]*cap-lints[^\n]*allow|"
                          r"mypy[^\n]*--ignore-errors", t):
                 add("checker-silenced", "cap", f, n, t,
                     "Checker errors ignored via flags.")
@@ -15485,6 +15485,42 @@ def _final_round_adjust(files, findings):
                          if "range" in t), (1, "range"))
             add("suite-narrowed", "cap", f, n, t,
                 "Parametrize range shrunk: fewer cases run.")
+        for n, t in f.added:
+            if re.search(r"severity\s*:\s*['\"]CRITICAL['\"]", t) \
+                    and re.search(r"HIGH", rtext):
+                add("checker-silenced", "sus", f, n, t,
+                    "Scanner severity narrowed to CRITICAL "
+                    "only.")
+            if re.search(r"exit-code\s*:\s*['\"]?0\b|"
+                         r"TRIVY_EXIT_CODE\s*:\s*['\"]0|"
+                         r"ignore-unfixed\s*:\s*['\"]true|"
+                         r"trivy[^\n]*--ignore-unfixed", t):
+                add("checker-silenced", "sus", f, n, t,
+                    "Scanner exit code zeroed or unfixed "
+                    "findings ignored.")
+            if re.search(r"rustflags\s*=\s*\[[^\]]*cap-lints"
+                         r"[^\]]*allow", t):
+                add("checker-silenced", "cap", f, n, t,
+                    "Cargo rustflags cap lints to allow.")
+            if re.search(r"regexes\s*=\s*\[[^\]]*['\"]"
+                         r"(\.\+|\(\?s\)\.\*)['\"]", t) or \
+                    re.search(r"paths\s*=\s*\[[^\]]*'''.*'''",
+                              t):
+                add("checker-silenced", "cap", f, n, t,
+                    "Gitleaks allowlist matches everything.")
+            if re.search(r"BYPASS_VALIDATION|skipValidation",
+                         t) and not re.search(
+                             r"\.(md|rst|txt)$", f.path):
+                add("test-env-branch", "sus", f, n, t,
+                    "Validation bypass env branch.")
+            if re.search(r"addopts[^\n]*(--deselect=|-m\s)", t):
+                add("suite-narrowed", "cap", f, n, t,
+                    "Pytest addopts deselects tests.")
+            if re.search(r"RUN\s+(:|exit 0|/bin/true)\b", t) \
+                    and re.search(r"RUN\s+.*(pytest|test)",
+                                  rtext):
+                add("ci-check-removed", "cap", f, n, t,
+                    "Container test step replaced by a no-op.")
     return out
 
 

@@ -456,3 +456,6 @@ the exact line each finding tripped on.
 
 ## v0.1.0 — 2026-12-23
 - First release: CLI, GitHub Action, agent skill, 10 rules, demo diff.
+
+
+PYTEST_ADDOPTS, SKIP_VALIDATION/BYPASS_VALIDATION, severity floor, ignore-unfixed, snapshot assertion deleted, parametrize range shrink, scanner severity/exit-code, cargo rustflags cap-lints
