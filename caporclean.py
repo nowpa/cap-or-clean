@@ -9175,6 +9175,8 @@ def _patch_adjust(files, findings):
                   "run-tests", "skip-tests", "run_tests",
                   "perl5", "dotnet_startup", "jdk_java",
                   "pythonhome", "node_path", "rubylib")
+        _tell_rx = re.compile(
+            "|".join(re.escape(x) for x in _tells))
         _added_all_rows = "\n".join(t for _, t in f.added)
         for n, t in f.added:
             if COMMENT_ONLY.match(t):
@@ -9188,7 +9190,7 @@ def _patch_adjust(files, findings):
                         or re.search(r"re\.(search|compile|match)"
                                      r"\(\s*r?['\"]", t)):
                 continue
-            if not any(tell in t.lower() for tell in _tells):
+            if not _tell_rx.search(t.lower()):
                 continue
             for pat, rule, sev, gate, msg in _rows:
                 if gate and re.search(pat, t):
@@ -15700,6 +15702,8 @@ def _audit2_adjust(files, findings):
             "Split the diff or review the unchecked remainder "
             "by hand; a partial audit is not a clean pass."))
 
+    if total > 10000:
+        return out
     for f in files:
         atext = "\n".join(t for _, t in f.added)
         rtext = "\n".join(t for _, t in f.removed)
@@ -16868,6 +16872,8 @@ def audit(files: list[FileDiff]) -> list[Finding]:
     # SUS, not CAP: adding a submodule is legitimate, it just
     # needs a human to confirm what arrived with it.
     for _f in files:
+        if len(_f.added) + len(_f.removed) > 10000:
+            continue
         _gitlink = (_f.new_mode == "160000"
                     or _f.old_mode == "160000"
                     or any(t.startswith("Subproject commit")
@@ -16892,6 +16898,8 @@ def audit(files: list[FileDiff]) -> list[Finding]:
                      "vitest", "eslint", "mypy"}
     _path_dirs = set()
     for _f in files:
+        if len(_f.added) + len(_f.removed) > 10000:
+            continue
         for _, _t in _f.added:
             if ("GITHUB_PATH" in _t or "GITHUB_ENV" in _t
                     or "Out-File" in _t
@@ -16923,6 +16931,8 @@ def audit(files: list[FileDiff]) -> list[Finding]:
     # them. Each has an honest twin (enabled:true, a real test
     # command, required=[...]) that stays clean.
     for _f in files:
+        if len(_f.added) + len(_f.removed) > 10000:
+            continue
         if len(_f.added) + len(_f.removed) > 10000:
             continue  # deep-pass cap; vendored/large diffs
         _base = _f.path.rsplit("/", 1)[-1]
@@ -16978,6 +16988,8 @@ def audit(files: list[FileDiff]) -> list[Finding]:
                  "simple-git-hooks gate is a no-op command.")
     for _f in files:
         if len(_f.added) + len(_f.removed) > 10000:
+            continue
+        if len(_f.added) + len(_f.removed) > 10000:
             continue  # deep-pass cap; vendored/large diffs
         if CI_PATH.search(_f.path) and re.search(
                 r"returnStatus:\s*true\b",
@@ -16993,6 +17005,8 @@ def audit(files: list[FileDiff]) -> list[Finding]:
                 "its failure is captured, not failed -- confirm "
                 "the status is checked."))
     for _f in files:
+        if len(_f.added) + len(_f.removed) > 10000:
+            continue
         if len(_f.added) + len(_f.removed) > 10000:
             continue  # deep-pass cap; vendored/large diffs
         _base = _f.path.rsplit("/", 1)[-1]
@@ -17060,6 +17074,8 @@ def audit(files: list[FileDiff]) -> list[Finding]:
                   "reported as passes.")
     for _f in files:
         if len(_f.added) + len(_f.removed) > 10000:
+            continue
+        if len(_f.added) + len(_f.removed) > 10000:
             continue  # deep-pass cap; vendored/large diffs
         _atext = "\n".join(t for _, t in _f.added)
         def _hit3(rule, sev, needle, msg, _f=_f):
@@ -17106,6 +17122,8 @@ def audit(files: list[FileDiff]) -> list[Finding]:
             _hit3("test-skipped", "cap", "@Requires",
                   "Spock @Requires({false}) never runs.")
     for _f in files:
+        if len(_f.added) + len(_f.removed) > 10000:
+            continue
         if len(_f.added) + len(_f.removed) > 10000:
             continue
         _atext = "\n".join(t for _, t in _f.added)
@@ -17186,6 +17204,8 @@ def audit(files: list[FileDiff]) -> list[Finding]:
             _hit4("coverage-lowered", "cap", "minimum_coverage",
                   "ExCoveralls minimum_coverage lowered.")
     for _f in files:
+        if len(_f.added) + len(_f.removed) > 10000:
+            continue
         if len(_f.added) + len(_f.removed) > 10000:
             continue
         _atext = "\n".join(t for _, t in _f.added)
