@@ -6,7 +6,10 @@
   CODEOWNERS, dependency review on pull requests, full-SHA action
   pinning, Ubuntu/Windows/macOS CI, and a tag-driven release
   workflow that packages the zip, publishes its SHA-256 checksum,
-  and attests build provenance.
+  and attests build provenance. The new Windows CI also caught
+  locale-dependent test encoding and an `action.yml` description
+  that strict YAML parsers (including Dependabot) rejected; both
+  are fixed.
 
 ## v0.3.1 — 2026-12-25
 

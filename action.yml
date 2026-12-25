@@ -1,5 +1,5 @@
 name: CapOrClean
-description: Checks the checks: catches weakened tests and non-blocking CI in pull requests and pushes.
+description: "Checks the checks: catches weakened tests and non-blocking CI in pull requests and pushes."
 author: nowpa
 inputs:
   base:
@@ -8,7 +8,7 @@ inputs:
       or the previous commit on push; set it explicitly for other
       events (workflow_dispatch, schedule, ...).
     required: false
-    default: ${{ github.event.pull_request.base.sha || github.event.before }}
+    default: "${{ github.event.pull_request.base.sha || github.event.before }}"
   strict:
     description: Fail on SUS findings too (true/false)
     required: false
