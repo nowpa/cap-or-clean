@@ -1,0 +1,75 @@
+name: CapOrClean
+description: Checks the checks — catches weakened tests and non-blocking CI in pull requests, pushes, and other events with an explicit base.
+author: nowpa
+inputs:
+  base:
+    description: >-
+      Base ref to diff against. Defaults to the pull request base,
+      or the previous commit on push; set it explicitly for other
+      events (workflow_dispatch, schedule, ...).
+    required: false
+    default: ${{ github.event.pull_request.base.sha || github.event.before }}
+  strict:
+    description: Fail on SUS findings too (true/false)
+    required: false
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - name: Run CapOrClean
+      shell: bash
+      env:
+        CAPORCLEAN_BASE: ${{ inputs.base }}
+        CAPORCLEAN_STRICT: ${{ inputs.strict }}
+        CAPORCLEAN_ACTION_PATH: ${{ github.action_path }}
+      run: |
+        set -o pipefail
+        # An empty or all-zero base (events with no PR base and no
+        # previous commit, e.g. a first push) must fail loudly.
+        # Diffing the clean checkout instead would report a false
+        # CLEAN -- the exact trick CapOrClean exists to catch.
+        case "$CAPORCLEAN_BASE" in
+          ""|*[!0]*)
+            if [ -z "$CAPORCLEAN_BASE" ]; then
+              echo "::error::CapOrClean needs a base ref to diff against. pull_request and push provide one automatically; for other events set it explicitly, e.g. with: { base: origin/main } (and check out with fetch-depth: 0)."
+              exit 2
+            fi
+            ;;
+          *)
+            echo "::error::CapOrClean got an all-zero base ref ($CAPORCLEAN_BASE), which happens on a first push. Set a real base explicitly, e.g. with: { base: origin/main } (and check out with fetch-depth: 0)."
+            exit 2
+            ;;
+        esac
+        args=(--base "$CAPORCLEAN_BASE")
+        case "$(printf '%s' "$CAPORCLEAN_STRICT" | tr '[:upper:]' '[:lower:]')" in
+          true) args+=(--strict) ;;
+          false|"") ;;
+          *)
+            echo "::error::CapOrClean input strict must be true or false, got '$CAPORCLEAN_STRICT'."
+            exit 2
+            ;;
+        esac
+        PY="$(command -v python3 || command -v python || true)"
+        if [ -z "$PY" ]; then
+          echo "::error::CapOrClean needs Python 3.9+ on PATH; add actions/setup-python before this step."
+          exit 2
+        fi
+        # Annotations first: ::error/::warning workflow commands
+        # land on the exact PR diff line. This pass never decides
+        # the step result (|| true) -- the report run below does,
+        # and it re-checks the same diff, so a usage error still
+        # fails loudly there instead of being swallowed here.
+        "$PY" "$CAPORCLEAN_ACTION_PATH/caporclean.py" "${args[@]}" \
+          --format github || true
+        # Report to the job log and the step summary both: a failed
+        # job whose log is empty sends people hunting. pipefail
+        # keeps CapOrClean's exit code (1 = CAP) as the step result.
+        if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+          "$PY" "$CAPORCLEAN_ACTION_PATH/caporclean.py" "${args[@]}" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+        else
+          "$PY" "$CAPORCLEAN_ACTION_PATH/caporclean.py" "${args[@]}"
+        fi
+branding:
+  icon: shield
+  color: green

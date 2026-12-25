@@ -1,0 +1,54 @@
+# Contributing to CapOrClean
+
+Thanks for helping check the checks. CapOrClean is one
+zero-dependency Python file (`caporclean.py`, Python 3.9+) plus
+its tests; there is nothing to install.
+
+## Run it
+
+```bash
+python3 -m unittest discover -s tests -v   # full test suite
+python3 caporclean.py --diff examples/cheating-agent.diff  # demo, exits 1 (CAP)
+python3 caporclean.py                      # check your own working tree
+```
+
+## Changing a rule
+
+Every rule change needs both sides locked by a test:
+
+- a diff that must flag (the weakening you are catching), and
+- a nearby honest diff that must stay clean (the false-positive
+  guard). A checker that cries CAP on honest work gets uninstalled,
+  so the guard matters as much as the catch.
+
+Copy the shape of a neighbouring test in
+`tests/test_caporclean.py` — the `make_diff(path, added, removed)`
+and `rules(diff)` helpers at the top of that file are the whole
+vocabulary; most rule tests are a clean list and a caps list of
+`make_diff` cases.
+
+Keep the rule table in `README.md` in sync — a test checks it
+against the rule ids in the code. Note the change under
+`## Unreleased` in `CHANGELOG.md`.
+
+`skills/cap-or-clean/caporclean.py` is a byte-for-byte copy of
+`caporclean.py` so the skill folder is self-contained; copy the
+file over after editing, or the sync test will fail.
+
+## False positives and missed cheats
+
+Both are first-class bugs. Open an issue with the smallest diff
+that reproduces the wrong verdict, the command you ran, and the
+verdict you expected. The issue templates ask for exactly that.
+
+## Pull requests
+
+CI runs the test suite on Python 3.9 and 3.12 and dogfoods
+CapOrClean on the PR diff itself. If your change intentionally
+trips a CAP (a genuinely intentional skip, say), explain why in
+the PR description — that is the workflow the tool asks of
+everyone else, too.
+
+By submitting a contribution you agree to license it under
+the MIT License, the same license as this project
+(inbound = outbound).

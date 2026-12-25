@@ -1,0 +1,12 @@
+- id: cap-or-clean
+  name: CapOrClean (checks the checks)
+  description: >-
+    Catches weakened tests and non-blocking CI in the staged diff
+    before you commit them.
+  entry: caporclean.py
+  language: script
+  args: [--staged]
+  # CapOrClean reads the staged diff from git itself; filenames
+  # passed by pre-commit would only break its argument parsing.
+  pass_filenames: false
+  always_run: true
