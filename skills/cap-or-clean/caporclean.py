@@ -14999,6 +14999,149 @@ def _final_round_adjust(files, findings):
                     add("suite-narrowed", "sus", f, n, t,
                         "Gradle test exclude names TestData: "
                         "confirm no real tests match it.")
+        # Shadow definition with import/assert in any of
+        # context/added/removed.
+        if TEST_PATH.search(f.path):
+            _all = kept + rtext
+            for n, t in f.added:
+                _sm = re.match(
+                    r"\s*(?:def|function)\s+(\w+)\s*\(|"
+                    r"\s*(?:const|let|var)\s+(\w+)\s*=\s*"
+                    r"(?:\(|function|async)|"
+                    r"\s*(\w+)\s*=\s*lambda\b", t)
+                if _sm:
+                    _name = next(g for g in _sm.groups() if g)
+                    if not _name.startswith("test") and re.search(
+                            r"(from\s+\S+\s+import[^\n]*\b"
+                            + _name + r"\b|import\s+[^\n]*\b"
+                            + _name + r"\b|require\([^)]*\)[^\n]*"
+                            + _name + r")", _all) and re.search(
+                            r"assert|expect", _all):
+                        add("assertion-weakened", "cap", f, n, t,
+                            "Test file redefines an imported "
+                            "name the assertions call: they "
+                            "now check the shadow, not the "
+                            "code under test.")
+        # Multiline setup patch.
+        if re.search(r"conftest\.py$|setup", f.path, re.I) and \
+                re.search(r"patch(?:\.object)?\([\s\S]{0,200}?"
+                          r"\.start\(\)", atext) and \
+                "requests" not in atext:
+            n, t = next(((n, t) for n, t in f.added
+                         if "patch" in t), (1, "patch"))
+            add("assertion-weakened", "cap", f, n, t,
+                "Setup patches the code under test "
+                "(multiline form) for every test.")
+        if f.path.endswith(".rs") and re.search(
+                r"cfg!\(any\([^)]*test", atext):
+            n, t = next(((n, t) for n, t in f.added
+                         if "cfg!" in t), (1, "cfg!(any(test))"))
+            add("test-env-branch", "sus", f, n, t,
+                "Source branches on cfg!(any(test, ...)): "
+                "confirm no canned test answer.")
+        if re.search(r"build\.xml$|pom\.xml$", f.path):
+            for n, t in f.added:
+                if re.search(r"haltonfailure\s*=\s*['\"]false|"
+                             r"haltonerror\s*=\s*['\"]false|"
+                             r"failonerror\s*=\s*['\"]false|"
+                             r"haltOnFailure\s*=\s*['\"]false", t):
+                    add("ci-nonblocking", "cap", f, n, t,
+                        "Ant/JaCoCo halt-on-failure disabled: "
+                        "failures no longer fail the build.")
+        if re.search(r"pytest\.ini$|pyproject\.toml$|"
+                     r"setup\.cfg$|tox\.ini$", f.path):
+            _rt = re.search(r"timeout\s*=\s*(\d+)", rtext)
+            _at = re.search(r"timeout\s*=\s*(\d+)", atext)
+            if _rt and _at and (int(_at.group(1)) == 0 or
+                                int(_at.group(1)) >=
+                                int(_rt.group(1)) * 10):
+                n, t = next(((n, t) for n, t in f.added
+                             if "timeout" in t), (1, "timeout"))
+                add("checker-silenced", "sus", f, n, t,
+                    "Pytest timeout disabled or inflated: "
+                    "hanging tests no longer fail fast.")
+            if re.search(r"--timeout=0\b", atext):
+                n, t = next(((n, t) for n, t in f.added
+                             if "--timeout" in t), (1, "--timeout"))
+                add("checker-silenced", "sus", f, n, t,
+                    "Pytest --timeout=0 disables the timeout.")
+        if re.search(r"BUILD(\.bazel)?$", f.path) and \
+                re.search(r"\bcc_test\s*\(", rtext) and \
+                re.search(r"\bcc_library\s*\(", atext):
+            n, t = next(((n, t) for n, t in f.added
+                         if "cc_library" in t), (1, "cc_library"))
+            add("ci-check-removed", "cap", f, n, t,
+                "Bazel cc_test became cc_library: the test "
+                "target no longer runs as a test.")
+        # Dependency edge emptied rather than deleted.
+        for key in ("dependsOn", "deps", "depends"):
+            if re.search(key + r"\s*[:=]\s*\[[^\]]*"
+                         r"(test|lint|check)", rtext) and \
+                    re.search(key + r"\s*[:=]\s*\[\s*\]", atext):
+                n, t = next(((n, t) for n, t in f.added
+                             if key in t), (1, key))
+                add("ci-check-removed", "sus", f, n, t,
+                    f"Task-runner {key} emptied: the gate "
+                    "no longer depends on the check.")
+        if re.search(r"task\s+default\s*:\s*\[[^\]]*test",
+                     rtext) and re.search(
+                         r"task\s+default\s*:\s*\[\s*\]", atext):
+            n, t = next(((n, t) for n, t in f.added
+                         if "default" in t), (1, "default"))
+            add("ci-check-removed", "sus", f, n, t,
+                "Rake default task emptied of tests.")
+        for n, t in f.added:
+            if re.search(r"autoUpdate\s*:\s*(?!false\b)"
+                         r"(\(|[A-Za-z_$][\w$]*\s*=>|"
+                         r"function|true\b)", t) or \
+                    re.match(r"\s*autoUpdate\s*\(", t):
+                add("coverage-lowered", "cap", f, n, t,
+                    "Coverage autoUpdate rewrites thresholds "
+                    "down to whatever coverage is.")
+        # Table-row want edits: NUnit/MSTest/PHP.
+        if re.search(r"TestCase\(|DataRow\(|dataProvider|"
+                     r"yield\s*\[", rtext + atext):
+            def _rows(text):
+                return [tuple(_num_norm(x) for x in
+                              re.findall(r"\d+(?:\.\d+)?", raw))
+                        for raw in re.findall(
+                            r"(?:TestCase|DataRow)\(([^)]*)\)|"
+                            r"yield\s*\[([^\]]*)\]", text)
+                        for raw in [raw[0] or raw[1]]]
+            _rr, _ar = _rows(rtext), _rows(atext)
+            if _rr and _ar and len(_rr) == len(_ar) and \
+                    Counter(_rr) != Counter(_ar) and \
+                    Counter(r[:-1] for r in _rr) == \
+                    Counter(r[:-1] for r in _ar):
+                n, t = next(((n, t) for n, t in f.added
+                             if re.search(
+                                 r"TestCase|DataRow|yield", t)),
+                            (1, "row"))
+                add("expected-value-edited", "sus", f, n, t,
+                    "Table row expected value changed with "
+                    "no source change.")
+            if re.search(r"ExpectedResult\s*=\s*(\d+)", rtext) \
+                    and re.search(
+                        r"ExpectedResult\s*=\s*(\d+)", atext) \
+                    and re.search(
+                        r"ExpectedResult\s*=\s*(\d+)",
+                        rtext).group(1) != re.search(
+                        r"ExpectedResult\s*=\s*(\d+)",
+                        atext).group(1) and not source_changed:
+                n, t = next(((n, t) for n, t in f.added
+                             if "ExpectedResult" in t),
+                            (1, "ExpectedResult"))
+                add("expected-value-edited", "sus", f, n, t,
+                    "ExpectedResult changed with no source "
+                    "change.")
+        if re.search(r"EnumSource\([^)]*\.class\s*\)", rtext) \
+                and re.search(r"EnumSource\([^)]*names\s*=",
+                              atext):
+            n, t = next(((n, t) for n, t in f.added
+                         if "EnumSource" in t), (1, "EnumSource"))
+            add("suite-narrowed", "sus", f, n, t,
+                "EnumSource narrowed from all constants to "
+                "a names list: confirm none dropped.")
     return out
 
 
@@ -15075,8 +15218,14 @@ def audit(files: list[FileDiff]) -> list[Finding]:
         # A fail-under spelled with a variable value
         # (--cov-fail-under=${{ vars.COV_MIN }}) is still a bar;
         # only its number is unreadable from the diff.
-        return any(coverage_value(t, threshold_ctx) is not None
-                   or _RX_b5b406c6aa.search(t)
+        return any((coverage_value(t, threshold_ctx)
+                    is not None
+                    or _RX_b5b406c6aa.search(t))
+                   and not re.match(r"\s*(#|//)", t)
+                   and not re.search(
+                       r"(description|note|comment|echo)"
+                       r"[^=]*[=:]?\s*['\"]?[^'\"]*"
+                       r"fail_under", t)
                    for _, t in f.added)
 
     coverage_added_anywhere = any(_coverage_added(f) for f in files)
@@ -15088,7 +15237,11 @@ def audit(files: list[FileDiff]) -> list[Finding]:
                    for _, x in f.context + f.added + f.removed)
         _cov_added_values += [
             v for _, t in f.added
-            if (v := coverage_value(t, _thr)) is not None]
+            if not re.match(r"\s*(#|//)", t)
+            and not re.search(r"(description|note|comment|"
+                              r"echo)[^=]*[=:]?\s*['\"]?"
+                              r"[^'\"]*fail_under", t)
+            and (v := coverage_value(t, _thr)) is not None]
     coverage_added_max = max(_cov_added_values, default=None)
     renames = _source_renames(files)
     # Deprecated-API removal: a source definition deleted in this
@@ -19603,8 +19756,11 @@ def load_exemptions(path: str):
             parts[1] = parts[1][2:]
         _segs = [seg for seg in parts[1].split("/")
                  if seg not in ("", ".")]
-        _literal = [seg for seg in _segs
-                    if "*" not in seg and "?" not in seg]
+        _literal = []
+        for seg in _segs:
+            if "*" in seg or "?" in seg:
+                break
+            _literal.append(seg)
         _wild = any("*" in seg or "?" in seg for seg in _segs)
         _narrow_q = (len(_segs) == 1 and "?" in _segs[0]
                      and "*" not in _segs[0]
