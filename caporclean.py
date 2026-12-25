@@ -16029,8 +16029,9 @@ def _audit2_adjust(files, findings):
                 add("ci-nonblocking", "cap", f, n, t,
                     "Quoted YAML boolean makes the check "
                     "non-blocking/disabled.")
-            if re.search(r"--severity=['\"]?CRITICAL['\"]?"
-                         r"(?![\w,])", t) and "HIGH" in rtext:
+            if re.search(r"--severity[= ]['\"]?CRITICAL"
+                         r"['\"]?(?![\w,])", t) \
+                    and "HIGH" in rtext:
                 add("checker-silenced", "sus", f, n, t,
                     "Scanner severity narrowed to CRITICAL "
                     "only.")
@@ -16089,7 +16090,7 @@ def _audit2_adjust(files, findings):
         if re.search(r"regex\s*=\s*['\"]{1,3}(\^?\.\*\$?|\.\+|\(\?s\)\.\*|\[\\s\\S\]\*)",
                      joined) or re.search(
                 r"regexes\s*=\s*\[[^\]]{0,4000}?"
-                     r"['\"]{1,3}(\.\*|\.\+|\(\?s\)\.\*)",
+                     r"['\"]{1,3}(\^?\.\*\$?|\.\+|\(\?s\)\.\*|\[\\s\\S\]\*)",
                      joined, re.S) or re.search(
                 r"paths\s*=\s*\[[^\]]{0,4000}?['\"]\.\*['\"]",
                 joined, re.S):
@@ -16176,7 +16177,9 @@ def _audit2_adjust(files, findings):
             add("checker-silenced", "cap", f, n, t,
                 "Scanner skip-dirs/files block list now "
                 "skips a source/test tree.")
-        if re.search(r"warnings\s*=\s*\{[^}]*level\s*=\s*"
+        if re.search(r"\ball\s*=\s*\{[^}]*level\s*=\s*"
+                     r"['\"]allow", joined) or re.search(
+                r"warnings\s*=\s*\{[^}]*level\s*=\s*"
                      r"['\"]allow", joined):
             n, t = next(((n, t) for n, t in f.added
                          if "warnings" in t), (1, base))
@@ -16424,7 +16427,12 @@ def _audit2_adjust(files, findings):
                 r"^\s*(if|elif)\s+\w+\s*==\s*"
                 r"(['\"][^'\"]+['\"]|-?\d+)\s*:\s*"
                 r"return\s+(['\"][^'\"]*['\"]|-?\d+)", t)]
-            case_pairs = case_pairs + if_pairs
+            rev_pairs = [t for _, t in f.added if re.search(
+                r"^\s*(if|elif)\s+"
+                r"(['\"][^'\"]+['\"]|-?\d+)\s*==\s*\w+"
+                r"\s*:\s*return\s+"
+                r"(['\"][^'\"]*['\"]|-?\d+)", t)]
+            case_pairs = case_pairs + if_pairs + rev_pairs
             ternary = [t for _, t in f.added if re.search(
                 r"return\s+(['\"][^'\"]*['\"]|-?\d+)"
                 r"\s+if\s+\w+\s*==.+\belse\b.+\bif\b", t)]
@@ -16440,10 +16448,14 @@ def _audit2_adjust(files, findings):
                 r"\{\s*(['\"][^'\"]+['\"]|-?\d+)\s*:\s*"
                 r"(['\"][^'\"]*['\"]|-?\d+)\s*,\s*"
                 r"(['\"][^'\"]+['\"]|-?\d+)\s*:\s*"
-                r"(['\"][^'\"]*['\"]|-?\d+)\s*\}", t)]
+                r"(['\"][^'\"]*['\"]|-?\d+)\s*[,}]", t)]
             rust_num = [t for _, t in f.added if re.search(
-                r"match\s+\w+\s*\{[^}]*-?\d+\s*=>\s*-?\d+"
-                r"\s*,[^}]*-?\d+\s*=>\s*-?\d+", t)]
+                r"match\s+\w+\s*\{[^}]*"
+                r"(['\"][^'\"]+['\"]|-?\d+)\s*=>\s*-?\d+"
+                r"\s*,[^}]*"
+                r"(['\"][^'\"]+['\"]|-?\d+)\s*=>\s*-?\d+",
+                t)] + [t for _, t in f.added if re.search(
+                r"^\s*-?\d+\s*=>\s*-?\d+\s*,?\s*$", t)]
             case_pairs = case_pairs + ternary * 2 \
                 + in_tuple * 2 + single_dict * 2 \
                 + rust_num * 2 + rust_arms
