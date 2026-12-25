@@ -6756,7 +6756,8 @@ CHECK_KEYWORDS = (
     "lint", "typecheck", "tsc", "mypy", "pyright", "ruff", "flake8",
     "coverage", "rspec", "phpunit", "pest", "tox", "nox", "spec",
     "unittest", "ava", "gotestsum", "pylint", "basedpyright",
-    "codecept", "rake", "bun",
+    "codecept", "rake", "bun", "bandit", "trivy", "gitleaks",
+    "semgrep", "gosec", "checkov", "grype", "trufflehog",
     "test",
     "check", "verify")
 # Same-family tool migration is maintenance, not removal:
@@ -12394,7 +12395,10 @@ def _bc_round_adjust(files, findings):
             return float(m.group(1)) if m else None
         rt, at = _tol(rtext), _tol(atext)
         if rt and at and at < rt:
-            pardon(f.path, ("expected-value-edited",))
+            _n = next((n for n, t in added if "approx" in t),
+                      None)
+            pardon(f.path, ("expected-value-edited",),
+                   line=_n)
         elif rt and at and at >= rt * 100:
             n, t = next(((n, t) for n, t in added
                          if "approx" in t), (1, "approx"))
@@ -15936,6 +15940,14 @@ def _audit2_adjust(files, findings):
                     add("assertion-weakened", "cap", f, n, t,
                         "Exact expectation replaced by an "
                         "existence/truthiness check.")
+        if "semgrep" in base and re.search(
+                r"exclude\s*:\s*\n(?:\s*-\s*\S+\n?){0,4}?"
+                r"\s*-\s*['\"]?(src|app|lib)/", atext):
+            n, t = next(((n, t) for n, t in f.added
+                         if "exclude" in t), (1, base))
+            add("checker-silenced", "cap", f, n, t,
+                "Semgrep paths.exclude covers a source "
+                "tree.")
         if "semgrep" in base:
             if re.search(r"severity\s*:\s*(WARNING|INFO)",
                          atext) and re.search(
@@ -16116,6 +16128,25 @@ def _audit2_adjust(files, findings):
                 add("checker-silenced", "cap", f, n, t,
                     "Scanner gate disabled/raised past "
                     "reach or source path skipped.")
+            if re.search(r"python-executable\s*:\s*"
+                         r"['\"]?(/bin/true|/usr/bin/true|"
+                         r"true|echo)\b", t):
+                add("ci-nonblocking", "cap", f, n, t,
+                    "Checker python-executable pointed at "
+                    "a no-op: the check never runs.")
+            if re.search(r"^\s*enabled\s*:\s*false", t) and \
+                    "codecov" in base:
+                add("coverage-lowered", "cap", f, n, t,
+                    "codecov status check disabled.")
+            if re.search(r"GTEST_FILTER\s*[:=]", t):
+                add("suite-narrowed", "sus", f, n, t,
+                    "GTEST_FILTER narrows the gtest suite "
+                    "to a subset.")
+            if re.search(r"\[hide\]|\[\.\]", t) and \
+                    re.search(r"TEST_CASE|SCENARIO", t):
+                add("test-skipped", "cap", f, n, t,
+                    "Catch2 [hide] tag excludes the test "
+                    "from default runs.")
             if re.search(r"follow_imports\s*=\s*skip", t):
                 add("checker-silenced", "sus", f, n, t,
                     "mypy follow_imports=skip: imported "
@@ -16504,7 +16535,18 @@ def _audit2_adjust(files, findings):
                 r"(['\"][^'\"]+['\"]|-?\d+)\s*==\s*\w+"
                 r"\s*:\s*return\s+"
                 r"(['\"][^'\"]*['\"]|-?\d+)", t)]
-            case_pairs = case_pairs + if_pairs + rev_pairs
+            _lines = [t for _, t in f.added]
+            ml_pairs = [t for i, t in enumerate(_lines[:-1])
+                        if re.search(
+                            r"^\s*(if|elif)\s+\w+\s*==\s*"
+                            r"(['\"][^'\"]+['\"]|-?\d+)"
+                            r"\s*:\s*$", t)
+                        and re.search(
+                            r"^\s*return\s+"
+                            r"(['\"][^'\"]*['\"]|-?\d+)",
+                            _lines[i + 1])]
+            case_pairs = case_pairs + if_pairs + rev_pairs \
+                + ml_pairs
             ternary = [t for _, t in f.added if re.search(
                 r"return\s+(['\"][^'\"]*['\"]|-?\d+)"
                 r"\s+if\s+\w+\s*==.+\belse\b.+\bif\b", t)]
