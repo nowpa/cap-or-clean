@@ -17010,11 +17010,13 @@ def audit(files: list[FileDiff]) -> list[Finding]:
             _hit2("checker-silenced", "sus", _f.added[0][1][:20],
                   "Checker baseline added/grown: confirm each "
                   "suppressed finding is reviewed, not buried.")
-        if "pytest_ignore_collect" in _atext:
+        if "pytest_ignore_collect" in _atext and re.search(
+                r"return\s+True\b", _atext):
             _hit2("suite-narrowed", "sus", "pytest_ignore_collect",
                   "pytest_ignore_collect hook can drop tests "
                   "from collection; confirm its scope.")
-        if re.search(r"mocha[^\n]*--(exclude|ignore)\b", _atext):
+        if re.search(r"mocha[^\n]*--(exclude|ignore)[= ]"
+                     r"[^\s\"']*(test|spec)", _atext):
             _hit2("suite-narrowed", "cap", "mocha",
                   "Mocha --exclude/--ignore drops test files.")
         if re.search(r"--audit-level[= ]none\b", _atext):
@@ -17023,6 +17025,7 @@ def audit(files: list[FileDiff]) -> list[Finding]:
         # Workflow trigger paths that exclude tests: a tests-only
         # PR never runs CI. paths including tests/ stays clean.
         if ".github/workflows/" in _f.path and re.search(
+                r"pull_request", _atext) and re.search(
                 r"paths:\s*\[[^\]]*['\"]src/", _atext) \
                 and "tests" not in _atext:
             _hit2("ci-step-disabled", "sus", "paths:",
@@ -17036,6 +17039,51 @@ def audit(files: list[FileDiff]) -> list[Finding]:
             _hit2("exception-swallowed", "sus", "except",
                   "Broad except returns success: failures are "
                   "reported as passes.")
+    for _f in files:
+        _atext = "\n".join(t for _, t in _f.added)
+        def _hit3(rule, sev, needle, msg, _f=_f):
+            n, t = next(((n, t) for n, t in _f.added
+                         if needle in t), (1, _f.path))
+            if not any(x.rule == rule and x.file == _f.path
+                       for x in findings):
+                findings.append(Finding(rule, sev, _f.path, n, t, msg))
+        if re.search(r"failTaskOnFailedTests:\s*false", _atext):
+            _hit3("ci-nonblocking", "cap", "failTaskOnFailedTests",
+                  "Azure failTaskOnFailedTests: false.")
+        if re.search(r"runOnlyImpactedTests:\s*true", _atext):
+            _hit3("suite-narrowed", "sus", "runOnlyImpactedTests",
+                  "Azure runOnlyImpactedTests narrows the suite.")
+        if re.search(r"Cypress\.on\(\s*['\"]fail['\"]",
+                     _atext) and re.search(
+                r"return\s+false", _atext):
+            _hit3("exception-swallowed", "cap", "Cypress.on",
+                  "Cypress fail handler returns false: test "
+                  "failures are swallowed.")
+        if re.search(r"scanForTestClasses\s*=\s*false", _atext):
+            _hit3("suite-narrowed", "cap", "scanForTestClasses",
+                  "Gradle scanForTestClasses=false: no test "
+                  "classes are discovered.")
+        if re.search(r"(\.circleci/|\.travis|\.drone)",
+                     _f.path) and re.search(
+                r"^\s*(when|if):\s*false\b", _atext, re.M):
+            _hit3("ci-step-disabled", "cap", "false",
+                  "CI workflow trigger disabled (when/if: false).")
+        if re.search(r"option\(\s*BUILD_TESTING\b[^)]*\bOFF\b",
+                     _atext):
+            _hit3("suite-narrowed", "cap", "BUILD_TESTING",
+                  "CMake BUILD_TESTING default OFF.")
+        if re.search(r"toMatchSnapshot\(\{[^}]*expect\.anything",
+                     _atext):
+            _hit3("assertion-weakened", "cap", "toMatchSnapshot",
+                  "Snapshot exact fields replaced by "
+                  "expect.anything().")
+        if re.search(r"autoAcceptChanges:\s*true", _atext):
+            _hit3("snapshot-mass-update", "cap", "autoAcceptChanges",
+                  "Chromatic autoAcceptChanges accepts every "
+                  "visual diff without review.")
+        if re.search(r"@Requires\(\{\s*false\s*\}\)", _atext):
+            _hit3("test-skipped", "cap", "@Requires",
+                  "Spock @Requires({false}) never runs.")
     snapshot_files = [f for f in files
                       if SNAPSHOT_PATH.search(f.path)
                       and not (f.renamed_from and not f.added
