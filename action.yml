@@ -46,7 +46,7 @@ runs:
         CAPORCLEAN_EXEMPTIONS: ${{ inputs.exemptions }}
         CAPORCLEAN_COMMENT: ${{ inputs.comment }}
         CAPORCLEAN_PYTHON: ${{ inputs.python-executable }}
-        GH_TOKEN: ${{ inputs.comment == 'true' && github.token || '' }}
+        GH_TOKEN: ${{ (inputs.comment == 'true' || inputs.comment == 'True' || inputs.comment == 'TRUE') && github.token || '' }}
         CAPORCLEAN_PR: ${{ github.event.pull_request.number }}
         CAPORCLEAN_ACTION_PATH: ${{ github.action_path }}
       run: |
@@ -149,7 +149,7 @@ runs:
               existing="$(gh api --paginate \
                 "repos/${GITHUB_REPOSITORY}/issues/${pr}/comments" \
                 --jq '[.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- caporclean -->")))][0].id // empty' \
-                2>/dev/null | head -n 1)" || existing=""
+                2>/dev/null)" || existing=""
               if [ -n "$existing" ]; then
                 gh api -X PATCH \
                   "repos/${GITHUB_REPOSITORY}/issues/comments/${existing}" \

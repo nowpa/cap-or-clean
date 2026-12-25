@@ -132,7 +132,9 @@ Microsoft Store stub. A saved diff may be UTF-8, UTF-16 or UTF-32
 CRLF endings or backslash header paths (SVN/TortoiseSVN exports) —
 all are read as the same diff.
 
-The default run checks untracked files as added files too
+The default run unions the staged index with the working tree
+(a staged cheat masked by editing the tree back to HEAD still
+flags) and checks untracked files as added files too
 (respecting `.gitignore`): a brand-new test file with a skip in it,
 or a brand-new workflow that cannot fail, is exactly where a cheat
 hides before anything is staged. `--staged` and `--base` check

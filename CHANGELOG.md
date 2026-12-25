@@ -2,6 +2,35 @@
 
 ## v0.4.0 — Unreleased
 
+- **A/B/C round (2026-12-26)** — default run now unions the
+  index, so a staged cheat masked by editing the working tree
+  back to HEAD no longer verdicts CLEAN; submodule/gitlink and
+  `.gitmodules` changes are SUS (nested tree unaudited, never a
+  silent CLEAN); exemption-named test/doc files no longer
+  false-flag and the exemptions-edited SUS fires once;
+  exemptions file tolerates a BOM, expiry is a UTC date, >200
+  entries is a usage error and >20 exempted findings earns a
+  SUS tell; GitHub annotations cap at 10 errors/10 warnings
+  with an omitted-count notice; Action `comment: "True"` now
+  receives its token and the comment lookup no longer pipes
+  through `head` under pipefail. New families: Zig
+  `expectEqual`→`expect(true)`, Foundry `vm.skip(true)` /
+  `assertEq`→`assertTrue(true)`, Spock `expect: true`, Kover
+  `isDisabled=true`, Azure DevOps/Buddy/Codefresh/CloudBees/
+  Bamboo/root-Buildkite/Drone-Starlark/Jsonnet CI files,
+  Swift `.disabled()`/`@Suite(.disabled)`, Renovate
+  `ignoreTests`, Mergify check-success removal, bors
+  `required=[]`, Netlify no-op build command, Overcommit
+  `enabled: false`, simple-git-hooks no-op gate, Jenkins
+  shared-library `vars/` `returnStatus: true` (SUS), Clojure
+  `^:kaocha/skip`, F# `ptestCase`, Nim `skip()`, Robot
+  `robot:exclude`, Erlang `all() -> []`, ExUnit.start exclude
+  (SUS) — each with an honest twin that stays clean.
+  Competitor list re-checked 2026-12-26: redhand (crocs)
+  26 stars added to README, promotion baseline and this
+  changelog; agentlock not star-verified, contract-guard
+  owner not identified — neither is claimed as checked.
+
 - **Audit round 2 (A/B/C paired probes)** — `&&`→`||`
   weakening now flags in every assert spelling (Java, Go
   `t.Fatal`, Rust `assert!`, C#, Kotlin, PHP), as do De

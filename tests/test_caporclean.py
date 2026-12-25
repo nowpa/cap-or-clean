@@ -12005,6 +12005,127 @@ copy to tests/test_x.py.bak
         self.assertEqual(rules(make_diff(
             "src/Lib.hs", ["pending = 1"])), [])
 
+    def test_round_20261226_a_b_c_pairs(self):
+        cap = [
+            ("tests/t.zig", ["try std.testing.expect(true);"],
+             ["try std.testing.expectEqual(42, total);"]),
+            ("test/T.t.sol", ["vm.skip(true);"], []),
+            ("test/T.t.sol", ["assertTrue(true);"],
+             ["assertEq(total, 42);"]),
+            ("src/test/groovy/T.groovy", ["expect: true"],
+             ["expect: total == 42"]),
+            ("build.gradle.kts",
+             ["kover { isDisabled = true }"], []),
+            (".azuredevops/pipelines/ci.yml",
+             ["steps:", "- script: pytest", "  condition: false"], []),
+            ("buddy.yml", ["- action: pytest || true"], []),
+            ("codefresh.yml", ["command: pytest || true"], []),
+            (".cloudbees/workflows/ci.yml",
+             ["- run: pytest || true"], []),
+            ("bamboo-specs/bamboo.yml", ["script: pytest || true"], []),
+            ("buildkite.yml", ["- command: pytest || true"], []),
+            (".drone.star", ["commands = ['pytest || true']"], []),
+            ("ci.jsonnet", ["{ steps: ['pytest || true'] }"], []),
+            ("Tests/T.swift", ["@Test(.disabled()) func x() {}"], []),
+            ("Tests/T.swift",
+             ['@Suite(.disabled("later")) struct S {}'], []),
+            ("renovate.json", ['{"ignoreTests": true}'], []),
+            (".mergify.yml", ["  - check-success=ci"],
+             ["  - check-success=ci",
+              "  - check-success=tests"]),
+            ("bors.toml", ["required = []"],
+             ['required = ["ci"]']),
+            ("netlify.toml", ['[build]', 'command = "echo ok"'],
+             ['[build]', 'command = "npm test"']),
+            (".overcommit.yml", ["RSpec:", "  enabled: false"], []),
+            ("package.json",
+             ['"simple-git-hooks": {"pre-commit": "true"}'],
+             ['"simple-git-hooks": {"pre-commit": "npm test"}']),
+            ("test/t.clj",
+             ["^:kaocha/skip (deftest x (is (= 42 total)))"], []),
+            ("Tests.fs", ['ptestCase "x" <| fun () -> ()'], []),
+            ("tests/t.nim", ["skip()"], []),
+            ("tests/x.robot", ["[Tags]    robot:exclude"], []),
+            ("test/x_SUITE.erl", ["all() -> []."],
+             ["all() -> [checkout]."]),
+        ]
+        for path, added, removed in cap:
+            with self.subTest(cap=path, added=added[:1]):
+                self.assertTrue(any(
+                    sev == "cap" for _, sev in severities(
+                        make_diff(path, added, removed))),
+                    (path, added))
+        sus = [
+            ("vars/runTests.groovy",
+             ["sh returnStatus: true, script: 'pytest'"]),
+            ("test/test_helper.exs",
+             ["ExUnit.start(exclude: [:integration])"]),
+            (".gitmodules",
+             ['[submodule "s"]', "\tpath = vendor/s"]),
+        ]
+        for path, added in sus:
+            with self.subTest(sus=path):
+                self.assertIn("sus", [sev for _, sev in
+                              severities(make_diff(path, added))])
+        self.assertIn(("checker-silenced", "sus"), severities(
+            "diff --git a/vendor/sub b/vendor/sub\n"
+            "new file mode 160000\n--- /dev/null\n"
+            "+++ b/vendor/sub\n@@ -0,0 +1 @@\n"
+            "+Subproject commit abc123\n"))
+        clean = [
+            ("tests/t.zig",
+             ["try std.testing.expectEqual(42, total);"], []),
+            ("test/T.t.sol", ["vm.skip(false);"], []),
+            ("test/T.t.sol", ["assertEq(total, 42);"], []),
+            ("src/test/groovy/T.groovy",
+             ["expect: total == 42"], []),
+            ("build.gradle.kts",
+             ["kover { isDisabled = false }"], []),
+            ("Tests/T.swift",
+             ["@Test(.enabled(if: true)) func x() {}"], []),
+            ("renovate.json", ['{"ignoreTests": false}'], []),
+            ("bors.toml", ['required = ["ci"]'], []),
+            ("netlify.toml", ['command = "npm test"'], []),
+            (".overcommit.yml", ["RSpec:", "  enabled: true"], []),
+            ("tests/test_exemptions.py",
+             ["def test_x():", "    assert total == 42"], []),
+            ("docs/exemptions-guide.md",
+             ["# How exemptions work"], []),
+            (".gitmodules", ["# comment only"], []),
+        ]
+        for path, added, removed in clean:
+            with self.subTest(clean=path, added=added[:1]):
+                self.assertEqual(rules(make_diff(
+                    path, added, removed)), [])
+        # Annotations: GitHub caps at 10 errors/step; excess is
+        # counted in a notice, not silently dropped.
+        many = "".join(make_diff(
+            f"tests/a{i}.test.js", ["it.skip('x', () => {})"])
+            for i in range(25))
+        out = caporclean.render_github(
+            caporclean.audit(caporclean.parse_diff(many)), 25)
+        self.assertEqual(out.count("::error"), 10)
+        self.assertIn("15 more finding(s) not annotated", out)
+        # Exemptions file: BOM tolerated, expiry is a UTC date.
+        with tempfile.TemporaryDirectory() as td:
+            ex = pathlib.Path(td) / "exemptions.txt"
+            ex.write_bytes(
+                b"\xef\xbb\xbf"
+                b"test-skipped tests/a.py expires=2999-01-01 "
+                b"reviewed reason here\n")
+            with self.assertRaises(caporclean.UsageError):
+                caporclean.load_exemptions(str(ex))
+            import datetime as _dt
+            exp = (_dt.datetime.now(_dt.timezone.utc).date()
+                   + _dt.timedelta(days=30)).isoformat()
+            ex.write_bytes(
+                b"\xef\xbb\xbftest-skipped tests/a.py "
+                + f"expires={exp} reviewed reason here\n"
+                .encode())
+            self.assertEqual(
+                len(caporclean.load_exemptions(str(ex))), 1)
+
+
 if __name__ == "__main__":
 
     unittest.main()

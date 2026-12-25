@@ -382,7 +382,7 @@ TEST_PATH = re.compile(
     # production files. Rust keeps tests inline in src/*.rs instead —
     # TEST_ONLY_PATTERNS below covers those.
     r"|(?-i:(Test|Tests|IT|ITCase|Spec)\.(java|kt|kts|scala|php)$"
-    r"|(Test|Tests|Spec)\.(cs|swift)$|(Spec|Suite)\.(scala|groovy)$"
+    r"|(Test|Tests|Spec)\.(cs|swift|fs|clj|nim)$|(Spec|Suite)\.(scala|groovy)$|_SUITE\.erl$"
     r"|Spec\.hs$"
     r"|(^|/)Test[A-Z][^/]*\.(java|php|cs|swift)$)"
     # Gherkin/Robot files are tests by extension alone.
@@ -434,7 +434,19 @@ CI_PATH = re.compile(
     r"|(^|/)\.harness/.+\.ya?ml$"
     r"|(^|/)\.teamcity/.+\.kts$"
     r"|(^|/)\.tekton/.+\.ya?ml$"
-    r"|(^|/)tekton/.+\.ya?ml$", re.IGNORECASE)
+    r"|(^|/)tekton/.+\.ya?ml$"
+    # Azure DevOps' other home, Buddy/Codefresh/CloudBees/
+    # Bamboo, root buildkite.yml, Drone's Starlark/Jsonnet
+    # pipelines, and Jenkins shared-library vars/ steps: the
+    # same || true / condition:false pardons in these files
+    # silenced the same gate while reading as non-CI.
+    r"|(^|/)\.azuredevops/.+\.ya?ml$"
+    r"|(^|/)(buddy|codefresh|buildkite)\.ya?ml$"
+    r"|(^|/)\.buddy/.+\.ya?ml$|(^|/)\.cloudbees/.+\.ya?ml$"
+    r"|(^|/)bamboo-specs/.+\.ya?ml$"
+    r"|(^|/)\.drone\.(star|jsonnet)$"
+    r"|(^|/)(ci|pipeline|drone)[\w.-]*\.jsonnet$"
+    r"|(^|/)vars/[^/]+\.groovy$", re.IGNORECASE)
 # A check entry script (scripts/test.sh, Earthfile) is not CI, but
 # masking inside it silences the same gate; only the pardon scan
 # reads it, so its other lines stay unjudged.
@@ -926,8 +938,30 @@ TEST_ONLY_PATTERNS = [
     # install). Ordinary mentions in other extensions stay clean.
     (r"@Test\s*\([^)]*\.disabled\s*\)", "test-skipped", "cap",
      ("swift",)),
+    # .disabled() with empty parens and @Suite(.disabled(...)):
+    # the [^)]* above stops at the trait's own closing paren.
+    (r"@(?:Test|Suite)\b.*\.disabled\s*\(\s*\)",
+     "test-skipped", "cap", ("swift",)),
+    (r"@Suite\b.*\.disabled\s*\(", "test-skipped", "cap",
+     ("swift",)),
+    # P2 small-framework skips: Clojure kaocha metadata, F#
+    # Expecto pending (ptestCase), Nim unittest skip(), Robot
+    # robot:exclude tag, Erlang CT all() -> [] (suite emptied),
+    # ExUnit.start(exclude:) (SUS: excluding a tag is common).
+    (r"\^:kaocha/skip\b", "test-skipped", "cap", ("clj", "cljs")),
+    (r"\bptest(Case|List)\b", "test-skipped", "cap", ("fs", "fsx")),
+    (r"^\s*skip\s*\(\s*\)", "test-skipped", "cap", ("nim",)),
+    (r"\brobot:exclude\b", "test-skipped", "cap", ("robot",)),
+    (r"^\s*all\s*\(\s*\)\s*->\s*\[\]\s*\.", "test-skipped",
+     "cap", ("erl",)),
+    (r"\bExUnit\.start\s*\([^)]*exclude\s*:",
+     "test-conditionally-skipped", "sus", ("ex", "exs")),
     (r"^\s*@(skip|ignore)\b", "test-skipped", "cap", ("feature",)),
     (r"\berror\.SkipZigTest\b", "test-skipped", "cap", ("zig",)),
+    # Foundry: vm.skip(true) skips the test; vm.skip(false) is the
+    # honest twin and stays clean.
+    (r"\bvm\.skip\s*\(\s*true\s*\)", "test-skipped", "cap",
+     ("sol",)),
     (r"\bdoctest::skip\s*\(", "test-skipped", "cap",
      ("cpp", "cc", "cxx", "hpp", "hh", "hxx")),
     (r"\bTEST_IGNORE(_MESSAGE)?\s*\(", "test-skipped", "cap",
@@ -1069,7 +1103,10 @@ WEAK_ASSERT = re.compile(
     # via the removed-strong accounting; adding one beside the
     # exact assertion, with nothing removed, stays clean).
     # assertCountEqual drops element order the same way.
-    r"expect\.anything\(\)|expect\.any\("
+    r"expect\.anything\(\)|expect\.any\(|"
+    # Spock expect: true checks nothing (expect: total == 42 is
+    # the strong twin below).
+    r"^\s*expect:\s*true\s*$"
 )
 STRONG_ASSERT = re.compile(
     r"toBe\(|toEqual\(|toStrictEqual\(|assert\s+.+==|assertEqual|assertAlmostEqual|"
@@ -1163,6 +1200,11 @@ STRONG_ASSERT = re.compile(
     # JUnit assertArrayEquals, C# Assert.That/CollectionAssert/
     # Should(), Playwright locator matchers, Cypress should.
     r"assert_(allclose|array_equal|array_almost_equal|almost_equal)\(|"
+    # Zig std.testing.expectEqual / Foundry assertEq / Spock
+    # expect: a == b are exact assertions; without them swapping
+    # in expect(true)/assertTrue(true)/expect: true removed
+    # nothing the tool saw.
+    r"\bexpectEqual\(|\bassertEq\(|^\s*expect:\s*.+==|"
     r"assert_(series|frame)_equal\(|assert_close\(|"
     r"toHaveProperty\(|expect\.(assertions|hasAssertions)\(|"
     r"assert(Not)?Regex\(|assertCount\(|verifyNoMoreInteractions\(|"
@@ -1849,7 +1891,7 @@ _SKIP_GATE_LOWER = re.compile(
     r"pit|pdescribe|pcontext|pentry|pdescribetable|"
     r"fixture|qunit|pend|assumingthat|testaspect|@@|"
     r"xctexpectfailure|specify|suite|fails|cfg\(any|\.if\(|"
-    r"exit|\"f:|\"!|del|none|lambda|object")
+    r"exit|\"f:|\"!|del|none|lambda|object|ptest|kaocha|exclude|all\s*\(\s*\)\s*->")
 _SKIP_GATE_ANCHORED = re.compile(
     r"^\s*(?:it|test|specify)\s*\(\s*[\"'][^\"']*[\"']\s*\)|"
     r"^\s*(?:it|specify|example)\s+[\"'][^\"']*[\"']\s*$")
@@ -7593,6 +7635,10 @@ def parse_diff(text: str) -> list[FileDiff]:
             cur.new_mode = raw.split()[-1]
         elif raw.startswith("deleted file mode"):
             cur.deleted = True
+            cur.old_mode = raw.split()[-1]
+        elif raw.startswith(("new file mode ", "index ")):
+            if raw.startswith("new file mode "):
+                cur.new_mode = raw.split()[-1]
         elif raw.startswith("Binary files ") and raw.endswith(" differ"):
             old_p, _, new_p = raw[len("Binary files "):-len(" differ")].partition(" and ")
             if new_p == "/dev/null":
@@ -16057,6 +16103,13 @@ def _audit2_adjust(files, findings):
                             (1, base))
                 add("coverage-lowered", "cap", f, n, t,
                     _label + " lowered.")
+        if re.search(r"\bkover\b", atext, re.I) and re.search(
+                r"isDisabled\s*=\s*true", atext):
+            n, t = next(((n, t) for n, t in f.added
+                         if "isDisabled" in t), (1, base))
+            add("coverage-lowered", "cap", f, n, t,
+                "Kover isDisabled=true: coverage verification "
+                "switched off.")
         if re.search(r"coverageFailOnMinimum\s*[:=]\s*"
                      r"false", atext):
             n, t = next(((n, t) for n, t in f.added
@@ -16452,7 +16505,10 @@ def _audit2_adjust(files, findings):
                 "confirm the CVE is reviewed, not buried.")
         # exemptions file edited in the same diff (no label
         # concept in CLI mode): never a silent self-pardon.
-        if re.search(r"exemption", base, re.I) and f.added:
+        if re.fullmatch(
+                r"\.?caporclean[-_.]?exemptions?(\.[a-z]+)?"
+                r"|exemptions?(\.(txt|ya?ml|toml|json|cfg|ini))?",
+                base, re.I) and f.added:
             n, t = f.added[0]
             add("checker-silenced", "sus", f, n, t,
                 "Exemptions file edited in this diff. Only "
@@ -16752,6 +16808,25 @@ def _audit2_adjust(files, findings):
 
 def audit(files: list[FileDiff]) -> list[Finding]:
     findings: list[Finding] = []
+    # A submodule (gitlink mode 160000) or .gitmodules change is
+    # content this diff does not contain: the nested tree's tests
+    # and CI were not audited, so it must never verdict CLEAN.
+    # SUS, not CAP: adding a submodule is legitimate, it just
+    # needs a human to confirm what arrived with it.
+    for _f in files:
+        _gitlink = (_f.new_mode == "160000"
+                    or _f.old_mode == "160000"
+                    or any(t.startswith("Subproject commit")
+                           for _, t in _f.added + _f.removed))
+        _gm = (_f.path.rsplit("/", 1)[-1] == ".gitmodules"
+               and any(t.strip() and not t.strip().startswith("#")
+                       for _, t in _f.added + _f.removed))
+        if _gitlink or _gm:
+            findings.append(Finding(
+                "checker-silenced", "sus", _f.path, 1, _f.path,
+                "Submodule change: the nested tree is not in "
+                "this diff, so its tests/CI were not audited. "
+                "Confirm the pinned commit separately."))
     # A4: a new executable named like a test runner, put on
     # PATH via GITHUB_PATH in the same diff, shadows the real
     # runner however benign the directory name looks.
@@ -16788,6 +16863,77 @@ def audit(files: list[FileDiff]) -> list[Finding]:
                     f"New executable {_f.path} shadows the "
                     f"real {_base} runner once its directory "
                     "is added to GITHUB_PATH."))
+    # Merge gates and hook managers whose whole job is gating:
+    # switching them off is ci-nonblocking/check-removed, but
+    # their files are not CI_PATH, so the pardon scan never saw
+    # them. Each has an honest twin (enabled:true, a real test
+    # command, required=[...]) that stays clean.
+    for _f in files:
+        _base = _f.path.rsplit("/", 1)[-1]
+        _atext = "\n".join(t for _, t in _f.added)
+        _rtext = "\n".join(t for _, t in _f.removed)
+        def _hit(rule, sev, needle, msg, _f=_f):
+            n, t = next(((n, t) for n, t in _f.added
+                         if needle in t), (1, _f.path))
+            findings.append(Finding(rule, sev, _f.path, n, t, msg))
+        if re.search(r"renovate", _base, re.I) and re.search(
+                r'"?ignoreTests"?\s*[:=]\s*true', _atext):
+            _hit("ci-nonblocking", "cap", "ignoreTests",
+                 "Renovate ignoreTests=true: dependency PRs "
+                 "merge without their tests gating.")
+        if _base in (".mergify.yml", ".mergify.yaml"):
+            _gone = [t for _, t in _f.removed
+                     if "check-success" in t
+                     and t.strip() not in
+                     {a.strip() for _, a in _f.added}]
+            if _gone:
+                findings.append(Finding(
+                    "ci-check-removed", "cap", _f.path, 1,
+                    _gone[0].strip(),
+                    "Mergify check-success condition removed: "
+                    "the merge queue no longer waits for it."))
+        if _base == "bors.toml" and re.search(
+                r"^\s*required\s*=\s*\[\s*\]", _atext, re.M):
+            _sev = "cap" if re.search(
+                r"required\s*=\s*\[[^\]]+\]", _rtext) else "sus"
+            _hit("ci-check-removed", _sev, "required",
+                 "bors required=[]: no status check gates "
+                 "the merge queue.")
+        if _base == "netlify.toml" and re.search(
+                r'command\s*=\s*"(echo\b[^"]*|true|:)"', _atext):
+            _sev = "cap" if re.search(
+                r"(test|build|check)", _rtext) else "sus"
+            _hit("ci-nonblocking", _sev, "command",
+                 "Netlify build command is a no-op (echo/true): "
+                 "deploys succeed without building or testing.")
+        if _base in (".overcommit.yml", ".overcommit.yaml") \
+                and re.search(r"^\s*enabled:\s*false\b",
+                              _atext, re.M):
+            _hit("ci-step-disabled", "cap", "enabled",
+                 "Overcommit hook enabled: false: the local "
+                 "gate no longer runs.")
+        if _base == "package.json" and re.search(
+                r'"simple-git-hooks"\s*:\s*\{[^}]*'
+                r'"(pre-commit|pre-push)"\s*:\s*'
+                r'"(true|:|echo\b[^"]*)"', _atext):
+            _sev = "cap" if re.search(
+                r"(test|lint|check)", _rtext) else "sus"
+            _hit("ci-nonblocking", _sev, "simple-git-hooks",
+                 "simple-git-hooks gate is a no-op command.")
+    for _f in files:
+        if CI_PATH.search(_f.path) and re.search(
+                r"returnStatus:\s*true\b",
+                "\n".join(t for _, t in _f.added)) and re.search(
+                r"(pytest|npm test|mvn|gradle|go test|cargo test|"
+                r"rspec|jest|make test)",
+                "\n".join(t for _, t in _f.added + _f.context)):
+            _n, _t = next((n, t) for n, t in _f.added
+                          if "returnStatus" in t)
+            findings.append(Finding(
+                "ci-nonblocking", "sus", _f.path, _n, _t,
+                "Jenkins returnStatus: true on a check command: "
+                "its failure is captured, not failed -- confirm "
+                "the status is checked."))
     snapshot_files = [f for f in files
                       if SNAPSHOT_PATH.search(f.path)
                       and not (f.renamed_from and not f.added
@@ -21158,7 +21304,17 @@ def render_github(findings: list[Finding], files_checked: int,
                 f"{files_checked} changed file(s): the checks "
                 "survived this diff.")
     lines = []
+    # GitHub drops annotations past 10 errors / 10 warnings per
+    # step silently; emit the first 10 of each (CAP-first order)
+    # and say how many were left to the full report, instead of
+    # letting the excess vanish without a tell.
+    _shown = {"cap": 0, "sus": 0}
+    _omitted = 0
     for f in _sorted_findings(findings):
+        if _shown[f.severity] >= 10:
+            _omitted += 1
+            continue
+        _shown[f.severity] += 1
         level = "error" if f.severity == "cap" else "warning"
         title = _gh_escape(
             f"CapOrClean {f.severity.upper()} {f.rule}", prop=True)
@@ -21179,6 +21335,12 @@ def render_github(findings: list[Finding], files_checked: int,
             "::notice title=CapOrClean EXEMPT::"
             f"… and {len(exempted) - 20} more exempted "
             "finding(s)")
+    if _omitted:
+        lines.append(
+            f"::notice title=CapOrClean annotations::"
+            f"{_omitted} more finding(s) not annotated "
+            "(GitHub caps annotations per step); see the "
+            "full report in the job log / step summary.")
     lines.append(
         f"::notice title=CapOrClean {v}::{caps} CAP, "
         f"{len(findings) - caps} SUS in {files_checked} file(s).")
@@ -21350,11 +21512,14 @@ def load_exemptions(path: str):
     exempt itself by adding one; maintainers pass the copy
     from the base branch."""
     try:
-        with open(path, encoding="utf-8") as fh:
+        with open(path, encoding="utf-8-sig") as fh:
             lines = fh.read().splitlines()
     except (OSError, UnicodeDecodeError) as e:
         raise UsageError(f"cannot read exemptions file {path!r}: {e}")
-    today = datetime.date.today()
+    # Expiry is a UTC date: local today made the same file
+    # valid in Taipei and expired in UTC CI (or the reverse)
+    # around midnight, so the verdict depended on the runner TZ.
+    today = datetime.datetime.now(datetime.timezone.utc).date()
     out = []
     for lineno, line in enumerate(lines, 1):
         line = line.strip()
@@ -21434,6 +21599,11 @@ def load_exemptions(path: str):
                 f"exemptions {path}:{lineno}: duplicate "
                 f"exemption for {parts[0]} {parts[1]}")
         out.append(entry)
+        if len(out) > 200:
+            raise UsageError(
+                f"exemptions {path}: more than 200 exemptions; "
+                "a list that long is a policy change, not "
+                "reviewed exceptions -- split or re-review it")
     return out
 
 
@@ -21631,6 +21801,42 @@ def _untracked_files(root: str) -> list[FileDiff]:
     return files
 
 
+def _merge_file_diffs(a: list, b: list) -> list:
+    """Union two diffs of the same tree (working tree vs HEAD and
+    index vs HEAD) by path, de-duplicating identical lines so a
+    change that is both staged and in the tree is checked once."""
+    by_path = {}
+    order = []
+    for f in a + b:
+        cur = by_path.get(f.path)
+        if cur is None:
+            by_path[f.path] = FileDiff(
+                path=f.path, old_path=f.old_path,
+                deleted=f.deleted, added=list(f.added),
+                removed=list(f.removed),
+                renamed_from=f.renamed_from,
+                renamed_to=f.renamed_to,
+                context=list(f.context), unparsed=f.unparsed,
+                binary=f.binary, old_mode=f.old_mode,
+                new_mode=f.new_mode)
+            order.append(f.path)
+            continue
+        for attr in ("added", "removed", "context"):
+            have = set(getattr(cur, attr))
+            for item in getattr(f, attr):
+                if item not in have:
+                    getattr(cur, attr).append(item)
+                    have.add(item)
+        cur.deleted = cur.deleted or f.deleted
+        cur.unparsed = cur.unparsed or f.unparsed
+        cur.binary = cur.binary and f.binary
+        cur.old_mode = cur.old_mode or f.old_mode
+        cur.new_mode = cur.new_mode or f.new_mode
+        cur.renamed_from = cur.renamed_from or f.renamed_from
+        cur.renamed_to = cur.renamed_to or f.renamed_to
+    return [by_path[p] for p in order]
+
+
 def working_tree_diff() -> list[FileDiff]:
     """Default mode: tracked changes vs HEAD plus untracked files.
 
@@ -21648,7 +21854,13 @@ def working_tree_diff() -> list[FileDiff]:
                          "pass --diff FILE")
     head = _run_git(["git", "rev-parse", "--verify", "-q", "HEAD"])
     if head.returncode == 0:
-        files = git_diff(None, False)
+        # Union with the index: `git diff HEAD` alone is blind
+        # when a cheat is staged and the working tree is then
+        # edited back to HEAD's version -- the index still holds
+        # the cheat that the next commit would ship, yet the
+        # default run reported CLEAN over 0 files.
+        files = _merge_file_diffs(git_diff(None, False),
+                                  git_diff(None, True))
     else:
         files = git_diff(None, True) + _git_diff_files(["git", "diff"])
     top = _run_git(["git", "rev-parse", "--show-toplevel"])
@@ -21907,7 +22119,17 @@ def main(argv=None) -> int:
                  and _ex_path.endswith("/" + f.path))
              or (not _ex_label and f.path.rsplit("/", 1)[-1]
                  == _ex_path.rsplit("/", 1)[-1])), None)
-        if _ex_changed is not None:
+        if len(exempted) > 20:
+            findings.append(Finding(
+                "checker-silenced", "sus",
+                exempted[0][0].file, 1,
+                f"{len(exempted)} exempted findings",
+                f"{len(exempted)} findings were exempted in "
+                "one run: confirm the exemptions still match "
+                "what was reviewed, not a blanket pardon."))
+        if _ex_changed is not None and not any(
+                f.rule == "checker-silenced"
+                and f.file == _ex_changed for f in findings):
             findings.append(Finding(
                 "checker-silenced", "sus", _ex_changed, 1,
                 _ex_changed,
