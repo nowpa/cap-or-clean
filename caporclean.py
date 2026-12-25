@@ -21378,10 +21378,10 @@ def load_exemptions(path: str):
                  if seg not in ("", ".")]
         _literal = []
         for seg in _segs:
-            if "*" in seg or "?" in seg or "[!" in seg:
+            if "*" in seg or "?" in seg or "[" in seg:
                 break
             _literal.append(seg)
-        _wild = any("*" in seg or "?" in seg or "[!" in seg
+        _wild = any("*" in seg or "?" in seg or "[" in seg
                     for seg in _segs)
         _narrow_q = (len(_segs) == 1 and "?" in _segs[0]
                      and "*" not in _segs[0]

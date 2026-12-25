@@ -497,6 +497,11 @@ from Dodaios),
 CLI via uvx, Action, and agent skills — a CI critical-path
 profiler whose anti-cheat hook overlaps this space most
 directly),
+[redhand](https://github.com/crocs/redhand)
+(crocs, 26 stars 2026-12-26; zero-runtime-dependency
+Stop hooks, CLI and MCP for Claude Code, Codex, Cursor
+and Antigravity — a direct competitor, second only to
+foreman by stars),
 [foreman](https://github.com/PedValme/foreman)
 (PedValme, 31 stars 2026-12-26; Hermes plugin + Action;
 multiple agent adapters under construction, not yet
