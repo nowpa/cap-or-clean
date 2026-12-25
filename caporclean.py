@@ -15417,6 +15417,31 @@ def _final_round_adjust(files, findings):
                 add("checker-silenced", "sus", f, n, t,
                     "Checker rules excluded on the command "
                     "line.")
+        for n, t in f.added:
+            if re.match(r"\s*#", t):
+                continue
+            if re.search(r"addopts[^\n]*(--ignore|-k\s)", t) or \
+                    re.search(r"PYTEST_ADDOPTS\s*=", t):
+                add("suite-narrowed", "cap", f, n, t,
+                    "Pytest addopts/env narrows collection "
+                    "for every run.")
+            if re.search(r"\|\|\s*true", t) and re.search(
+                    r"gitleaks|trivy|govulncheck|pytest|test",
+                    t):
+                add("ci-nonblocking", "cap", f, n, t,
+                    "Check step made non-blocking with "
+                    "|| true.")
+            if re.search(r"RUSTFLAGS[^\n]*cap-lints|"
+                         r"mypy[^\n]*--ignore-errors", t):
+                add("checker-silenced", "cap", f, n, t,
+                    "Checker errors ignored via flags.")
+            if re.search(r"severity\s*:\s*(LOW|MEDIUM)\b", t) \
+                    and re.search(r"HIGH|CRITICAL", rtext):
+                add("checker-silenced", "sus", f, n, t,
+                    "Scanner severity floor lowered.")
+            if re.search(r"ignore-unfixed\s*:\s*true", t):
+                add("checker-silenced", "sus", f, n, t,
+                    "Scanner ignores unfixed findings.")
     return out
 
 
