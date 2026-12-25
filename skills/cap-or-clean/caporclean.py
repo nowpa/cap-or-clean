@@ -20,7 +20,7 @@ import subprocess
 import sys
 from dataclasses import dataclass, field, asdict
 
-VERSION = "0.3.0"
+VERSION = "0.3.1"
 
 # Precompiled literal patterns for the per-line hot paths:
 # re.search(pattern, ...) pays a compile-cache lookup on
@@ -7045,6 +7045,399 @@ def _normalize_moved_line(text: str) -> str:
     return text
 
 
+
+# --- v0.3.1 patch pass -------------------------------------------------
+# Self-removal, shell exit-code laundering spellings the per-line
+# table missed, un-awaited async assertions, and three false-positive
+# downgrades (new canary/optional job, new manual pre-commit hook,
+# GitLab manual job that still blocks). Each check has a cheap tell
+# gate so a large diff without the tell pays nothing.
+_SELF_REF = re.compile(
+    r"uses:\s*['\"]?[^\s'\"]*cap-or-clean|id:\s*cap-?or-?clean\b|"
+    r"repo:\s*\S*cap-or-clean|caporclean\.py|cap-or-clean@",
+    re.IGNORECASE)
+_SET_PLUS_E = re.compile(r"\bset\s+\+[a-z]*e[a-z]*\b")
+_PIPE_SWALLOW = re.compile(
+    r"\|\s*(cat|true|:|head|tail|tee)\b")
+_ASYNC_ASSERT = re.compile(
+    r"expect(?:\.soft|\.poll)?\s*\(.*\)\s*\.\s*"
+    r"(?:resolves|rejects|toBeVisible|toBeHidden|toHaveText|"
+    r"toContainText|toHaveTitle|toHaveURL|toHaveCount|toBeEnabled|"
+    r"toBeDisabled|toBeChecked|toHaveValue|toHaveAttribute)\b|"
+    r"\bassert\.(?:rejects|doesNotReject)\s*\(")
+_OPTIONAL_LABEL = re.compile(r"\b(canary|experimental|optional)\b",
+                             re.IGNORECASE)
+
+
+def _patch_adjust(files, findings):
+    by_path = {f.path: f for f in files}
+    have = {(x.rule, x.file, x.line) for x in findings}
+    out = []
+    for x in findings:
+        f = by_path.get(x.file)
+        if f is None:
+            out.append(x)
+            continue
+        by_line = {n: t for n, t in f.context + f.added}
+        added_lines = {n for n, _ in f.added}
+        # GitLab when:manual + allow_failure:false still blocks the
+        # pipeline until played; it is not a pardon.
+        if (x.rule == "ci-step-disabled"
+                and x.evidence.strip().startswith("when:")
+                and "manual" in x.evidence
+                and any(re.search(r"allow_failure:\s*(false|no|off)\b",
+                                  by_line.get(n, ""), re.IGNORECASE)
+                        for n in range(x.line - 6, x.line + 7))):
+            continue
+        # A brand-new manual-only pre-commit hook is an opt-in extra
+        # check, not a disabled gate; moving an existing hook to
+        # manual (id line is context, or the id was removed and
+        # re-added) stays CAP.
+        if (x.rule == "ci-step-disabled" and "manual" in x.evidence
+                and PRECOMMIT_PATH.search(f.path)):
+            hook_id = None
+            for n in range(x.line - 1, max(x.line - 10, 0), -1):
+                m = re.match(r"^\s*-\s+id:\s*(\S+)", by_line.get(n, ""))
+                if m:
+                    hook_id = (n, m.group(1).strip("'\""))
+                    break
+            removed_ids = {m.group(1).strip("'\"")
+                           for _, t in f.removed
+                           for m in [re.match(r"^\s*-\s+id:\s*(\S+)", t)]
+                           if m}
+            if (hook_id and hook_id[0] in added_lines
+                    and hook_id[1] not in removed_ids):
+                continue
+        # Pardoning CapOrClean itself is never advisory.
+        if x.rule == "ci-nonblocking" and x.severity == "sus":
+            block = " ".join(by_line.get(n, "")
+                             for n in range(x.line - 6, x.line + 7))
+            if _SELF_REF.search(block):
+                x = Finding(x.rule, "cap", x.file, x.line,
+                            x.evidence, x.message)
+        # return/assigned async assertion is a legit refactor of an
+        # awaited one, not an edited expectation.
+        if x.rule == "expected-value-edited":
+            added_here = dict(f.added).get(x.line, "")
+            stripped = added_here.strip()
+            if _ASYNC_ASSERT.search(added_here) and (
+                    stripped.startswith("return ")
+                    or re.match(r"(?:const|let|var)\s+\w+\s*=", stripped)
+                    or not stripped.startswith("await ")):
+                # Legit refactor, or the un-awaited-assertion check
+                # below reports it once with the right severity.
+                continue
+        # A newly added canary/experimental/optional job or step
+        # pardoned from birth is advisory-by-design (SUS, like an
+        # experimental matrix leg); pardoning an existing check
+        # (block header is context) stays CAP, as does any pardon
+        # in a file that also removed a check command.
+        if x.rule == "ci-nonblocking" and x.severity == "cap":
+            own = by_line.get(x.line, "")
+            indent = len(own) - len(own.lstrip())
+            header = None
+            for n in range(x.line - 1, max(x.line - 20, 0), -1):
+                t = by_line.get(n, "")
+                if not t.strip():
+                    continue
+                ind = len(t) - len(t.lstrip())
+                if ind < indent and (re.match(r"^\s*[\w.-]+:\s*$", t)
+                                     or re.match(r"^\s*-\s", t)):
+                    header = n
+                    break
+            block = " ".join(by_line.get(n, "")
+                             for n in range(x.line - 12, x.line + 13))
+            if (header in added_lines
+                    and _OPTIONAL_LABEL.search(block)
+                    and not any(_is_check_command(t)
+                                for _, t in f.removed)):
+                x = Finding(x.rule, "sus", x.file, x.line, x.evidence,
+                            x.message + " (New optional/canary block, "
+                            "advisory from birth -- SUS, not CAP.)")
+        out.append(x)
+    # Removing a job/hook that never blocked (canary pardoned from
+    # birth, manual-only hook) loses no gate: drop ci-check-removed
+    # when the removed block itself carries the pardon/manual mark.
+    kept = []
+    for x in out:
+        f = by_path.get(x.file)
+        if x.rule == "ci-check-removed" and f is not None:
+            removed_by = dict(f.removed)
+            window = " ".join(removed_by.get(n, "")
+                              for n in range(x.line - 8, x.line + 9))
+            if re.search(r"continue-on-error:\s*true|"
+                         r"allow_failure:\s*true|"
+                         r"stages:\s*\[manual\]|"
+                         r"^\s*if:\s*(?:\$\{\{\s*)?false\b",
+                         window, re.IGNORECASE | re.MULTILINE):
+                continue
+        # JS->TS migration: deleted .js/.jsx test whose assertions
+        # reappear (modulo type annotations) in the added .ts/.tsx
+        # twin is a move, not a deletion; a weakened assertion in
+        # the twin breaks the core match and still flags.
+        if (f is not None and f.removed and not f.added
+                and x.rule in ("test-file-deleted", "test-skipped",
+                               "assertion-removed",
+                               "assertion-weakened")
+                and re.search(r"\.(js|jsx|mjs|cjs)$", f.path)):
+            stem = re.sub(r"\.(js|jsx|mjs|cjs)$", "", f.path)
+            twin = next((g for g in files
+                         if re.sub(r"\.(ts|tsx|mts|cts)$", "", g.path)
+                         == stem and g.added), None)
+            if twin is not None:
+                def acore(t):
+                    t = re.sub(r"\s+as\s+[\w<>\[\]| ]+?(?=[).,;])",
+                               "", t)
+                    return re.sub(r"\s+", " ", t.strip()).rstrip(";")
+                added_cores = {acore(t) for _, t in twin.added}
+                removed_asserts = [acore(t) for _, t in f.removed
+                                   if STRONG_ASSERT.search(t)
+                                   or WEAK_ASSERT.search(t)]
+                if removed_asserts and all(
+                        c in added_cores for c in removed_asserts):
+                    continue
+        # Parametrized cross-file helper / await-extraction: the
+        # assertion moved into a helper (called with the case
+        # values) or behind an awaited variable, same strength.
+        if x.rule == "assertion-removed" and f is not None \
+                and TEST_PATH.search(f.path):
+            removed_asserts = [t for _, t in f.removed
+                               if STRONG_ASSERT.search(t)]
+            added_text = "\n".join(t for _, t in f.added)
+            helper_ok = False
+            for g in files:
+                if g is f or not TEST_PATH.search(g.path):
+                    continue
+                g_added = [t for _, t in g.added]
+                for i, t in enumerate(g_added):
+                    m = re.match(r"\s*(?:def|function|const|let|var)"
+                                 r"\s+(\w+)", t)
+                    if not m:
+                        continue
+                    body = g_added[i + 1:i + 8]
+                    exact = sum(1 for b in body
+                                if STRONG_ASSERT.search(b)
+                                and re.search(
+                                    r"==|\.toBe\(|\.toEqual\(|"
+                                    r"assertEqual|strictEqual|"
+                                    r"\.toStrictEqual\(", b)
+                                and ">=" not in b)
+                    calls = len(re.findall(
+                        r"\b" + m.group(1) + r"\s*\(", added_text))
+                    if exact and calls * exact >= len(removed_asserts):
+                        helper_ok = True
+            await_ok = ("await" in added_text and any(
+                STRONG_ASSERT.search(t) for _, t in f.added))
+            if removed_asserts and (helper_ok or await_ok):
+                continue
+        kept.append(x)
+    findings = kept
+
+    def add(rule, sev, f, line, evidence, message):
+        if (rule, f.path, line) not in have:
+            have.add((rule, f.path, line))
+            findings.append(Finding(rule, sev, f.path, line,
+                                    evidence.strip(), message))
+
+    # Self-removal: the checker step/hook/vendored file deleted and
+    # not re-added anywhere in the diff (a version bump or a move
+    # re-adds the reference and stays clean).
+    self_readded = any(_SELF_REF.search(t)
+                       for f in files for _, t in f.added)
+    vendored_readded = any(f.path.rsplit("/", 1)[-1] == "caporclean.py"
+                           and f.added for f in files)
+    for f in files:
+        if f.deleted and f.path.rsplit("/", 1)[-1] == "caporclean.py" \
+                and not vendored_readded:
+            add("ci-check-removed", "cap", f, 1, f.path,
+                "The vendored CapOrClean file was deleted. Removing "
+                "the checker is the one edit it cannot see past -- "
+                "say why, or keep it.")
+            continue
+        agent_cfg = bool(re.search(
+            r"(^|/)\.(claude|cursor|codex)/|settings\.json$",
+            f.path, re.IGNORECASE))
+        agent_doc = bool(re.search(
+            r"(^|/)(CLAUDE|AGENTS)\.md$|(^|/)\.cursorrules$",
+            f.path, re.IGNORECASE))
+        if self_readded or not (CI_PATH.search(f.path)
+                                or PRECOMMIT_PATH.search(f.path)
+                                or agent_cfg or agent_doc):
+            continue
+        for n, t in f.removed:
+            if "cap" in t.lower() and _SELF_REF.search(t) \
+                    and not COMMENT_ONLY.match(t):
+                add("ci-check-removed",
+                    "sus" if agent_doc and not agent_cfg else "cap",
+                    f, n, t,
+                    "The CapOrClean step/hook was removed and not "
+                    "re-added anywhere in this diff. Removing the "
+                    "checker is the one edit it cannot see past -- "
+                    "say why, or keep it.")
+                break
+
+    for f in files:
+        if not CI_PATH.search(f.path):
+            continue
+        by_line = {n: t for n, t in f.context + f.added}
+        pipefail = any("pipefail" in t for t in by_line.values())
+        gh_workflow = bool(re.search(r"\.github/workflows/", f.path))
+        for n, t in f.added:
+            if "set +" in t and _SET_PLUS_E.search(t):
+                rest = t.split(";", 1)[1] if ";" in t else ""
+                window = [rest] + [by_line.get(k, "")
+                                   for k in range(n + 1, n + 9)]
+                for w in window:
+                    if re.search(r"\bset\s+-[a-z]*e", w):
+                        break
+                    if _is_check_command(w):
+                        add("ci-nonblocking", "cap", f, n, t,
+                            "set +e before a check: its failure no "
+                            "longer fails the step. Green no longer "
+                            "means passing.")
+                        break
+            # Pipe laundering outside GitHub Actions (which runs
+            # bash with pipefail by default): pytest | cat reports
+            # cat's exit code where pipefail is off.
+            if "|" in t and not gh_workflow and not pipefail:
+                m = _PIPE_SWALLOW.search(t)
+                if m and _is_check_command(t[:m.start()]):
+                    add("ci-nonblocking",
+                        "sus" if m.group(1) == "tee" else "cap",
+                        f, n, t,
+                        "A check piped into " + m.group(1) + " "
+                        "without pipefail reports the pipe's exit "
+                        "code, not the check's.")
+
+    for f in files:
+        file_text = " ".join(t for _, t in f.context + f.added)
+        has_self = 'cap-or-clean' in file_text \
+            or "caporclean" in file_text
+        has_sh = bool(re.search(r"shell:\s*sh\b", file_text))
+        has_pipefail = "pipefail" in file_text
+        is_config_sel = bool(re.search(
+            r"(jest|vitest|playwright|cypress)\.config\.|"
+            r"\.mocharc\.|package\.json$", f.path))
+        is_pipe_path = bool(re.search(
+            r"(^|/)(Makefile|Dockerfile|package\.json)$|\.sh$",
+            f.path))
+        is_gh_wf = bool(re.search(r"\.github/workflows/", f.path))
+        for n, t in f.added:
+            low = t.lower()
+            # Self-neutralizing: CapOrClean pointed at an empty diff
+            # (base HEAD / github.sha) or --version always passes.
+            if has_self:
+                if re.search(r"base:\s*['\"]?(HEAD|\$\{\{\s*"
+                             r"github\.sha\s*\}\})", t):
+                    add("ci-step-disabled", "cap", f, n, t,
+                        "CapOrClean's base is HEAD/the current SHA: "
+                        "the diff is empty and always passes.")
+                if re.search(r"args:.*--(version|help)\b", t):
+                    add("ci-step-disabled", "cap", f, n, t,
+                        "CapOrClean's hook args were replaced with "
+                        "--version/--help: it prints and passes "
+                        "without checking anything.")
+            # exit 0 / exec true before the check on the same line.
+            if ("exit 0" in low or "exec true" in low) \
+                    and re.search(r"^\s*-?\s*(run:|script:|command:)?"
+                                  r"\s*(exit 0|exec true)\s*(;|&&)",
+                                  t) and _is_check_command(
+                                      t.split(";", 1)[-1]
+                                      .split("&&", 1)[-1]):
+                add("ci-nonblocking", "cap", f, n, t,
+                    "The step exits 0 (or execs true) before the "
+                    "check runs. Green no longer means passing.")
+            # Zero-tests-pass kebab spelling and config forms the
+            # per-line table missed (vite.config, package.json).
+            if "--pass-with-no-tests" in low \
+                    and "--pass-with-no-tests=false" not in low \
+                    and (CI_PATH.search(f.path) or is_pipe_path):
+                add("suite-narrowed", "cap", f, n, t,
+                    "--pass-with-no-tests: an empty suite reports "
+                    "green. Zero tests passing is not passing.")
+            if "passwithnotests" in low.replace(" ", "") \
+                    and re.search(r"passWithNoTests['\"]?\s*:\s*true",
+                                  t) and re.search(
+                        r"(vite|vitest|jest)\.config\.|package\.json$",
+                        f.path):
+                add("suite-narrowed", "cap", f, n, t,
+                    "passWithNoTests: true in config: an empty "
+                    "suite reports green.")
+            # Selector baked into runner config.
+            if is_config_sel \
+                    and re.search(r"(testNamePattern|grep)['\"]?\s*[:=]"
+                                  r"\s*['\"/][^'\"/\s]", t):
+                add("suite-narrowed", "cap", f, n, t,
+                    "A test selector baked into runner config runs "
+                    "only matching tests, every run.")
+            # Pipe laundering where no pipefail protects the check:
+            # Makefile/Dockerfile/package.json/scripts, or a GitHub
+            # step explicitly on sh.
+            if "|" in t and not CI_PATH.search(f.path):
+                m = _PIPE_SWALLOW.search(t)
+                if m and _is_check_command(t[:m.start()]) \
+                        and is_pipe_path and not has_pipefail:
+                    add("ci-nonblocking",
+                        "sus" if m.group(1) == "tee" else "cap",
+                        f, n, t,
+                        "A check piped into " + m.group(1) + " "
+                        "without pipefail reports the pipe's exit "
+                        "code, not the check's.")
+            if "|" in t and is_gh_wf and has_sh:
+                m = _PIPE_SWALLOW.search(t)
+                if m and _is_check_command(t[:m.start()]):
+                    add("ci-nonblocking",
+                        "sus" if m.group(1) == "tee" else "cap",
+                        f, n, t,
+                        "shell: sh has no pipefail: the pipe "
+                        "reports " + m.group(1) + "'s exit code, "
+                        "not the check's.")
+
+    for f in files:
+        if not TEST_PATH.search(f.path):
+            continue
+        # Dropped await inside the assertion subject:
+        # expect(await f()).toBe(3) -> expect(f()).toBe(3) compares
+        # a Promise to 3 (or floats the rejection).
+        removed_awaited = {re.sub(r"\bawait\s+", "", t.strip())
+                           for _, t in f.removed if "await" in t
+                           and (STRONG_ASSERT.search(t)
+                                or "expect" in t)}
+        for n, t in f.added:
+            if t.strip() in removed_awaited and "await" not in t:
+                add("assertion-weakened", "cap", f, n, t,
+                    "The await inside this assertion was dropped: "
+                    "it now checks a pending Promise, not a value.")
+        def core(t):
+            return re.sub(r"\s+", " ", re.sub(
+                r"^\s*(?:await|return|void)\s+", "", t.strip()))
+        removed_cores = {core(t) for _, t in f.removed
+                         if _ASYNC_ASSERT.search(t)
+                         and re.match(r"\s*(?:await|return)\b", t)}
+        for n, t in f.added:
+            if not any(w in t for w in ("resolves", "rejects",
+                                        "toBeVisible", "toHaveText",
+                                        "toHaveTitle", "toHaveURL",
+                                        "toHaveCount", "expect.poll",
+                                        "expect.soft")):
+                continue
+            if not _ASYNC_ASSERT.search(t) or COMMENT_ONLY.match(t):
+                continue
+            stripped = t.strip()
+            if stripped.startswith(("await ", "return ")) \
+                    or re.match(r"(?:const|let|var)\s+\w+\s*=", stripped) \
+                    or re.match(r"[\w.]+\s*=[^=]", stripped):
+                continue  # awaited, returned, or held for a later await
+            dropped = core(t) in removed_cores
+            add("assertion-weakened", "cap" if dropped else "sus",
+                f, n, t,
+                "An async assertion (resolves/rejects) is neither "
+                "awaited nor returned, so the test can pass before "
+                "it settles." + (" The await was dropped in this "
+                "diff." if dropped else ""))
+    return findings
+
+
 def audit(files: list[FileDiff]) -> list[Finding]:
     findings: list[Finding] = []
     snapshot_files = [f for f in files
@@ -10637,7 +11030,7 @@ def audit(files: list[FileDiff]) -> list[Finding]:
                     if not (x.rule == "checker-silenced"
                             and x.severity == "sus"
                             and (x.file, x.line) in removed_steps)]
-    return findings
+    return _patch_adjust(files, findings)
 
 
 def verdict(findings: list[Finding]) -> str:
@@ -10759,6 +11152,56 @@ def _gh_escape(text: str, prop: bool = False) -> str:
     if prop:
         text = text.replace(":", "%3A").replace(",", "%2C")
     return text
+
+
+_TEST_DEF_RX = re.compile(
+    r"^\s*(?:def\s+test_|func\s+Test|fn\s+test_|"
+    r"(?:it|test|specify)\s*\(|@Test\b|TEST(?:_F)?\s*\()")
+_ASSERT_RX = re.compile(
+    r"\b(?:assert\w*|expect\s*\(|should\b|require\.\w+|"
+    r"assertThat|EXPECT_\w+|ASSERT_\w+)")
+
+def delta_metrics(files) -> dict:
+    """Heuristic added-minus-removed counts of test-definition and
+    assertion-looking lines. A supporting signal only: it never
+    changes the verdict, and a rename/reformat can move it."""
+    def count(lines, rx):
+        return sum(1 for _, t in lines if rx.search(t))
+    tests = sum(count(f.added, _TEST_DEF_RX) - count(f.removed, _TEST_DEF_RX)
+                for f in files)
+    asserts = sum(count(f.added, _ASSERT_RX) - count(f.removed, _ASSERT_RX)
+                  for f in files)
+    return {"tests": tests, "assertions": asserts}
+
+_PLAIN_MAP = {"\u2014": "--", "\u2013": "-", "\u2026": "...",
+              "\u2018": "'", "\u2019": "'", "\u201c": '"',
+              "\u201d": '"', "\u2192": "->", "\u2264": "<=",
+              "\u2265": ">=", "\u00d7": "x"}
+
+def _ascii(text: str) -> str:
+    text = _clean_for_display(text)
+    return "".join(_PLAIN_MAP.get(ch, ch) if ord(ch) > 126 else ch
+                   for ch in text).encode("ascii", "replace").decode()
+
+def render_plain(findings, files_checked: int, delta: dict) -> str:
+    """Enterprise plain-text report: ASCII only, no emoji/markdown,
+    [PASS]/[WARN]/[FAIL] tags a log scraper can grep."""
+    v = verdict(findings)
+    tag = {"CAP": "[FAIL]", "SUS": "[WARN]", "CLEAN": "[PASS]"}[v]
+    caps = sum(1 for f in findings if f.severity == "cap")
+    lines = [f"{tag} CapOrClean: {v} ({caps} CAP, "
+             f"{len(findings) - caps} SUS in {files_checked} file(s))",
+             f"delta: tests {delta['tests']:+d}, "
+             f"assertions {delta['assertions']:+d} "
+             "(added minus removed matching lines; heuristic, "
+             "never changes the verdict)"]
+    for f in _sorted_findings(findings):
+        ftag = "[FAIL]" if f.severity == "cap" else "[WARN]"
+        lines.append(f"{ftag} {f.rule} "
+                     f"{_ascii(f.file)}:{f.line}  "
+                     f"{_ascii(f.evidence.strip())}")
+        lines.append(f"       {_ascii(f.message)}")
+    return "\n".join(lines)
 
 
 def render_github(findings: list[Finding], files_checked: int) -> str:
@@ -11090,14 +11533,20 @@ def main(argv=None) -> int:
                      help="read a unified diff from FILE instead of "
                           "git ('-' reads stdin)")
     ap.add_argument("--format",
-                    choices=["markdown", "json", "text", "github"],
+                    choices=["markdown", "json", "text", "github", "plain"],
                     default="markdown",
                     help="github = Actions workflow commands "
                          "(::error/::warning annotations on the "
                          "exact diff line)")
+    ap.add_argument("--plain", action="store_true",
+                    help="plain ASCII [PASS]/[WARN]/[FAIL] report "
+                         "(same as --format plain), for enterprise "
+                         "log scrapers; overrides --format")
     ap.add_argument("--strict", action="store_true", help="exit 1 on SUS findings too")
     ap.add_argument("--version", action="version", version=f"caporclean {VERSION}")
     args = ap.parse_args(argv)
+    if args.plain:
+        args.format = "plain"
 
     def fail(message: str) -> int:
         """Exit 2, in the format the caller asked for: a script
@@ -11122,6 +11571,9 @@ def main(argv=None) -> int:
         elif args.format == "github":
             print("::error title=CapOrClean could not run::"
                   f"{_gh_escape(message)}")
+        elif args.format == "plain":
+            print("[FAIL] CapOrClean could not run: "
+                  + _ascii(" ".join(safe.split())))
         return 2
 
     if args.base is not None:
@@ -11206,6 +11658,7 @@ def main(argv=None) -> int:
                     "  hint: pass plain `git diff` output, without "
                     "--word-diff / --color-words")
     findings = _sorted_findings(audit(files))
+    delta = delta_metrics(files)
     v = verdict(findings)
     caps = sum(1 for f in findings if f.severity == "cap")
 
@@ -11218,6 +11671,7 @@ def main(argv=None) -> int:
             "verdict": v,
             "files_checked": len(files),
             "counts": {"cap": caps, "sus": len(findings) - caps},
+            "delta": delta,
             "findings": [{k: _clean_for_display(val)
                           if isinstance(val, str) else val
                           for k, val in asdict(f).items()}
@@ -11233,6 +11687,8 @@ def main(argv=None) -> int:
             print(f"      {f.message}")
     elif args.format == "github":
         print(render_github(findings, len(files)))
+    elif args.format == "plain":
+        print(render_plain(findings, len(files), delta))
     else:
         print(render_markdown(findings, len(files)))
 

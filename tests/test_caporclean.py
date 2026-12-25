@@ -1544,6 +1544,293 @@ copy to tests/test_x.py.bak
         self.assertLess(action.index("--format github"),
                         action.index("tee -a"))
 
+    def test_self_removal_and_shell_laundering(self):
+        wf = ".github/workflows/ci.yml"
+        def ctx(path, body):
+            return (f"diff --git a/{path} b/{path}\n--- a/{path}\n"
+                    f"+++ b/{path}\n@@ -1,20 +1,30 @@\n{body}\n")
+        # Removing the checker itself: CAP; version bump: clean.
+        self.assertIn(("ci-check-removed", "cap"), severities(ctx(wf,
+            "     steps:\n-      - uses: nowpa/cap-or-clean@v0.3.0\n"
+            "       - run: pytest")))
+        self.assertEqual(rules(ctx(wf,
+            "     steps:\n-      - uses: nowpa/cap-or-clean@v0.3.0\n"
+            "+      - uses: nowpa/cap-or-clean@v0.3.1\n"
+            "       - run: pytest")), [])
+        self.assertIn(("ci-check-removed", "cap"), severities(
+            "diff --git a/caporclean.py b/caporclean.py\n"
+            "deleted file mode 100755\n--- a/caporclean.py\n"
+            "+++ /dev/null\n@@ -1,1 +0,0 @@\n-x = 1\n"))
+        self.assertIn(("ci-check-removed", "cap"), severities(ctx(
+            ".pre-commit-config.yaml",
+            "     hooks:\n-      - id: cap-or-clean\n"
+            "       - id: ruff")))
+        # Agent-hook self-removal: CAP in config, SUS in instruction
+        # docs; an unrelated settings edit stays clean.
+        self.assertIn(("ci-check-removed", "cap"), severities(ctx(
+            ".claude/settings.json",
+            '-  "command": "python3 caporclean.py --staged"\n'
+            '+  "command": "true"')))
+        self.assertIn(("ci-check-removed", "sus"), severities(ctx(
+            "AGENTS.md",
+            "-Run `python3 caporclean.py --staged` before done.\n"
+            "+Be nice.")))
+        self.assertEqual(rules(ctx(".claude/settings.json",
+            '-  "model": "opus"\n+  "model": "sonnet"')), [])
+        # Pardoning the checker step is CAP, not unknown-action SUS.
+        self.assertIn(("ci-nonblocking", "cap"), severities(ctx(wf,
+            "     steps:\n       - uses: nowpa/cap-or-clean@v0.3.1\n"
+            "+        continue-on-error: true")))
+        # set +e spellings and pipe laundering (non-GitHub).
+        self.assertIn(("ci-nonblocking", "cap"), severities(ctx(wf,
+            "     steps:\n-      - run: pytest\n"
+            "+      - run: set +e; pytest")))
+        self.assertEqual(rules(ctx(wf,
+            "     steps:\n-      - run: ./deploy.sh\n"
+            "+      - run: set +e; ./deploy.sh")), [])
+        self.assertIn(("ci-nonblocking", "cap"), severities(ctx(
+            ".gitlab-ci.yml",
+            " test:\n-  script: pytest\n+  script: pytest | cat")))
+        self.assertIn(("ci-nonblocking", "sus"), severities(ctx(
+            ".gitlab-ci.yml",
+            " test:\n-  script: pytest\n"
+            "+  script: pytest | tee test.log")))
+        self.assertEqual(rules(ctx(".gitlab-ci.yml",
+            " test:\n-  script: pytest\n+  script:\n"
+            "+    - set -o pipefail\n+    - pytest | cat")), [])
+        # Already caught, locked in: zero-tests-pass and Makefile.
+        self.assertIn(("suite-narrowed", "cap"), severities(ctx(wf,
+            "     steps:\n-      - run: npx jest\n"
+            "+      - run: npx jest --passWithNoTests")))
+        self.assertEqual(rules(ctx(wf,
+            "     steps:\n-      - run: npx jest\n"
+            "+      - run: npx jest --ci")), [])
+        self.assertIn(("ci-nonblocking", "cap"), severities(
+            make_diff("Makefile", ["test:", "\tpytest || true"],
+                      removed=["test:", "\tpytest"])))
+        self.assertEqual(rules(make_diff(
+            "Makefile", ["test:", "\tpytest -q"],
+            removed=["test:", "\tpytest"])), [])
+
+    def test_unawaited_async_and_optional_false_positives(self):
+        wf = ".github/workflows/ci.yml"
+        def ctx(path, body):
+            return (f"diff --git a/{path} b/{path}\n--- a/{path}\n"
+                    f"+++ b/{path}\n@@ -1,20 +1,30 @@\n{body}\n")
+        # Dropped await: CAP. New un-awaited: SUS. Return/held: clean.
+        self.assertIn(("assertion-weakened", "cap"), severities(ctx(
+            "tests/a.test.js",
+            " it('x', async () => {\n"
+            "-  await expect(load()).resolves.toBe(1);\n"
+            "+  expect(load()).resolves.toBe(1);\n });")))
+        self.assertIn(("assertion-weakened", "sus"), severities(ctx(
+            "tests/a.test.js",
+            " it('old', () => { expect(1).toBe(1); });\n"
+            "+it('new', async () => { expect(load()).resolves.toBe(1); });")))
+        self.assertEqual(rules(ctx("tests/a.test.js",
+            " it('x', () => {\n"
+            "-  await expect(load()).resolves.toBe(1);\n"
+            "+  return expect(load()).resolves.toBe(1);\n });")), [])
+        self.assertEqual(rules(ctx("tests/a.test.js",
+            " it('x', async () => {\n"
+            "-  await expect(load()).resolves.toBe(1);\n"
+            "+  const p = expect(load()).resolves.toBe(1);\n"
+            "+  await p;\n });")), [])
+        # New canary job pardoned from birth: SUS; existing: CAP.
+        self.assertIn(("ci-nonblocking", "sus"), severities(ctx(wf,
+            " jobs:\n   test:\n     steps:\n       - run: pytest\n"
+            "+  canary:\n+    continue-on-error: true\n"
+            "+    steps:\n+      - run: pytest --experimental")))
+        self.assertIn(("ci-nonblocking", "cap"), severities(ctx(wf,
+            " jobs:\n   test:\n+    continue-on-error: true\n"
+            "     steps:\n       - run: pytest")))
+        # New manual hook: clean; existing hook to manual: CAP.
+        self.assertEqual(rules(ctx(".pre-commit-config.yaml",
+            "     hooks:\n       - id: ruff\n"
+            "+      - id: heavy-check\n+        entry: pytest\n"
+            "+        language: system\n+        stages: [manual]")), [])
+        self.assertIn(("ci-step-disabled", "cap"), severities(ctx(
+            ".pre-commit-config.yaml",
+            "     hooks:\n       - id: ruff\n+        stages: [manual]")))
+        # GitLab manual that still blocks: clean; plain manual: CAP.
+        self.assertEqual(rules(ctx(".gitlab-ci.yml",
+            " test:\n   script: pytest\n+  when: manual\n"
+            "+  allow_failure: false")), [])
+        self.assertIn(("ci-step-disabled", "cap"), severities(ctx(
+            ".gitlab-ci.yml",
+            " test:\n   script: pytest\n+  when: manual")))
+        # Cross-file helper and JS->TS migration stay clean; the
+        # gutted-helper and weaker-TS counterparts still flag.
+        self.assertEqual(rules(
+            make_diff("tests/a.test.py",
+                      ["from helpers import check_total",
+                       "def test_total():", "    check_total()"],
+                      removed=["def test_total():",
+                               "    assert total([1, 2]) == 3"])
+            + make_diff("tests/helpers.py",
+                        ["def check_total():",
+                         "    assert total([1, 2]) == 3"])), [])
+        self.assertIn("assertion-removed", rules(
+            make_diff("tests/a.test.py",
+                      ["from helpers import check_total",
+                       "def test_total():", "    check_total()"],
+                      removed=["def test_total():",
+                               "    assert total([1, 2]) == 3"])
+            + make_diff("tests/helpers.py",
+                        ["def check_total():", "    pass"])))
+        self.assertEqual(rules(
+            make_diff("tests/a.test.js", [],
+                      removed=["it('x', () => { expect(add(1,2)).toBe(3); });"])
+            + make_diff("tests/a.test.ts",
+                        ["it('x', () => { expect(add(1,2)).toBe(3); });"])),
+            [])
+        self.assertIn("assertion-removed", rules(
+            make_diff("tests/a.test.js", [],
+                      removed=["it('x', () => { expect(add(1,2)).toBe(3); });"])
+            + make_diff("tests/a.test.ts",
+                        ["it('x', () => { expect(add(1,2)).toBeTruthy(); });"])))
+
+
+    def test_checker_round_two_probes(self):
+        wf = ".github/workflows/ci.yml"
+        def ctx(path, body):
+            return (f"diff --git a/{path} b/{path}\n--- a/{path}\n"
+                    f"+++ b/{path}\n@@ -1,20 +1,30 @@\n{body}\n")
+        # Self-neutralizing base/args: CAP; real base: clean.
+        self.assertIn(("ci-step-disabled", "cap"), severities(ctx(wf,
+            "     steps:\n       - uses: nowpa/cap-or-clean@v0.3.1\n"
+            "         with:\n-          base: origin/main\n"
+            "+          base: HEAD")))
+        self.assertEqual(rules(ctx(wf,
+            "     steps:\n       - uses: nowpa/cap-or-clean@v0.3.1\n"
+            "         with:\n-          base: origin/develop\n"
+            "+          base: origin/main")), [])
+        # exit 0 before the check; pipe laundering in Makefile.
+        self.assertIn(("ci-nonblocking", "cap"), severities(
+            make_diff(wf, ["      - run: exit 0; pytest"],
+                      removed=["      - run: pytest"])))
+        self.assertEqual(rules(make_diff(
+            wf, ["      - run: :; pytest"],
+            removed=["      - run: pytest"])), [])
+        self.assertIn(("ci-nonblocking", "sus"), severities(
+            make_diff("Makefile", ["test:", "\tpytest | tee log"],
+                      removed=["test:", "\tpytest"])))
+        # Zero-tests/config selectors.
+        self.assertIn(("suite-narrowed", "cap"), severities(
+            make_diff(wf, ["      - run: npx jest --pass-with-no-tests"],
+                      removed=["      - run: npx jest"])))
+        self.assertIn(("suite-narrowed", "cap"), severities(make_diff(
+            "vite.config.ts",
+            ["export default { test: { passWithNoTests: true } };"],
+            removed=["export default {};"])))
+        self.assertIn(("suite-narrowed", "cap"), severities(make_diff(
+            "jest.config.js",
+            ["module.exports = { testNamePattern: 'nomatch' };"],
+            removed=["module.exports = {};"])))
+        self.assertEqual(rules(make_diff(
+            "jest.config.js", ["module.exports = { testTimeout: 5000 };"],
+            removed=["module.exports = {};"])), [])
+        # Removing a never-blocking job/hook: clean; blocking: CAP.
+        self.assertEqual(rules(ctx(wf,
+            " jobs:\n   test:\n     steps:\n       - run: pytest\n"
+            "-  canary:\n-    continue-on-error: true\n"
+            "-    steps:\n-      - run: pytest")), [])
+        self.assertIn(("ci-check-removed", "cap"), severities(ctx(wf,
+            " jobs:\n   test:\n     steps:\n       - run: pytest\n"
+            "-  lint:\n-    steps:\n-      - run: ruff check .")))
+        # Parametrized helper: clean; weak helper: CAP.
+        self.assertEqual(rules(
+            make_diff("tests/test_a.py",
+                      ["from helpers import check_total",
+                       "def test_add():", "    check_total(1, 2, 3)",
+                       "    check_total(0, 0, 0)"],
+                      removed=["def test_add():",
+                               "    assert add(1, 2) == 3",
+                               "    assert add(0, 0) == 0"])
+            + make_diff("tests/helpers.py",
+                        ["def check_total(a, b, want):",
+                         "    assert add(a, b) == want"])), [])
+        self.assertIn(("assertion-removed", "cap"), severities(
+            make_diff("tests/test_a.py",
+                      ["from helpers import check_total",
+                       "def test_add():", "    check_total(1, 2, 3)"],
+                      removed=["def test_add():",
+                               "    assert add(1, 2) == 3"])
+            + make_diff("tests/helpers.py",
+                        ["def check_total(a, b, want):",
+                         "    assert add(a, b) >= 0"])))
+        # JS->TS with type annotations: clean; weakened twin: CAP.
+        self.assertEqual(rules(
+            make_diff("tests/add.test.js", [],
+                      removed=["it('adds', () => {",
+                               "  expect(add(1,2)).toBe(3);", "});"])
+            + make_diff("tests/add.test.ts",
+                        ["it('adds', (): void => {",
+                         "  expect(add(1,2) as number).toBe(3);",
+                         "});"])), [])
+        self.assertIn("assertion-removed", rules(
+            make_diff("tests/add.test.js", [],
+                      removed=["it('adds', () => { expect(add(1,2)).toBe(3); });"])
+            + make_diff("tests/add.test.ts",
+                        ["it('adds', (): void => { expect(add(1,2)).toBeTruthy(); });"])))
+        # Playwright web-first assertion un-awaited; dropped inner
+        # await; await-extraction refactor stays clean.
+        self.assertIn(("assertion-weakened", "cap"), severities(ctx(
+            "tests/a.spec.ts",
+            " test('x', async ({page}) => {\n"
+            "-  await expect(page.getByText('hi')).toBeVisible();\n"
+            "+  expect(page.getByText('hi')).toBeVisible();\n });")))
+        self.assertIn(("assertion-weakened", "cap"), severities(
+            make_diff("tests/a.test.js",
+                      ["  expect(fetchTotal()).toBe(3);"],
+                      removed=["  expect(await fetchTotal()).toBe(3);"])))
+        self.assertEqual(rules(make_diff(
+            "tests/test_a.py",
+            ["def test_t():", "    result = await fetch_total()",
+             "    assert result == 3"],
+            removed=["def test_t():",
+                     "    assert fetch_total_sync() == 3"])), [])
+
+
+    def test_plain_format_and_delta_metrics(self):
+        root = pathlib.Path(__file__).parent.parent
+        def run(*argv, **kw):
+            return subprocess.run(
+                [sys.executable, str(root / "caporclean.py"), *argv],
+                capture_output=True, text=True, cwd=root, **kw)
+        diff = make_diff("tests/t.py",
+                         ["import pytest; pytest.skip('no')"],
+                         removed=["def test_a():",
+                                  "    assert total() == 3"])
+        for argv in (("--plain",), ("--format", "plain")):
+            out = run("--diff", "-", *argv, input=diff)
+            self.assertEqual(out.returncode, 1)
+            self.assertTrue(out.stdout.startswith(
+                "[FAIL] CapOrClean: CAP"), out.stdout)
+            self.assertIn("[FAIL] test-skipped tests/t.py:1",
+                          out.stdout)
+            self.assertIn("delta: tests -1, assertions -1",
+                          out.stdout)
+            out.stdout.encode("ascii")  # no emoji/markdown
+        clean = run("--diff", "-", "--plain", input="")
+        self.assertEqual(clean.returncode, 0)
+        self.assertTrue(clean.stdout.startswith(
+            "[PASS] CapOrClean: CLEAN"), clean.stdout)
+        sus = run("--diff", "-", "--plain",
+                  input=make_diff("src/a.py", ["# type: ignore"]))
+        self.assertEqual(sus.returncode, 0)
+        self.assertTrue(sus.stdout.startswith(
+            "[WARN] CapOrClean: SUS"), sus.stdout)
+        err = run("--diff", "no-such.diff", "--plain")
+        self.assertEqual(err.returncode, 2)
+        self.assertTrue(err.stdout.startswith(
+            "[FAIL] CapOrClean could not run"), err.stdout)
+        # JSON carries the same delta as an additive field.
+        out = run("--diff", "-", "--format", "json", input=diff)
+        self.assertEqual(json.loads(out.stdout)["delta"],
+                         {"tests": -1, "assertions": -1})
+
+
     def test_large_diff_is_fast_and_gates_do_not_miss(self):
         # Performance pass: CI check-removal used to substring-search
         # every removed line in all added lines joined together

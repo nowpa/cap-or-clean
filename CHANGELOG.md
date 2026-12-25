@@ -2,6 +2,53 @@
 
 ## Unreleased
 
+## v0.3.1 — 2026-12-25
+
+Patch release: false-positive fixes and self-protection, no new
+rules (still 22).
+
+- **Self-removal is CAP** — deleting the CapOrClean workflow step,
+  pre-commit hook, agent hook config, or vendored `caporclean.py` with no re-addition
+  in the diff flags `ci-check-removed`; pardoning its step flags
+  `ci-nonblocking`. A version bump or move stays clean.
+- **Shell laundering** — single-line `set +e; pytest`, GitLab
+  `set +e` before a check, and pipe laundering without pipefail
+  outside GitHub Actions (`pytest | cat` CAP, `| tee` SUS) flag;
+  `set -o pipefail` first stays clean. (`--passWithNoTests` and
+  Makefile `|| true` / `-pytest` were already caught; now locked
+  by regression tests.)
+- **Un-awaited async assertions** — `expect(x).resolves.…` /
+  bare `assert.rejects(…)` neither awaited nor returned is SUS,
+  CAP when the `await` was dropped in the same diff; `return …`
+  and holding the promise for a later `await` stay clean.
+- **False positives fixed** — a newly added canary/experimental/
+  optional job or step pardoned from birth is SUS, not CAP; a
+  brand-new manual-only pre-commit hook stays clean (moving an
+  existing hook to manual is still CAP); a GitLab `when: manual`
+  job with `allow_failure: false` still blocks and stays clean.
+  Cross-file parametrized helpers and JS-to-TS test migration
+  already stayed clean; regression tests now lock that in.
+- **More laundering spellings** — `exit 0; pytest`, pipe
+  laundering in Makefile/Dockerfile/package.json/scripts and
+  `shell: sh` steps, `--pass-with-no-tests`, `passWithNoTests`
+  in `vite.config.*`, selectors baked into runner config
+  (`testNamePattern`/`grep`), Playwright web-first assertions
+  un-awaited, and a dropped `await` inside `expect(await …)`.
+- **More false positives fixed** — removing a never-blocking
+  canary/manual job or hook, parametrized cross-file assertion
+  helpers, JS-to-TS migration with type annotations, and
+  await-extraction refactors stay clean (weakened counterparts
+  still flag).
+- **`--plain` output** — ASCII-only `[PASS]`/`[WARN]`/`[FAIL]`
+  report (also `--format plain`) with a delta-metrics line
+  (tests/assertions added minus removed, heuristic, never changes
+  the verdict; JSON gains an additive `delta` field). One
+  low-noise format by design: no separate `--format agent`.
+- **Release hygiene** — `action.yml` description within the
+  Marketplace 125-character limit, `.gitattributes` line-ending
+  lock, README full-SHA pinning example and agent Stop-hook
+  template, release zip ships with a `.sha256` file.
+
 ## v0.3.0 — 2026-12-25
 
 First public release (v0.1.0/v0.2.0 below were pre-public

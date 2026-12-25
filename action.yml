@@ -1,5 +1,5 @@
 name: CapOrClean
-description: Checks the checks — catches weakened tests and non-blocking CI in pull requests, pushes, and other events with an explicit base.
+description: Checks the checks: catches weakened tests and non-blocking CI in pull requests and pushes.
 author: nowpa
 inputs:
   base:
