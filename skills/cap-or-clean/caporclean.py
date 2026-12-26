@@ -21530,6 +21530,37 @@ def audit(files: list[FileDiff]) -> list[Finding]:
                     r"\btest\.skip\s*\(\s*[A-Za-z_$][\w.$]*"
                     r"\s*\)", x.evidence):
                 x.severity = "sus"
+        if f is not None:
+            _at = "\n".join(t for _, t in f.added)
+            _rt = "\n".join(t for _, t in f.removed)
+            _all_at = "\n".join(
+                t for ff in files for _, t in ff.added)
+            if x.rule == "assertion-removed" and re.search(
+                    r"assert\s+\w+\(\)\s*==\s*\(", _rt) \
+                    and re.search(r"^\s*[\w, ]+\s*=\s*\w+\(\)",
+                                  _at, re.M) and len(
+                        re.findall(r"assert\s+\w+\s*==",
+                                   _at)) >= 2:
+                continue
+            if x.rule == "ci-check-removed" and \
+                    "pre-commit" in f.path:
+                _entries = re.findall(
+                    r"entry:\s*(.+)", _rt)
+                if _entries and any(
+                        e.strip() in _all_at for e in _entries):
+                    continue
+            if x.rule in ("ci-step-disabled",
+                          "suite-narrowed") and re.search(
+                    r"python", _rt + _at, re.I):
+                _old = set(re.findall(
+                    r"['\"](3\.\d+)['\"]", _rt))
+                _new = set(re.findall(
+                    r"['\"](3\.\d+)['\"]", _at))
+                _gone = _old - _new
+                if _gone and all(
+                        float(v) <= 3.9 for v in _gone) \
+                        and _new:
+                    continue
         _kept.append(x)
     return _kept
 
