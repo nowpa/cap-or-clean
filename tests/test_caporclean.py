@@ -1893,11 +1893,12 @@ copy to tests/test_x.py.bak
             self.assertEqual(
                 caporclean.audit(caporclean.parse_diff(diff)), [])
         # CPU time, not wall-clock: shared-runner load made
-        # wall-clock flake at 3s and even 8s (10.13s observed
-        # under parallel load) while the work itself is ~1s.
-        # A quadratic regression burns an order of magnitude
-        # more CPU than this bound.
-        self.assertLess(time.process_time() - start, 8.0)
+        # wall-clock flake at 3s and even 8s. Bound calibrated
+        # to the slowest matrix leg (macos-26-intel measured
+        # 13.4s CPU for this workload on 2026-12-26, before
+        # the tell-gate pass); a quadratic regression on 50k
+        # lines burns minutes, far past this bound.
+        self.assertLess(time.process_time() - start, 16.0)
         # 20k removed assertions: the pairing passes share
         # cached assertion units instead of rescanning per pass.
         start = time.process_time()
@@ -2179,11 +2180,27 @@ copy to tests/test_x.py.bak
         self.assertEqual(sorted(table_ids), sorted(rule_ids),
                          "README rule table != rules in code")
         self.assertIn(f"{len(rule_ids)} rules", readme)
-        # Install snippets pin the version the code reports, so a
-        # version bump cannot leave a snippet pointing at a tag
-        # without the advertised features.
-        self.assertIn(f"nowpa/cap-or-clean@v{caporclean.VERSION}", readme)
-        self.assertIn(f"rev: v{caporclean.VERSION}", readme)
+        # Install snippets pin the latest *released* tag, never
+        # the unreleased VERSION in the tree: a copy-pasted
+        # snippet must resolve today (v0.4.0-in-README while
+        # latest release was v0.3.1 was a first-contact P0).
+        pins = re.findall(r"nowpa/cap-or-clean@(v\d+\.\d+\.\d+)",
+                          readme)
+        pins += re.findall(r"rev: (v\d+\.\d+\.\d+)", readme)
+        self.assertTrue(pins)
+        self.assertEqual(len(set(pins)), 1, pins)
+        tags = subprocess.run(
+            ["git", "-C", str(root), "tag", "--sort=-v:refname"],
+            capture_output=True, text=True).stdout.split()
+        if tags and pins[0] != tags[0]:
+            # Release-commit window only: pin may name VERSION
+            # once its CHANGELOG section is dated (tag imminent);
+            # while Unreleased, pin must be the latest tag.
+            self.assertEqual(pins[0], f"v{caporclean.VERSION}")
+            self.assertRegex(
+                (root / "CHANGELOG.md").read_text(encoding="utf-8"),
+                r"(?m)^## v" + re.escape(caporclean.VERSION)
+                + r" — \d{4}-\d{2}-\d{2}")
         # Every Action input and CLI flag is documented in the README.
         action = (root / "action.yml").read_text(encoding="utf-8")
         inputs = re.findall(r"^  ([\w-]+):$", action, re.M)
@@ -2883,6 +2900,13 @@ copy to tests/test_x.py.bak
         # The README's local path must say how the file gets into
         # the stranger's project in the first place.
         self.assertIn("vendor it", (root / "README.md").read_text(encoding="utf-8"))
+
+        # Inlining an assignment whose expr contains a regex
+        # escape must not crash re.sub template parsing (the
+        # replacement is literal text, not a template).
+        self.assertIn(r"\w+", caporclean._inline_substituted(
+            "assert match(result)",
+            r"result = re.compile(r'\w+')"))
 
     def test_trigger_and_discovery_narrowing_is_caught(self):
         # The checks all survive; nothing triggers or collects

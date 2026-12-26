@@ -52,11 +52,13 @@ order, on the designated day:
    allowlist is exact-match for files (ROADMAP.md and
    docs/assets/demo.gif ship so README links inside the
    zip resolve; this ledger does not ship).
-Honest cost: between push and tag the public tree's
-`@v0.4.0` pins (Action `uses:`, pre-commit `rev:`, and
-the skill copy's blob links) point at a tag that does
-not exist yet — a short, same-day dead-link window,
-accepted so a red tree is never tagged. Dependabot
+README install pins stay at the latest released tag
+(v0.3.1) while v0.4.0 is Unreleased — pinning an
+unreleased version was a first-contact P0 (copy-paste
+404). The `readme-version` CI job and the docs-contract
+test enforce pin == latest tag, with one exception: the
+release commit itself, once the CHANGELOG section is
+dated, may pin v0.4.0 ahead of its tag. Dependabot
 majors stay frozen until after the tag, then are
 rebased and evaluated within the 7-day SLA. Cross-
 midnight stop-loss: if CI/CodeQL verification crosses

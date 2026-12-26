@@ -63,7 +63,7 @@ permissions:
 steps:
   - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
     with: { fetch-depth: 0 }
-  - uses: nowpa/cap-or-clean@v0.4.0
+  - uses: nowpa/cap-or-clean@v0.3.1
 ```
 
 On `pull_request` it diffs against the PR base, on `push` against
@@ -100,7 +100,7 @@ set -o pipefail; git diff origin/main...HEAD | python3 caporclean.py --diff -
 # or, with the base ref fetched: python3 caporclean.py --base origin/main
 ```
 
-**Versioning** — pin a release (`@v0.4.0`, pre-commit `rev:`), do
+**Versioning** — pin a release (`@v0.3.1`, pre-commit `rev:`), do
 not float: a minor release may add rules, so a diff that was clean
 can start flagging; a patch release only fixes false positives,
 bugs, and additive output formats. The CHANGELOG entry for each release is the contract.
@@ -148,7 +148,7 @@ exactly the staged / committed diff and nothing else.
 # .pre-commit-config.yaml
 repos:
   - repo: https://github.com/nowpa/cap-or-clean
-    rev: v0.4.0
+    rev: v0.3.1
     hooks: [{ id: cap-or-clean }]
 ```
 

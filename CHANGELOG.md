@@ -8,6 +8,15 @@
 - Vendored-copy self-audit clean again: the experimental-matrix
   `continue-on-error` check now only fires in workflow files, and
   the zero-network import allowlist includes `ast`.
+- Crash fix: inlining an assignment containing a regex escape
+  (e.g. `\w`) no longer raises `re.error` in template parsing;
+  Python 3.9 syntax restored (f-string backslash removed) and
+  the Windows smoke job no longer assumes a POSIX `/tmp`.
+- README install pins back to the latest released tag
+  (v0.3.1) while v0.4.0 is unreleased, enforced by the
+  `readme-version` CI job and the docs-contract test;
+  large-diff tell gates trimmed audit CPU, and the perf
+  bound is calibrated to the slowest CI leg.
 - **A/B/C NO-GO round** — subset runs beside the full suite
   (pytest `-m slow`, cargo `--ignored`, go `-run`, jest single
   file, a brand-new nightly workflow) stay clean while

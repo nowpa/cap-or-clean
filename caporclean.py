@@ -3183,7 +3183,8 @@ def _inline_substituted(removed: str, removed_other: str) -> str:
         changed = False
         for name, expr in assigns.items():
             new_text = re.sub(r"\b" + re.escape(name) + r"\b",
-                              "(" + expr + ")", text)
+                              lambda _m, e=expr: "(" + e + ")",
+                              text)
             if new_text != text:
                 text, changed = new_text, True
         if not changed:
@@ -8553,7 +8554,8 @@ def _patch_adjust(files, findings):
         is_ci = bool(CI_PATH.search(f.path))
         is_test = bool(TEST_PATH.search(f.path))
         conftest = "conftest" in f.path
-        for n, t in f.added:
+        for n, t in f.added if (is_ci or is_test or conftest) \
+                else []:
             if COMMENT_ONLY.match(t):
                 continue
             tl = t.lower()
@@ -9747,7 +9749,7 @@ def _variant_findings(files):
                             _t, "CircleCI job gated when:false "
                             "/ unless:true never runs.")
             # A3: shard denominator exceeds axis legs.
-            for _n, _t in added:
+            for _n, _t in added if "--shard" in all_text else []:
                 _sm = re.search(
                     r"--shard[= ]\$\{\{\s*matrix\.([\w-]+)"
                     r"\s*\}\}/(\d+)", _t)
@@ -9835,8 +9837,9 @@ def _variant_findings(files):
                         r"['\"]?([\w-]+)['\"]?\s*:\s*"
                         r"([^,}\]]+)", x)
                     if pairs:
+                        _q = chr(32) + chr(34) + chr(39)
                         return ",".join(sorted(
-                            f"{k}={v.strip(' \"' + chr(39))}"
+                            k + "=" + v.strip(_q)
                             for k, v in pairs))
                     return ",".join(sorted(
                         v.strip(" []\"'")
@@ -17093,6 +17096,11 @@ def _extra_family_findings(files):
                 r"await\s|try\s+await|gather\(|WaitGroup|"
                 r"\.result\(\)|\.value\b", at))
             for i, (n, t) in enumerate(added):
+                if not re.search(
+                        r"go\s+func|runAsync|supplyAsync|launch\s*\{|"
+                        r"thread::spawn|Task|setTimeout|setImmediate|"
+                        r"queueMicrotask|create_task|ensure_future", t):
+                    continue
                 window = "\n".join(x for _, x in added[i:i + 4])
                 if re.search(r"\bgo\s+func\b", t) and re.search(
                         r"\bt\.(?:Fatal|Fatalf|FailNow)\b", window):
@@ -17120,7 +17128,7 @@ def _extra_family_findings(files):
                         "never awaited/gathered: its failure "
                         "escapes the test.")
             # C# async Task -> async void test method.
-            for n, t in added:
+            for n, t in added if "void" in at and "Task" in rt else []:
                 m = re.search(r"async\s+void\s+(\w+)\s*\(", t)
                 if m and re.search(
                         r"async\s+Task\s+" + m.group(1) + r"\s*\(",
@@ -17130,7 +17138,7 @@ def _extra_family_findings(files):
                         "runner cannot await it, so failures "
                         "escape.")
             # Python await dropped from a check call.
-            for n, t in added:
+            for n, t in added if "await" in rt else []:
                 m = re.match(r"\s*(\w+(?:\.\w+)?)\s*\(", t)
                 if m and not re.search(
                         r"await|return|=|create_task", t) \
@@ -17144,7 +17152,10 @@ def _extra_family_findings(files):
                         "await dropped: the coroutine is created "
                         "and discarded, the check never runs.")
         # --- P1-2 threshold lowering (removed vs added) ---
-        def _key_values(lines, key_rx):
+        def _key_values(lines, key_rx, needle=None):
+            if needle is not None and not any(
+                    needle in t for _, t in lines):
+                return []
             vals = []
             for n, t in lines:
                 m = re.search(key_rx, t)
@@ -17168,8 +17179,11 @@ def _extra_family_findings(files):
                  "Echidna testLimit cut: fewer cases are "
                  "explored"))
         for key_rx, rule, msg in lower_weaker:
-            olds = _key_values(removed, key_rx)
-            for n, t, v in _key_values(added, key_rx):
+            _needle = next((w for w in ("minScore", "minValue",
+                                         "runs", "testLimit")
+                            if w in key_rx), None)
+            olds = _key_values(removed, key_rx, _needle)
+            for n, t, v in _key_values(added, key_rx, _needle):
                 if olds and float(v) < max(
                         float(o[2]) for o in olds):
                     add(rule, "cap", f, n, t, msg + ".")
@@ -17191,13 +17205,15 @@ def _extra_family_findings(files):
                             "Bundle size budget raised: the gate "
                             "now allows what it used to reject.")
         # k6 latency threshold loosened: p(95)<500 -> <5000.
-        olds = _key_values(removed, r"p\(\d+\)\s*<\s*(\d+)")
-        for n, t, v in _key_values(added, r"p\(\d+\)\s*<\s*(\d+)"):
+        olds = _key_values(removed, r"p\(\d+\)\s*<\s*(\d+)", "p(")
+        for n, t, v in _key_values(added, r"p\(\d+\)\s*<\s*(\d+)",
+                                   "p("):
             if olds and float(v) > max(float(o[2]) for o in olds):
                 add("coverage-lowered", "cap", f, n, t,
                     "k6 latency threshold loosened.")
         # Lighthouse assertion error -> warn/off.
-        for n, t in added:
+        for n, t in added if ("warn" in at or "off" in at) \
+                and "error" in rt else []:
             m = re.search(r"['\"]([\w:.-]+)['\"]\s*:\s*\[\s*"
                           r"['\"](warn|off)['\"]", t)
             if m and re.search(
@@ -17208,12 +17224,17 @@ def _extra_family_findings(files):
                     + m.group(2) + ": it no longer fails the "
                     "gate.")
         # --- P2 silencing spellings ---
-        for n, t in added:
+        _p2_tells = ("disableRules", ".exclude(", "getattr",
+                     "grepTags", "grep", "condition",
+                     "skip-tests", "skipTests", "skip_tests",
+                     "skipLibCheck", "checkJs")
+        for n, t in added if any(w in at for w in _p2_tells) else []:
             if re.search(r"disableRules\s*:\s*\[", t):
                 add("checker-silenced", "sus", f, n, t,
                     "Accessibility rules disabled in the axe "
                     "run: name why each rule is off.")
-            m = re.search(r"\.exclude\(\s*['\"]([^'\"]+)['\"]", t)
+            m = re.search(r"\.exclude\(\s*['\"]([^'\"]+)['\"]", t) \
+                if not f.path.endswith(".py") else None
             if m and ("axe" in at.lower() or "AxeBuilder" in at):
                 sev = "cap" if m.group(1) in (
                     "body", "html", "*", "main") else "sus"
@@ -17260,7 +17281,9 @@ def _extra_family_findings(files):
         # Flow directives are comments, so they bypass the
         # comment filter above.
         _raw_rt = "\n".join(t for _, t in f.removed)
-        for n, t in f.added:
+        for n, t in f.added if any(
+                "@flow" in x or "@noflow" in x
+                for _, x in f.added) else []:
             if re.match(r"\s*//\s*@flow\s+weak\b", t) \
                     and re.search(r"@flow(?!\s+weak)", _raw_rt):
                 add("checker-silenced", "sus", f, n, t,
@@ -17299,7 +17322,9 @@ def _extra_family_findings(files):
         # Abstract/internal test class: discovery skips it.
         # Base/Abstract naming or a concrete subclass in the
         # same diff stays clean.
-        if is_test:
+        if is_test and any(w in at for w in (
+                "abstract", "internal", "#if", "toMatch",
+                "contains", "assert ''", '""')):
             for n, t in added:
                 m = re.search(
                     r"\b(?:public\s+)?(abstract|internal)\s+"

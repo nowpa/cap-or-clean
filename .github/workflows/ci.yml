@@ -48,3 +48,29 @@ jobs:
       - name: Dogfood — CapOrClean checks this change
         if: github.event_name == 'pull_request'
         uses: ./
+  readme-version:
+    timeout-minutes: 5
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: README install pins match the latest release tag
+        run: |
+          latest="$(git tag --sort=-v:refname | head -n 1)"
+          echo "latest tag: ${latest}"
+          test -n "${latest}"
+          # Release-commit window: a dated CHANGELOG section for
+          # the tree VERSION may pin that version before its tag.
+          version="$(python3 -c 'import caporclean; print(caporclean.VERSION)')"
+          if grep -Eq "^## v${version} — [0-9]{4}-[0-9]{2}-[0-9]{2}" CHANGELOG.md; then
+            latest="v${version}"
+            echo "release window: expecting pin ${latest}"
+          fi
+          grep -q "nowpa/cap-or-clean@${latest}" README.md
+          grep -q "rev: ${latest}" README.md
+          if grep -Eo 'nowpa/cap-or-clean@v[0-9]+\.[0-9]+\.[0-9]+|rev: v[0-9]+\.[0-9]+\.[0-9]+' README.md | grep -v "${latest}"; then
+            echo "::error::README pin does not match latest release ${latest}"
+            exit 1
+          fi

@@ -58,9 +58,9 @@ jobs:
       - name: Install pre-commit (pinned, hash-verified wheel)
         shell: bash
         run: |
-          python -m pip download pre-commit==4.7.0 --no-deps -d /tmp/pc-wheel
-          python3 -c "import hashlib,pathlib,sys; f=pathlib.Path('/tmp/pc-wheel/pre_commit-4.7.0-py2.py3-none-any.whl'); h=hashlib.sha256(f.read_bytes()).hexdigest(); sys.exit(0 if h=='2e229038ad3656081b70c27913157e4b636ef306f643f024a8a8e3f0f7b2f877' else 1)"
-          python -m pip install /tmp/pc-wheel/pre_commit-4.7.0-py2.py3-none-any.whl
+          python -m pip download pre-commit==4.7.0 --no-deps -d pc-wheel
+          python3 -c "import hashlib,pathlib,sys; f=pathlib.Path('pc-wheel/pre_commit-4.7.0-py2.py3-none-any.whl'); h=hashlib.sha256(f.read_bytes()).hexdigest(); sys.exit(0 if h=='2e229038ad3656081b70c27913157e4b636ef306f643f024a8a8e3f0f7b2f877' else 1)"
+          python -m pip install pc-wheel/pre_commit-4.7.0-py2.py3-none-any.whl
       # The hook audits the staged diff (--staged), so stage a
       # known cheat and require the hook to block it; an empty
       # staged diff would pass vacuously.
