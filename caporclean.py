@@ -17326,6 +17326,48 @@ def audit(files: list[FileDiff]) -> list[Finding]:
                 r"exclude[^\n]*\*", _atext):
             _hit6("checker-silenced", "cap", "exclude",
                   "IaC scanner exclude covers everything.")
+    for _f in files:
+        if len(_f.added) + len(_f.removed) > 10000:
+            continue
+        _atext = "\n".join(t for _, t in _f.added)
+        _rtext = "\n".join(t for _, t in _f.removed)
+        def _hit7(rule, sev, needle, msg, _f=_f):
+            n, t = next(((n, t) for n, t in _f.added
+                         if needle in t), (1, _f.path))
+            if not any(x.rule == rule and x.file == _f.path
+                       for x in findings):
+                findings.append(Finding(rule, sev, _f.path, n, t, msg))
+        if CI_PATH.search(_f.path) and re.search(
+                r"\bcoproc\b[^\n]*(pytest|jest|npm test|"
+                r"go test|cargo test)", _atext) and not re.search(
+                r"\bwait\b", _atext):
+            _hit7("ci-nonblocking", "cap", "coproc",
+                  "Check run under coproc without wait: its "
+                  "failure never reaches the step exit code.")
+        if re.search(r"invocationCount\s*=\s*0\b", _atext):
+            _hit7("test-skipped", "cap", "invocationCount",
+                  "TestNG invocationCount=0 never runs.")
+        if re.search(r"\.catch\(\s*\(\s*\)\s*=>\s*"
+                     r"\{\s*\}\s*\)", _atext) and re.search(
+                r"expect|assert", _atext):
+            _hit7("exception-swallowed", "cap", ".catch",
+                  "Assertion promise catch swallows failure.")
+        if "conftest" in _f.path and re.search(
+                r"pytest_collection_modifyitems", _atext) \
+                and re.search(r"items\[:\]\s*=.*not in",
+                              _atext):
+            _hit7("suite-narrowed", "sus",
+                  "pytest_collection_modifyitems",
+                  "conftest filters collected items by marker.")
+        if re.search(r"semgrep", _f.path, re.I) and re.search(
+                r"rules\s*:\s*\[\s*\]", _atext):
+            _hit7("checker-silenced", "cap", "rules",
+                  "Semgrep rules emptied.")
+        _im = re.search(r'"?minMsi"?\s*[:=]\s*(\d+)', _atext)
+        _ir = re.search(r'"?minMsi"?\s*[:=]\s*(\d+)', _rtext)
+        if _im and _ir and int(_im.group(1)) < int(_ir.group(1)):
+            _hit7("coverage-lowered", "cap", "minMsi",
+                  "Infection minMsi lowered.")
     snapshot_files = [f for f in files
                       if SNAPSHOT_PATH.search(f.path)
                       and not (f.renamed_from and not f.added
@@ -21561,6 +21603,18 @@ def audit(files: list[FileDiff]) -> list[Finding]:
                         float(v) <= 3.9 for v in _gone) \
                         and _new:
                     continue
+        if f is not None and x.rule in (
+                "assertion-removed", "assertion-weakened"):
+            _at = "\n".join(t for _, t in f.added)
+            _rt = "\n".join(t for _, t in f.removed)
+            if re.search(r"assert\s+\w+\s+in\s*\(", _at) \
+                    and re.search(r"assert\s+\w+\s*==.*\bor\b",
+                                  _rt):
+                continue
+            if re.search(r"assert\s+set\(\w+\)\s*==", _at) \
+                    and re.search(r"assert\s+len\(\w+\)\s*==",
+                                  _rt):
+                continue
         _kept.append(x)
     return _kept
 
