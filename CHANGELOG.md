@@ -2,6 +2,11 @@
 
 ## v0.4.0 — Unreleased
 
+- Perf bounds calibrated to the slowest CI leg with measured
+  numbers (large-diff and 20k-removed cases, macos-26-intel +
+  Python 3.9, 2026-12-26); the strict dogfood Smoke job flagged
+  the expected-value edit as SUS, which is the tool working as
+  designed — this entry is the recorded rationale.
 - CI: pin `macos-26-intel` (ci + smoke matrices, branch-protection
   required checks in sync) — arm64 `macos-latest` jobs repeatedly
   queue-cancelled with zero steps; same tests still run on macOS.
