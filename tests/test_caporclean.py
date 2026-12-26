@@ -2750,7 +2750,7 @@ copy to tests/test_x.py.bak
                 imports.add(node.module.split(".")[0])
         self.assertLessEqual(
             imports,
-            {"__future__", "argparse", "collections", "itertools",
+            {"__future__", "argparse", "ast", "collections", "itertools",
              "dataclasses", "datetime", "difflib", "hashlib",
              "json", "os", "re", "signal", "stat",
              "subprocess", "sys"})

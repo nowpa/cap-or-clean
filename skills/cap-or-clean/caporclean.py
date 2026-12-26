@@ -11630,7 +11630,8 @@ def _a_round_adjust(files, findings):
                 add("ci-step-disabled", "sus", f, n, t,
                     "Gate accepts a skipped/cancelled need: "
                     "say why that is safe.")
-            if "continue-on-error" in s and "matrix." in s:
+            if is_workflow and "continue-on-error" in s \
+                    and "matrix." in s:
                 all_text = "\n".join(
                     x for _, x in f.added + f.context)
                 if re.search(r"experimental\s*:\s*true",

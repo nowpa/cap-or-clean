@@ -2,6 +2,12 @@
 
 ## v0.4.0 — Unreleased
 
+- CI: pin `macos-26-intel` (ci + smoke matrices, branch-protection
+  required checks in sync) — arm64 `macos-latest` jobs repeatedly
+  queue-cancelled with zero steps; same tests still run on macOS.
+- Vendored-copy self-audit clean again: the experimental-matrix
+  `continue-on-error` check now only fires in workflow files, and
+  the zero-network import allowlist includes `ast`.
 - **A/B/C NO-GO round** — subset runs beside the full suite
   (pytest `-m slow`, cargo `--ignored`, go `-run`, jest single
   file, a brand-new nightly workflow) stay clean while
