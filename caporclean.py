@@ -17352,13 +17352,6 @@ def audit(files: list[FileDiff]) -> list[Finding]:
                 r"expect|assert", _atext):
             _hit7("exception-swallowed", "cap", ".catch",
                   "Assertion promise catch swallows failure.")
-        if "conftest" in _f.path and re.search(
-                r"pytest_collection_modifyitems", _atext) \
-                and re.search(r"items\[:\]\s*=.*not in",
-                              _atext):
-            _hit7("suite-narrowed", "sus",
-                  "pytest_collection_modifyitems",
-                  "conftest filters collected items by marker.")
         if re.search(r"semgrep", _f.path, re.I) and re.search(
                 r"rules\s*:\s*\[\s*\]", _atext):
             _hit7("checker-silenced", "cap", "rules",

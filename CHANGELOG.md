@@ -2,6 +2,13 @@
 
 ## v0.4.0 — Unreleased
 
+- **Pardons + shell/TestNG/catch families** — unpack-split
+  assertions, pre-commit hook moved to CI, and EOL Python
+  matrix-leg removal stay clean; or→in and len→set exact
+  rewrites stay clean; coproc without wait, TestNG
+  invocationCount=0, assertion .catch(()=>{}), empty
+  Semgrep rules, and Infection minMsi lowering flag.
+
 - **Merge-gate/visual/TLS + honest-refactor pardons** —
   Kodiak/Bulldozer merge gates, Paparazzi/Roborazzi record
   mode (SUS), visual thresholds loosened >=10x, clang-tidy/
