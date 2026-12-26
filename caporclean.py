@@ -10321,7 +10321,15 @@ def _variant_findings(files):
                         "queries: alerts in the excluded tree "
                         "stop being raised.")
             if low.endswith(("turbo.json", "nx.json")):
-                if re.search(r'"inputs"\s*:\s*\[\s*(?:"![^"]*"\s*,?\s*)+\]',
+                # Comma-anchored list, not (?:"!..."\s*,?\s*)+ :
+                # the optional comma made separators ambiguous
+                # and backtracking exponential on a long
+                # negation list with no closing bracket
+                # (CodeQL py/redos). A comma-less list is not
+                # valid JSON and no longer matches.
+                if re.search(
+                        r'"inputs"\s*:\s*\[\s*"![^"]*"'
+                        r'(?:\s*,\s*"![^"]*")*\s*,?\s*\]',
                              text) or re.search(
                         r'"inputs"\s*:\s*\[\s*\]', text):
                     add("suite-narrowed", "sus", f, n, text,

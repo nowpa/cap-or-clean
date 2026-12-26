@@ -14,6 +14,8 @@ git clone https://github.com/nowpa/cap-or-clean && cd cap-or-clean
 python3 caporclean.py --diff examples/cheating-agent.diff   # exit 1: CAP
 ```
 
+![終端機動畫示範：對 examples/cheating-agent.diff 執行 CapOrClean，印出 3 個 CAP 與 1 個 SUS finding 並以 exit 1 結束](docs/assets/demo.gif)
+
 22 條規則涵蓋：跳過/聚焦測試、弱化或刪除斷言、刪除或搬移
 測試檔（搬到 archive/legacy/fixtures 也算）、CI 步驟變成
 無法失敗（`continue-on-error`、引號/flow 拼法都算）、縮小
@@ -23,7 +25,9 @@ python3 caporclean.py --diff examples/cheating-agent.diff   # exit 1: CAP
 Markdown、`--plain`（純 ASCII）、JSON、SARIF 2.1.0；
 豁免需經審查、有期限、且必須明確傳入才生效；Action 模式
 強制只讀 base ref 的豁免檔，PR 不能豁免自己。exit 1 = CAP 擋下，exit 2 = 工具本身沒跑成，
-永遠不是通過。
+永遠不是通過。GitHub Action 自 v0.4.0 起另提供
+`verdict`／`cap-count`／`sus-count` outputs 供下游彙報，
+把關仍以 step exit code 為準。
 
 完整文件（規則表、CI 接法、豁免、SARIF）見英文
 [README.md](README.md)。被標記的改動可能是故意的——在 PR 裡

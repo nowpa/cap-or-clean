@@ -35,10 +35,24 @@ inputs:
       used when this is true.
     required: false
     default: "false"
+outputs:
+  verdict:
+    description: >-
+      CAP, SUS, or CLEAN. Empty when CapOrClean itself could
+      not run (exit 2 is never a verdict). The step exit code
+      stays the gate; this is for downstream reporting.
+    value: ${{ steps.caporclean.outputs.verdict }}
+  cap-count:
+    description: Number of CAP findings (empty on exit 2).
+    value: ${{ steps.caporclean.outputs.cap-count }}
+  sus-count:
+    description: Number of SUS findings (empty on exit 2).
+    value: ${{ steps.caporclean.outputs.sus-count }}
 runs:
   using: composite
   steps:
     - name: Run CapOrClean
+      id: caporclean
       shell: bash
       env:
         CAPORCLEAN_BASE: ${{ inputs.base }}
@@ -165,14 +179,36 @@ runs:
           fi
         fi
         # Report to the job log and the step summary both: a failed
-        # job whose log is empty sends people hunting. pipefail
-        # keeps CapOrClean's exit code (1 = CAP) as the step result.
-        if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
-          "$PY" "$CAPORCLEAN_ACTION_PATH/caporclean.py" "${args[@]}" \
-            | tee -a "$GITHUB_STEP_SUMMARY"
-        else
-          "$PY" "$CAPORCLEAN_ACTION_PATH/caporclean.py" "${args[@]}"
+        # job whose log is empty sends people hunting. Capture the
+        # report once so the outputs can be read from its header
+        # (verdict on line 1, counts on line 3 -- evidence lines
+        # further down cannot forge them), then replay it to both
+        # destinations and exit with CapOrClean's own code
+        # (1 = CAP, 2 = could not run, outputs left empty).
+        set +e
+        report="$("$PY" "$CAPORCLEAN_ACTION_PATH/caporclean.py" \
+          "${args[@]}")"
+        report_rc=$?
+        set -e
+        if [ -n "${GITHUB_OUTPUT:-}" ] && [ "$report_rc" -ne 2 ]; then
+          verdict="$(printf '%s\n' "$report" | sed -n \
+            '1s/.*CapOrClean: \(CAP\|SUS\|CLEAN\).*/\1/p')"
+          counts="$(printf '%s\n' "$report" | sed -n \
+            '3s/.*: \([0-9][0-9]*\) CAP, \([0-9][0-9]*\) SUS.*/\1 \2/p')"
+          if [ -n "$verdict" ] && [ -n "$counts" ]; then
+            {
+              echo "verdict=$verdict"
+              echo "cap-count=${counts%% *}"
+              echo "sus-count=${counts##* }"
+            } >> "$GITHUB_OUTPUT"
+          fi
         fi
+        if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+          printf '%s\n' "$report" | tee -a "$GITHUB_STEP_SUMMARY"
+        else
+          printf '%s\n' "$report"
+        fi
+        exit "$report_rc"
 branding:
   icon: shield
   color: green

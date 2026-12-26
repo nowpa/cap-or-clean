@@ -211,3 +211,27 @@ ledger records disposition, not the rules themselves.
   remain grouped above by disposition; no per-item
   evidence table is claimed beyond those groups and
   the maintainer memory PDF.
+
+- Must/should-fix batch (2026-12-26, no release today):
+  CodeQL py/redos #7/#8 fixed in main + skill copy
+  (comma-anchored turbo/nx inputs pattern, adversarial
+  regression test); rescan after push must show zero.
+  v0.3.0 Release has no .sha256 asset and cannot gain one:
+  immutable releases are enabled and the upload was
+  rejected (HTTP 422 "Cannot upload assets to an immutable
+  release", 2026-12-26). The published zip was downloaded
+  and hashed instead: cap-or-clean-v0.3.0.zip SHA-256
+  228376cd4bc48b689b166ef3ec3ee9b34b191df3c3f71b74fca7daf01a0c6e87
+  (matches the local archive byte for byte). Repair means
+  a new patch version per GOVERNANCE.md, not editing the
+  published release. Scorecard: workflow added and
+  `ossf/scorecard-action@*` added to the Actions allowlist
+  (mirroring TriggerKiln), superseding the earlier
+  not-added disposition; badge in README, score claimed
+  only from the published run. Marketplace prep: action.yml
+  now declares verdict/cap-count/sus-count outputs
+  (branding shield/green already present); listing itself
+  remains a maintainer action. Demo GIF + alt already in
+  README (verified accurate: 3 CAP, 1 SUS, exit 1) and now
+  also in README.zh-TW with Traditional-Chinese alt text;
+  zh-TW stays short-form by design.

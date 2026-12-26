@@ -3,6 +3,7 @@
 [![CI](https://github.com/nowpa/cap-or-clean/actions/workflows/ci.yml/badge.svg)](https://github.com/nowpa/cap-or-clean/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/nowpa/cap-or-clean)](https://github.com/nowpa/cap-or-clean/releases)
 [![License: MIT](https://img.shields.io/github/license/nowpa/cap-or-clean)](LICENSE)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/nowpa/cap-or-clean/badge)](https://scorecard.dev/viewer/?uri=github.com/nowpa/cap-or-clean)
 
 **Your agent says all tests pass. Did it fix the code, or the tests?**
 
@@ -76,11 +77,12 @@ also emitted as GitHub annotations (`::error` for CAP, `::warning`
 for SUS), capped at 10 errors and 10 warnings with an
 omitted-count notice beyond that; the full report always goes
 to the job log and step summary (and JSON/SARIF carry every
-finding). The Action
-intentionally declares no `outputs:` — the verdict is the step's
-exit code and the report is the log/summary/annotations, so a
-downstream job gates on this job's success, not on a parsed
-count.
+finding). The step exit code stays the gate; from v0.4.0 the
+Action also declares `outputs:` for downstream reporting —
+`verdict` (`CAP`/`SUS`/`CLEAN`), `cap-count`, and `sus-count`
+(read them as `steps.<id>.outputs.verdict` etc.; empty when
+CapOrClean itself could not run, exit 2). Gate on the step's
+success, not on a parsed count.
 
 **Wiring checklist** — the step only gates when all of these hold:
 `fetch-depth: 0` on checkout (the base commit must exist locally);

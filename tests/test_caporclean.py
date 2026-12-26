@@ -12629,6 +12629,30 @@ copy to tests/test_x.py.bak
         self.assertIn("cap", [sev for _, sev in severities(pair)])
 
 
+    def test_turbo_inputs_negation_list_is_linear(self):
+        # CodeQL py/redos (alerts #7/#8): the old pattern
+        # (?:"![^"]*"\s*,?\s*)+ backtracked exponentially on a
+        # long negation list with no closing bracket. The
+        # comma-anchored form must keep the verdicts and stay
+        # linear on the adversarial shape.
+        for line, want in (
+                ('{"tasks":{"test":{"inputs":["!src/**"]}}}',
+                 ["suite-narrowed"]),
+                ('{"tasks":{"test":{"inputs":'
+                 '["!a" , "!b", ]}}}', ["suite-narrowed"]),
+                ('{"tasks":{"test":{"inputs":[]}}}',
+                 ["suite-narrowed"]),
+                ('{"tasks":{"test":{"inputs":["src/**"]}}}', []),
+                ('{"tasks":{"test":{"inputs":'
+                 '["!a","src/**"]}}}', [])):
+            self.assertEqual(
+                rules(make_diff("turbo.json", [line])), want, line)
+        evil = '{"inputs":[' + '"!" ' * 200 + "x"
+        start = time.monotonic()
+        self.assertEqual(rules(make_diff("turbo.json", [evil])), [])
+        self.assertLess(time.monotonic() - start, 5)
+
+
 
 if __name__ == "__main__":
 

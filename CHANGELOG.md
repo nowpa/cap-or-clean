@@ -2,6 +2,25 @@
 
 ## v0.4.0 — Unreleased
 
+- Security fix (CodeQL `py/redos`, alerts #7/#8, main file +
+  skill copy): the turbo/nx negation-only `inputs` pattern
+  backtracked exponentially on a long `"!"` list with no
+  closing bracket; it is now comma-anchored and linear, with
+  an adversarial regression test. A comma-less list (invalid
+  JSON) no longer matches; every valid spelling keeps its
+  verdict.
+- Action: declares `verdict` / `cap-count` / `sus-count`
+  outputs for downstream reporting (empty on exit 2); the
+  step exit code remains the gate. Branding unchanged
+  (shield/green) — Marketplace listing stays a maintainer
+  action at release.
+- OpenSSF Scorecard workflow added (push to main + weekly,
+  SARIF upload, published results) with the
+  `ossf/scorecard-action@*` allowlist pattern, mirroring
+  TriggerKiln; README badge added.
+- README.zh-TW gains the demo GIF with alt text and the
+  Action outputs note (short-form translation kept;
+  the full rule table stays in the English README).
 - Perf bounds calibrated to the slowest CI leg with measured
   numbers (large-diff and 20k-removed cases, macos-26-intel +
   Python 3.9, 2026-12-26); the strict dogfood Smoke job flagged
