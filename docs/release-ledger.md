@@ -1,6 +1,15 @@
 # Release ledger — v0.4.0 (unreleased)
 
-State: internal freeze candidate only — NOT a release GO.
+State: NOT frozen, NOT a release GO. A/B/C NO-GO rounds
+are still landing (subset-beside-full, snapshot-exact,
+matrix-include, async escape, threshold lowering, symmetric
+swap and equivalent-rewrite pardons, CircleCI background,
+abstract test class, degenerate matchers); freeze requires
+the full suite green in segments plus the Smoke self-audit
+shape measured (action-strict over the whole batch diff
+against origin/main — CPU time and verdict recorded here
+once measured without load; a timeout under load is not CI
+evidence either way).
 Local `main` carries the unreleased v0.4.0 batch on top of
 `origin/main` (`c8cc99b`), committed locally, never pushed
 before the designated day (one project per day,
@@ -9,6 +18,13 @@ ledger, not this file's). Skill copy byte-identical to
 `caporclean.py`, benchmark corpus 48/48 (19 CLEAN /
 20 CAP / 9 SUS; a regression corpus, not a measured
 false-positive rate), demo diff CAP, clean example CLEAN.
+Dependabot: the `github-actions` ecosystem at directory
+`/` covers every workflow including `smoke.yml`; only the
+`pre-commit` pip pin is hand-bumped. Release Environment:
+`release.yml` references `environment: release`; no
+required-reviewer rule is configured (maintainer Settings
+decision) — GOVERNANCE.md, release.yml and this ledger use
+this same wording.
 
 Release sequence (one version in every document), in
 order, on the designated day:

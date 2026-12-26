@@ -9,7 +9,9 @@ that are not switched on.
 
 - **Rule severity (CAP vs SUS):** the maintainer. A new CAP
   spelling is a minor-version change; a patch release only
-  fixes false positives. Every rule change needs a must-flag
+  fixes false positives. Historical exception: v0.3.1
+  shipped new spellings in a patch release before this
+  contract was written; it is recorded here, not repeated. Every rule change needs a must-flag
   diff and a nearby honest diff that stays clean, locked by
   tests (see the PR template).
 - **Exemptions:** only through the reviewed, time-boxed,
@@ -51,8 +53,9 @@ allowlist, and CapOrClean dogfooding its own diff in CI.
 
 Options awaiting a maintainer decision (not yet applied):
 enable `enforce_admins`, require code-owner review once a
-second reviewer exists, add a release Environment with a
-required reviewer, upload the social-preview image, and list
+second reviewer exists, add a required-reviewer rule to the release
+Environment (the workflow already references
+`environment: release`; no reviewer rule exists yet), upload the social-preview image, and list
 on the GitHub Marketplace. Each is a repository-settings
 action; this file is updated when one is taken.
 
@@ -63,9 +66,10 @@ Routine major bumps (for example `actions/checkout`,
 `actions/setup-python`): evaluate within 7 days of the PR
 opening, on a branch rebased onto the current tree — never
 merged into a tree that is ahead for an unreleased version
-pin. `smoke.yml` pins and the `pre-commit` pip pin are
-outside Dependabot's coverage and are bumped by hand in the
-same pass. If a major bump cannot be evaluated in 7 days,
+pin. The `github-actions` ecosystem with directory `/`
+covers every workflow file including `smoke.yml`; only the
+`pre-commit` pip pin is outside Dependabot's coverage and
+is bumped by hand in the same pass. If a major bump cannot be evaluated in 7 days,
 the PR gets a comment with the reason and a new date; two
 missed dates escalate it to the release ledger as a blocker.
 Fallback if a bump breaks CI: keep the old pin, record the

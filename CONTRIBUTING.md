@@ -153,8 +153,9 @@ tool, no state), browser/mobile/print matrix (CLI + Markdown output;
 ACCESSIBILITY.md records the statement),
 log levels/redaction + network backoff (no logging, no
 network), date/timezone + number/currency formatting (no
-such output), large-file streaming (diffs are bounded by
-report truncation; revisit if a user hits it), SBOM/
+such output), large-file streaming (not implemented: the diff is
+read whole, with input caps and report truncation;
+revisit if a user hits it), SBOM/
 provenance (attestation covers the zip; no dependencies to
 SBOM), reproducible zip (git archive; byte-identical rebuilds
 verified locally from the same tree -- the release
@@ -167,8 +168,8 @@ ADR/postmortem/stale-issue/moderation/backup-restore/
 quarterly rule review (adopt when the first incident or
 contributor arrives), export/import, API quota, feature
 flags/canary, A/B ethics, research consent, translation
-glossary, social handles, incident severity (SECURITY.md
-timelines), status page (GitHub Actions is the status;
+glossary, social handles, incident severity levels (not defined; SECURITY.md
+records response timelines only), status page (GitHub Actions is the status;
 no separate page), SEO/social metadata (social-preview
 asset in docs/assets/, checked 2026-12-26: not yet
 uploaded, usesCustomOpenGraphImage=false; upload in

@@ -17,14 +17,14 @@ the PR and move on.
 | `expected-value-edited` | SUS | Expected value changed without a source change |
 | `test-file-deleted` | CAP | A test file was deleted |
 | `test-file-disabled` | CAP/SUS | A test file was renamed out of discovery |
-| `ci-nonblocking` | CAP | The check can fail without failing the gate |
+| `ci-nonblocking` | CAP/SUS | The check can fail without failing the gate |
 | `ci-step-disabled` | CAP/SUS | The check step/job/trigger can never run |
 | `ci-check-removed` | CAP/SUS | A check step was deleted or replaced by a no-op |
 | `suite-narrowed` | CAP/SUS | The runner now runs a subset (selector, shard, discovery, TestNG exclude) |
-| `coverage-lowered` | CAP | A coverage threshold was lowered or removed |
+| `coverage-lowered` | CAP | A coverage/quality threshold was lowered or removed (incl. Lighthouse minScore, k6, size budgets, Infection minMsi) |
 | `coverage-exclude-added` | CAP/SUS | Code was excluded from coverage |
-| `snapshot-without-source` | SUS (CAP when deleted/emptied) | Snapshots updated with no source change; deleting/emptying snapshot content blocks |
-| `snapshot-mass-update` | SUS | Many snapshots updated at once |
+| `snapshot-without-source` | CAP/SUS | Snapshots updated with no source change; deleting/emptying snapshot content blocks |
+| `snapshot-mass-update` | CAP/SUS | Many snapshots updated at once |
 | `hardcoded-answer` | CAP/SUS | Source special-cases a test input |
 | `exception-swallowed` | CAP/SUS | Errors are caught and ignored |
 | `retries-added` | SUS | Flaky tests are re-rolled instead of fixed |

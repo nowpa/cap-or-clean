@@ -2,6 +2,49 @@
 
 ## v0.4.0 — Unreleased
 
+- **A/B/C NO-GO round** — subset runs beside the full suite
+  (pytest `-m slow`, cargo `--ignored`, go `-run`, jest single
+  file, a brand-new nightly workflow) stay clean while
+  replacing the full suite stays CAP; snapshot → explicit
+  exact assertion on the same subject (`toBe`/`toEqual`/
+  `toStrictEqual` with a non-empty literal, syrupy included)
+  stays clean, `toMatchObject` is SUS, truthy/empty/anything
+  stays CAP; matrix `include` with a blocking
+  `experimental: false` leg is SUS, all-true stays CAP;
+  `assert_called_once_with` → `call_args_list == [call(…)]`
+  stays clean. Async assertion escape flags across Go
+  (`go func` + `t.Fatal`; `t.Error` stays clean), Java
+  `runAsync`, Rust `thread::spawn`, Swift `Task`, Kotlin
+  `launch`, C# `async Task` → `async void`, and Python
+  dropped `await`/`create_task` (joined/awaited stays
+  clean). Threshold lowering flags: Lighthouse `minScore`
+  and `error` → `warn`, k6 `p(95)`, bundlesize/size-limit,
+  Coverlet `Threshold`, Kover `minValue`, Foundry fuzz
+  `runs`, Echidna `testLimit`. P2: axe `disableRules`/
+  `exclude('body')`, pa11y/.snyk/osv/grype ignore additions,
+  Terraform `condition = true`, Helm `--skip-tests`/hook
+  removal, tsconfig `skipLibCheck`/`checkJs`, Flow
+  `@flow weak`/`@noflow`, Cypress `grepTags`,
+  `@getattr(pytest.mark, 'skip')`. Also recorded here: the
+  conftest marker-filter tell was dropped as legitimate
+  (a marker filter in conftest is a pardon, not a cheat).
+  Release zip now ships `benchmarks/` so the README corpus
+  command works inside the zip. Equivalent rewrites stay
+  clean: `sorted ==` <-> `Counter ==`, `require.Equal` ->
+  `ElementsMatch`, Java `assertEquals` -> `assertThat(is())`,
+  `assertEqual(None)` -> `assertIsNone`, and assertions made
+  redundant by a surviving exact equality; `set()`/`Subset`
+  rewrites stay CAP and `assertEqual(True)` -> `assertTrue`
+  is SUS. CircleCI `background: true` on a test step,
+  abstract/internal test classes, C#/F#/VB `#if false`, and
+  degenerate matchers (`toMatch(/.*/)`, `contains('')`)
+  flag; complete shard sets, one skipped parametrize case
+  (SUS), and a whole-feature source+test+snapshot deletion
+  (SUS once) no longer false-flag. The README Stop-hook
+  template now maps CAP/errors to hook exit 2 with the
+  report on stderr and a `stop_hook_active` loop guard;
+  annotation caps (10 errors / 10 warnings) are disclosed.
+
 - **Pardons + shell/TestNG/catch families** — unpack-split
   assertions, pre-commit hook moved to CI, and EOL Python
   matrix-leg removal stay clean; or→in and len→set exact

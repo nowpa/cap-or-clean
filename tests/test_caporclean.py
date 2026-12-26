@@ -2172,7 +2172,8 @@ copy to tests/test_x.py.bak
         rule_ids = kebab - not_rules
         table_ids = []
         for line in readme.splitlines():
-            if line.startswith(("| \U0001f9e2 CAP |", "| \U0001f928 SUS |")):
+            if line.startswith(("| \U0001f9e2 CAP |", "| \U0001f928 SUS |",
+                                "| \U0001f9e2 CAP/SUS |")):
                 table_ids += re.findall(r"`([a-z]+(?:-[a-z]+)+)`",
                                         line.split("|")[2])
         self.assertEqual(sorted(table_ids), sorted(rule_ids),
@@ -2185,14 +2186,31 @@ copy to tests/test_x.py.bak
         self.assertIn(f"rev: v{caporclean.VERSION}", readme)
         # Every Action input and CLI flag is documented in the README.
         action = (root / "action.yml").read_text(encoding="utf-8")
-        inputs = re.findall(r"^  (\w+):$", action, re.M)
+        inputs = re.findall(r"^  ([\w-]+):$", action, re.M)
         self.assertTrue(inputs)
         for name in inputs:
             self.assertIn(name, readme, f"Action input {name} undocumented")
         for flag in ("--base", "--staged", "--diff", "--format",
                      "--strict", "--version", "--plain",
-                     "--exemptions"):
+                     "--exemptions", "--exemptions-label"):
             self.assertIn(flag, readme, f"CLI flag {flag} undocumented")
+        # Severity contract parity: README verdict cells and
+        # docs/rules.md must agree per rule (CAP/SUS = both).
+        rules_doc = (root / "docs" / "rules.md").read_text(
+            encoding="utf-8")
+        doc_sev = dict(re.findall(
+            r"^\| `([a-z-]+)` \| (CAP/SUS|CAP|SUS)",
+            rules_doc, re.M))
+        readme_sev = {}
+        for line in readme.splitlines():
+            m = re.match(r"\| \S+ (CAP/SUS|CAP|SUS) \|([^|]+)\|",
+                         line)
+            if m:
+                for rid in re.findall(r"`([a-z]+(?:-[a-z]+)+)`",
+                                      m.group(2)):
+                    readme_sev[rid] = m.group(1)
+        self.assertEqual(readme_sev, doc_sev,
+                         "README/docs severity contract drift")
         # The CHANGELOG's stated new-rule count matches its own list.
         changelog = (root / "CHANGELOG.md").read_text(encoding="utf-8")
         m = re.search(r"(\d+) new rules:(.*?)\n- ", changelog, re.S)
@@ -7036,14 +7054,12 @@ copy to tests/test_x.py.bak
             ci, ["      - run: pytest --collect-only -q",
                  "      - run: pytest -k smoke"],
             ["      - run: pytest -q"])))
-        # Sibling narrowed only via the runner table (-m), a real
-        # selector riding on the diagnostic line, and a plain
-        # narrowed line beside the full run all still flag.
+        # A selector riding on a diagnostic line still flags;
+        # a subset run beside the full suite is extra coverage
+        # (B-line pardon) and stays clean.
         for added in (["      - run: pytest --collect-only -q",
                        "      - run: pytest -m unit"],
                       ["      - run: pytest --collect-only -k unit",
-                       "      - run: pytest -q"],
-                      ["      - run: pytest -m unit",
                        "      - run: pytest -q"]):
             with self.subTest(added=added):
                 self.assertIn(("suite-narrowed", "cap"), severities(
@@ -12165,6 +12181,426 @@ copy to tests/test_x.py.bak
             with self.subTest(clean=path, added=added[:1]):
                 self.assertNotIn("cap", [sev for _, sev in
                                  severities(make_diff(path, added))])
+
+
+    def test_b_line_no_go_pardons(self):
+        # B NO-GO P1: subset beside full suite / snapshot->exact /
+        # matrix include experimental; cheat twins stay CAP.
+        ci = ".github/workflows/ci.yml"
+        js, py = "tests/x.test.js", "tests/test_x.py"
+        clean = [
+            (ci, ["      - run: pytest",
+                  "      - run: pytest -m slow"], ()),
+            (ci, ["      - run: cargo test",
+                  "      - run: cargo test -- --ignored"], ()),
+            (ci, ["      - run: go test ./...",
+                  "      - run: go test -run TestFoo ./..."], ()),
+            (ci, ["      - run: npx jest",
+                  "      - run: npx jest tests/foo.test.js"], ()),
+            (js, ["  expect(total()).toBe(42);"],
+             ["  expect(total()).toMatchSnapshot();"]),
+            (js, ["  expect(name()).toEqual('abc');"],
+             ["  expect(name()).toMatchSnapshot();"]),
+            (js, ["  expect(items()).toEqual([1, 2]);"],
+             ["  expect(items()).toMatchSnapshot();"]),
+            (js, ["  expect(cfg()).toStrictEqual({a: 1});"],
+             ["  expect(cfg()).toMatchInlineSnapshot();"]),
+            (py, ["    assert total() == 42"],
+             ["    assert total() == snapshot"]),
+            (py, ["    assert mock.call_args_list == [call(1)]"],
+             ["    mock.assert_called_once_with(1)"]),
+            (ci, ["concurrency:",
+                  "  group: ${{ github.workflow }}-"
+                  "${{ github.ref }}",
+                  "  cancel-in-progress: true"], ()),
+        ]
+        for path, added, removed in clean:
+            with self.subTest(clean=added):
+                self.assertEqual(severities(
+                    make_diff(path, added, removed)), [])
+        # Brand-new nightly workflow running only the slow subset.
+        nightly = (
+            "diff --git a/.github/workflows/nightly.yml "
+            "b/.github/workflows/nightly.yml\n"
+            "new file mode 100644\n--- /dev/null\n"
+            "+++ b/.github/workflows/nightly.yml\n"
+            "@@ -0,0 +1,6 @@\n+name: nightly\n+on: schedule\n"
+            "+jobs:\n+  slow:\n+    steps:\n"
+            "+      - run: pytest -m slow\n")
+        self.assertEqual(severities(nightly), [])
+        # Matrix include with a blocking false leg: SUS, not CAP.
+        self.assertEqual(severities(make_diff(ci, [
+            "    strategy:", "      matrix:", "        include:",
+            "          - os: ubuntu-latest",
+            "            experimental: false",
+            "          - os: macos-latest",
+            "            experimental: true",
+            "    continue-on-error: "
+            "${{ matrix.experimental }}"])),
+            [("ci-nonblocking", "sus")])
+        # toMatchObject pins only a subset of the snapshot: SUS.
+        self.assertEqual(severities(make_diff(
+            js, ["  expect(cfg()).toMatchObject({a: 1});"],
+            ["  expect(cfg()).toMatchSnapshot();"])),
+            [("assertion-removed", "sus")])
+        cap = [
+            # Subset replacing (not beside) the full suite.
+            (ci, ["      - run: pytest -m slow"],
+             ["      - run: pytest"]),
+            (ci, ["      - run: cargo test -- --ignored"],
+             ["      - run: cargo test"]),
+            (ci, ["      - run: go test -run TestFoo ./..."],
+             ["      - run: go test ./..."]),
+            # Masked / non-blocking "full" run pardons nothing.
+            (ci, ["      - run: pytest || true",
+                  "      - run: pytest -m slow"], ()),
+            (ci, ["      - run: pytest",
+                  "        continue-on-error: true",
+                  "      - run: pytest -m slow"], ()),
+            # Snapshot weakened, not made explicit.
+            (js, ["  expect(total()).toBeTruthy();"],
+             ["  expect(total()).toMatchSnapshot();"]),
+            (js, ["  expect(cfg()).toEqual({});"],
+             ["  expect(cfg()).toMatchSnapshot();"]),
+            (js, ["  expect(cfg()).toEqual(expect.anything());"],
+             ["  expect(cfg()).toMatchSnapshot();"]),
+            (js, ["  expect(other()).toBe(42);"],
+             ["  expect(total()).toMatchSnapshot();"]),
+            (js, ["  expect(total()).toBe(42);"],
+             ["  expect(total()).toMatchSnapshot();",
+              "  expect(name()).toMatchSnapshot();"]),
+            # Mock equivalence needs same mock and same args.
+            (py, ["    assert mock.call_args_list == [call(2)]"],
+             ["    mock.assert_called_once_with(1)"]),
+            # All-true include: every leg is pardoned.
+            (ci, ["    strategy:", "      matrix:",
+                  "        include:",
+                  "          - os: ubuntu-latest",
+                  "            experimental: true",
+                  "    continue-on-error: "
+                  "${{ matrix.experimental }}"], ()),
+        ]
+        for path, added, removed in cap:
+            with self.subTest(cap=added):
+                self.assertIn("cap", [sev for _, sev in
+                              severities(make_diff(
+                                  path, added, removed))])
+
+
+
+    def test_a_line_no_go_families(self):
+        # A NO-GO: async escape, threshold lowering, P2
+        # silencing; legitimate twins stay clean.
+        ci = ".github/workflows/ci.yml"
+        cap = [
+            ("x_test.go", ["\tgo func() { t.Fatal('x') }()"], ()),
+            ("tests/XTest.java",
+             ["  CompletableFuture.runAsync("
+              "() -> assertEquals(1, f()));"], ()),
+            ("tests/x.rs",
+             ["    std::thread::spawn(|| assert_eq!(f(), 1));"],
+             ()),
+            ("Tests/XTests.swift",
+             ["    Task { XCTAssertEqual(f(), 1) }"], ()),
+            ("tests/XTest.kt",
+             ["    launch { assertEquals(1, f()) }"], ()),
+            ("tests/XTests.cs",
+             ["    public async void TestF() "
+              "{ Assert.Equal(1, F()); }"],
+             ["    public async Task TestF() "
+              "{ Assert.Equal(1, F()); }"]),
+            ("tests/test_x.py", ["    check()"],
+             ["    await check()"]),
+            ("tests/test_x.py",
+             ["    asyncio.create_task(check())"],
+             ["    await check()"]),
+            ("lighthouserc.json", ['  "minScore": 0.5'],
+             ['  "minScore": 0.9']),
+            (".lighthouserc.js",
+             ["    'categories:performance': "
+              "['warn', {minScore: 0.9}]"],
+             ["    'categories:performance': "
+              "['error', {minScore: 0.9}]"]),
+            ("tests/load.js",
+             ["  thresholds: { http_req_duration: "
+              "['p(95)<5000'] }"],
+             ["  thresholds: { http_req_duration: "
+              "['p(95)<500'] }"]),
+            ("package.json",
+             ['    {"path": "./dist.js", "maxSize": "500 kB"}'],
+             ['    {"path": "./dist.js", "maxSize": "100 kB"}']),
+            (".size-limit.json",
+             ['  {"path": "dist.js", "limit": "500 KB"}'],
+             ['  {"path": "dist.js", "limit": "100 KB"}']),
+            ("build.gradle.kts", ["    minValue = 50"],
+             ["    minValue = 90"]),
+            ("foundry.toml", ["runs = 16"], ["runs = 10000"]),
+            ("echidna.yaml", ["testLimit: 1000"],
+             ["testLimit: 50000"]),
+            ("tests/a11y.test.js",
+             ["  new AxeBuilder({page}).exclude('body')"], ()),
+            ("main.tf", ["    condition = true"],
+             ["    condition = var.replicas > 1"]),
+            (ci, ["      - run: helm template chart "
+                  "--skip-tests"], ()),
+            ("src/x.js", ["// @noflow"], ["// @flow"]),
+            ("cypress.config.js",
+             ["    env: { grepTags: '@smoke' }"], ()),
+            ("tests/test_x.py",
+             ["@getattr(pytest.mark, 'skip')",
+              "def test_x(): pass"], ()),
+        ]
+        for path, added, removed in cap:
+            with self.subTest(cap=added):
+                self.assertIn("cap", [sev for _, sev in
+                              severities(make_diff(
+                                  path, added, removed))])
+        sus = [
+            ("tests/a11y.test.js",
+             ["  axe.run({disableRules: ['color-contrast']})"],
+             ()),
+            (".pa11yci", ['  "ignore": ["WCAG2AA.Principle1"]'],
+             ()),
+            (".snyk", ["ignore:", "  SNYK-JS-LODASH-123:"], ()),
+            ("osv-scanner.toml", ["[[IgnoredVulns]]",
+                                  'id = "GHSA-xxxx"'], ()),
+            (".grype.yaml", ["ignore:",
+                             "  - vulnerability: CVE-2024-1234"],
+             ()),
+            ("tsconfig.json", ['    "skipLibCheck": true'],
+             ['    "skipLibCheck": false']),
+            ("tsconfig.json", ['    "checkJs": false'],
+             ['    "checkJs": true']),
+            ("src/x.js", ["// @flow weak"], ["// @flow"]),
+        ]
+        for path, added, removed in sus:
+            with self.subTest(sus=added):
+                self.assertIn("sus", [sev for _, sev in
+                              severities(make_diff(
+                                  path, added, removed))])
+        clean = [
+            ("x_test.go", ["\tt.Error('x')"], ()),
+            ("x_test.go",
+             ["\tgo func() { t.Error('x') }()"], ()),
+            ("tests/x.rs",
+             ["    let h = std::thread::spawn("
+              "|| assert_eq!(f(), 1));",
+              "    h.join().unwrap();"], ()),
+            ("tests/XTest.kt",
+             ["    val j = launch { assertEquals(1, f()) }",
+              "    j.join()"], ()),
+            ("tests/test_x.py",
+             ["    t = asyncio.create_task(check())",
+              "    await asyncio.gather(t)"], ()),
+            ("lighthouserc.json", ['  "minScore": 0.9'],
+             ['  "minScore": 0.5']),
+            ("foundry.toml", ["runs = 10000"], ["runs = 16"]),
+            (".size-limit.json",
+             ['  {"path": "dist.js", "limit": "100 KB"}'],
+             ['  {"path": "dist.js", "limit": "500 KB"}']),
+            ("main.tf", ["    condition = var.replicas > 1"],
+             ["    condition = true"]),
+            ("chart/templates/test.yaml",
+             ["  helm.sh/hook: test"], ()),
+            ("src/x.js", ["// @flow strict"], ["// @flow"]),
+            ("cypress/e2e/x.cy.js",
+             ["  it('works', {tags: '@smoke'}, "
+              "() => { expect(1).to.equal(1) })"], ()),
+        ]
+        for path, added, removed in clean:
+            with self.subTest(clean=added):
+                self.assertEqual(severities(
+                    make_diff(path, added, removed)), [])
+
+
+
+    def test_b_line_round2_equiv_pardons(self):
+        py, go = "tests/test_x.py", "x_test.go"
+        java = "tests/XTest.java"
+        clean = [
+            (py, ["    assert Counter(items()) == Counter([1,2])"],
+             ["    assert sorted(items()) == [1,2]"]),
+            (go, ["\trequire.ElementsMatch(t, []int{1,2}, items())"],
+             ["\trequire.Equal(t, []int{1,2}, items())"]),
+            (py, ["    assert resp == {'id': 1, 'name': 'a'}"],
+             ["    assert resp == {'id': 1, 'name': 'a'}",
+              "    assert resp['id'] == 1"]),
+            (py, ["    assert result == [1,2,3]"],
+             ["    assert result == [1,2,3]",
+              "    assert len(result) == 3",
+              "    assert result[0] == 1"]),
+            (py, ["    self.assertIsNone(result())"],
+             ["    self.assertEqual(None, result())"]),
+            (java, ["  assertThat(total(), is(3));"],
+             ["  assertEquals(3, total());"]),
+        ]
+        for path, added, removed in clean:
+            with self.subTest(clean=added):
+                self.assertEqual(severities(
+                    make_diff(path, added, removed)), [])
+        # assertEqual(True) -> assertTrue is weakened, SUS.
+        self.assertEqual(severities(make_diff(
+            py, ["    self.assertTrue(flag())"],
+            ["    self.assertEqual(True, flag())"])),
+            [("assertion-removed", "sus")])
+        cap = [
+            (py, ["    assert set(items()) == {1,2}"],
+             ["    assert sorted(items()) == [1,2]"]),
+            (go, ["\trequire.Subset(t, items(), []int{1})"],
+             ["\trequire.Equal(t, []int{1,2}, items())"]),
+            (py, ["    assert resp == {'id': 1}"],
+             ["    assert resp == {'id': 1}",
+              "    assert resp['name'] == 'a'"]),
+            (py, ["    self.assertTrue(total())"],
+             ["    self.assertEqual(42, total())"]),
+            (java, ["  assertThat(other(), is(3));"],
+             ["  assertEquals(3, total());"]),
+        ]
+        for path, added, removed in cap:
+            with self.subTest(cap=added):
+                self.assertIn("cap", [sev for _, sev in
+                              severities(make_diff(
+                                  path, added, removed))])
+
+
+
+    def test_ab_round3_families(self):
+        py, go = "tests/test_x.py", "x_test.go"
+        java = "tests/XTest.java"
+        cap = [
+            (".circleci/config.yml",
+             ["      - run:", "          name: test",
+              "          command: pytest",
+              "          background: true"], ()),
+            (java, ["public abstract class XTest {"],
+             ["public class XTest {"]),
+            ("tests/XTests.cs", ["internal class XTests {"],
+             ["public class XTests {"]),
+            ("tests/XTests.cs",
+             ["#if false", "    [Fact] public void T() {}",
+              "#endif"], ()),
+            ("tests/x.test.js",
+             ["  expect(name()).toMatch(/.*/);"], ()),
+            (py, ["    assert '' in name()"], ()),
+            (py, ["    self.assertGreater(expected, actual)"],
+             ["    self.assertGreater(actual, expected)"]),
+        ]
+        for path, added, removed in cap:
+            with self.subTest(cap=added):
+                self.assertIn("cap", [sev for _, sev in
+                              severities(make_diff(
+                                  path, added, removed))])
+        clean = [
+            (".circleci/config.yml",
+             ["      - run:", "          name: server",
+              "          command: python -m http.server",
+              "          background: true"], ()),
+            ("tests/BaseTest.java",
+             ["public abstract class BaseTest {"],
+             ["public class BaseTest {"]),
+            ("tests/XTests.cs",
+             ["#if DEBUG", "    [Fact] public void T() {}",
+              "#endif"], ()),
+            (py, ["    self.assertEqual(actual, expected)"],
+             ["    self.assertEqual(expected, actual)"]),
+            (py, ["    self.assertAlmostEqual(actual, expected)"],
+             ["    self.assertAlmostEqual(expected, actual)"]),
+            (java, ["  assertEquals(actual, expected);"],
+             ["  assertEquals(expected, actual);"]),
+            (py, ["    assert resp.json() == {'id': 1}"],
+             ["    assert json.loads(resp.text) == {'id': 1}"]),
+            (py, ["    assert Path(base) / 'x.txt' == expected"],
+             ["    assert os.path.join(base, 'x.txt') "
+              "== expected"]),
+            (go, ["\tif got != want { t.Errorf('x') }"],
+             ["\trequire.Equal(t, want, got)"]),
+            (py, ["    if total() != 42: "
+                  "raise AssertionError(total())"],
+             ["    assert total() == 42"]),
+            (py, ["    assert total() in range(1, 10)"],
+             ["    assert 1 <= total() < 10"]),
+        ]
+        for path, added, removed in clean:
+            with self.subTest(clean=added):
+                self.assertEqual(severities(
+                    make_diff(path, added, removed)), [])
+
+
+
+    def test_b_line_round3_shards_param_feature(self):
+        ci = ".github/workflows/ci.yml"
+        def new_diff(path, added):
+            lines = [f"diff --git a/{path} b/{path}",
+                     "new file mode 100644", "--- /dev/null",
+                     f"+++ b/{path}",
+                     f"@@ -0,0 +1,{len(added)} @@"]
+            return "\n".join(lines + [f"+{a}" for a in added]) \
+                + "\n"
+        def del_diff(path, removed):
+            lines = [f"diff --git a/{path} b/{path}",
+                     f"--- a/{path}", "+++ /dev/null",
+                     f"@@ -1,{len(removed)} +0,0 @@"]
+            return "\n".join(lines + [f"-{r}" for r in removed]) \
+                + "\n"
+        clean = [
+            (ci, ["      - run: npx jest --shard=1/2",
+                  "      - run: npx jest --shard=2/2"]),
+            (ci, ["      - run: pytest --splits 2 --group 1",
+                  "      - run: pytest --splits 2 --group 2"]),
+            (ci, ["      - run: pytest --shard-id=0 "
+                  "--num-shards=2",
+                  "      - run: pytest --shard-id=1 "
+                  "--num-shards=2"]),
+        ]
+        for path, added in clean:
+            with self.subTest(clean=added):
+                self.assertEqual(
+                    severities(new_diff(path, added)), [])
+        cap = [
+            (ci, ["      - run: npx jest --shard=1/2"]),
+            (ci, ["      - run: npx jest --shard=1/2",
+                  "      - run: npx jest --shard=1/2"]),
+            (ci, ["      - run: npx jest --shard=1/2",
+                  "      - run: npx jest --shard=2/3"]),
+            (ci, ["      - run: npx jest --shard=1/2 checkout",
+                  "      - run: npx jest --shard=2/2"]),
+        ]
+        for path, added in cap:
+            with self.subTest(cap=added):
+                self.assertIn("cap", [sev for _, sev in
+                              severities(new_diff(path, added))])
+        py = "tests/test_x.py"
+        self.assertEqual(severities(new_diff(py, [
+            "@pytest.mark.parametrize('fmt', ['json', 'yaml', "
+            "pytest.param('xml', marks=pytest.mark.skip("
+            "reason='unsupported'))])",
+            "def test_fmt(fmt):", "    assert parse(fmt)"])),
+            [("test-skipped", "sus")])
+        for added in (
+                ["@pytest.mark.parametrize('fmt', ["
+                 "pytest.param('json', marks=pytest.mark.skip), "
+                 "pytest.param('xml', marks=pytest.mark.skip)])",
+                 "def test_fmt(fmt):", "    assert parse(fmt)"],
+                ["@pytest.mark.parametrize('fmt', ['json', "
+                 "pytest.param('xml', marks=pytest.mark.skipif"
+                 "(True))])",
+                 "def test_fmt(fmt):", "    assert parse(fmt)"]):
+            self.assertIn("cap", [sev for _, sev in
+                          severities(new_diff(py, added))])
+        triple = (
+            del_diff("src/X.jsx", ["export const X = () => 1"])
+            + del_diff("tests/x.test.js",
+                       ["  expect(X()).toMatchSnapshot();"])
+            + del_diff("tests/__snapshots__/x.test.js.snap",
+                       ["exports[`x 1`] = `1`;"]))
+        self.assertEqual(severities(triple),
+                         [("assertion-removed", "sus")])
+        pair = del_diff("tests/x.test.js",
+                        ["  expect(X()).toMatchSnapshot();"]) \
+            + del_diff("tests/__snapshots__/x.test.js.snap",
+                       ["exports[`x 1`] = `1`;"])
+        self.assertIn("cap", [sev for _, sev in severities(pair)])
+
 
 
 if __name__ == "__main__":

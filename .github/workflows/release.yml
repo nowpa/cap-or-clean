@@ -105,7 +105,7 @@ jobs:
           version="${TAG#v}"
           mkdir -p dist
           # Zip allowlist: only these paths ship. Anything
-          # else tracked in the repo (tests, benchmarks, CI,
+          # else tracked in the repo (tests, CI,
           # promotion baseline) stays out unless added here
           # deliberately.
           git archive \
@@ -118,7 +118,7 @@ jobs:
             SECURITY.md SUPPORT.md CODE_OF_CONDUCT.md \
             GOVERNANCE.md CONTRIBUTING.md ACCESSIBILITY.md \
             CITATION.cff ROADMAP.md docs/rules.md \
-            docs/assets/demo.gif examples skills .well-known
+            docs/assets/demo.gif examples skills benchmarks .well-known
           VERSION="${version}" python3 - <<'PY'
           import os
           import sys
@@ -133,7 +133,7 @@ jobs:
               "CONTRIBUTING.md", "ACCESSIBILITY.md",
               "CITATION.cff", "ROADMAP.md", "docs/rules.md",
               "docs/assets/demo.gif")
-          allowed_dirs = ("examples/", "skills/",
+          allowed_dirs = ("examples/", "skills/", "benchmarks/",
                           ".well-known/")
           prefix = f"cap-or-clean-{version}/"
           names = zipfile.ZipFile(
