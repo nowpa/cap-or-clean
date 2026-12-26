@@ -1908,7 +1908,9 @@ copy to tests/test_x.py.bak
                       [f"    assert f({i}) == {i}"
                        for i in range(20000)])))
         self.assertEqual(len(findings), 1)
-        self.assertLess(time.process_time() - start, 8.0)
+        # Same slowest-leg calibration as above (8.3s CPU
+        # measured on macos-26-intel + 3.9, 2026-12-26).
+        self.assertLess(time.process_time() - start, 16.0)
 
     def test_untracked_files_are_checked_in_working_tree_mode(self):
         # First-contact rehearsal: an agent writes a brand-new test
