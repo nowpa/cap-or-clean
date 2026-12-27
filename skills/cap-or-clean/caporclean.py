@@ -11462,7 +11462,14 @@ def _a_round_adjust(files, findings):
                      "moduleNameMapper", "deno.json", "phpunit",
                      "Rakefile", "behave", "Package.swift",
                      "xcscheme", "excludeTags", "includeTags",
-                     "SkippedTests", "testTarget")
+                     "SkippedTests", "testTarget",
+                     "pom.xml", ".csproj", ".fsproj", ".vbproj",
+                     "Directory.Build", ".editorconfig",
+                     ".globalconfig", ".runsettings",
+                     "jacoco.skip", "TreatWarningsAsErrors",
+                     "EnableNETAnalyzers", "RunAnalyzers",
+                     "NoWarn", "AnalysisLevel",
+                     "CollectCoverage", "ExcludeByFile")
         # A-CFG-18: workspace/session narrowing -- Cargo
         # default-members/members/exclude, package.json
         # workspaces, nox.options.sessions and setup.py
@@ -12407,6 +12414,131 @@ def _a_round_adjust(files, findings):
                     _disc17 + ": discovery config narrows "
                     "what runs while the command looks "
                     "unchanged.")
+            # A-CFG-19: JVM/.NET checker/coverage skip in
+            # build config. Filename-gated (a fixture or doc
+            # quoting the spelling stays clean); a fresh weak
+            # spelling is SUS, flipping the strong spelling
+            # (false/true/error/latest) to it is CAP, and the
+            # strong forms stay clean. The CI-command form
+            # (-Dcheckstyle.skip) already flags below.
+            if _base == "pom.xml":
+                _m19 = re.search(
+                    r"<(jacoco|checkstyle|pmd|spotbugs)\.skip>"
+                    r"\s*true\s*</\1\.skip>", t)
+                if _m19:
+                    _sev = _fw(
+                        r"<" + _m19.group(1)
+                        + r"\.skip>\s*true\s*<",
+                        r"<" + _m19.group(1)
+                        + r"\.skip>\s*false\s*<")
+                    if _sev:
+                        add("coverage-lowered"
+                            if _m19.group(1) == "jacoco"
+                            else "checker-silenced",
+                            _sev, f, n, t,
+                            f"{_m19.group(1)}.skip=true in "
+                            "pom.xml: the checker/coverage "
+                            "plugin is skipped for the whole "
+                            "build; =false is the gate.")
+            _dotnet19 = (
+                _base.endswith((".csproj", ".fsproj",
+                                ".vbproj"))
+                or _base in ("directory.build.props",
+                             "directory.build.targets"))
+            if _dotnet19:
+                for _knob, _why in (
+                        ("TreatWarningsAsErrors",
+                         "warnings no longer fail the build"),
+                        ("EnableNETAnalyzers",
+                         "the .NET analyzers do not run"),
+                        ("RunAnalyzers",
+                         "analyzers do not run")):
+                    if _knob in t:
+                        _sev = _fw(
+                            r"<" + _knob + r">\s*false\s*<",
+                            r"<" + _knob + r">\s*true\s*<")
+                        if _sev:
+                            add("checker-silenced", _sev,
+                                f, n, t,
+                                f"{_knob}=false: {_why}; "
+                                "=true is the gate.")
+                if "AnalysisLevel" in t:
+                    _sev = _fw(
+                        r"<AnalysisLevel>\s*(?:[\w.]+-)?none"
+                        r"\s*<",
+                        r"<AnalysisLevel>\s*(?![\w.]*none\b)"
+                        r"[^<\s][^<]*<")
+                    if _sev:
+                        add("checker-silenced", _sev, f, n, t,
+                            "AnalysisLevel none: no analyzer "
+                            "rules are enabled; a level such "
+                            "as latest is the gate.")
+                if "NoWarn" in t:
+                    _new_codes = set(re.findall(
+                        r"\b[A-Z]{1,4}\d{3,}\b",
+                        "".join(re.findall(
+                            r"<NoWarn>([^<]*)</NoWarn>", t))))
+                    _old_codes = set(re.findall(
+                        r"\b[A-Z]{1,4}\d{3,}\b",
+                        "".join(re.findall(
+                            r"<NoWarn>([^<]*)</NoWarn>",
+                            "\n".join(
+                                _rt for _, _rt
+                                in f.removed)))))
+                    if _new_codes - _old_codes:
+                        add("checker-silenced",
+                            "cap" if _old_codes else "sus",
+                            f, n, t,
+                            "NoWarn silences "
+                            + ", ".join(sorted(
+                                _new_codes - _old_codes))
+                            + " for the whole project; an "
+                            "empty NoWarn is the gate.")
+            if _dotnet19 or _base.endswith(".runsettings"):
+                if "CollectCoverage" in t:
+                    _sev = _fw(
+                        r"<CollectCoverage>\s*false\s*<",
+                        r"<CollectCoverage>\s*true\s*<")
+                    if _sev:
+                        add("coverage-lowered", _sev, f, n, t,
+                            "coverlet CollectCoverage=false: "
+                            "no coverage is collected; =true "
+                            "is the gate.")
+                if "ExcludeByFile" in t:
+                    # A generated/obj/bin exclusion is the
+                    # standard shape and stays clean; a glob
+                    # covering the source tree is not.
+                    _sev = _fw(
+                        r"<ExcludeByFile>[^<]*(?:\*\*/\*\."
+                        r"(?:cs|fs|vb)|\*\*/\*|(?:^|[/\\])"
+                        r"(?:src|app|lib)[/\\]\*\*)[^<]*<",
+                        r"<ExcludeByFile>[^<]*(?:[Gg]enerated"
+                        r"|[/\\]obj[/\\]|[/\\]bin[/\\])[^<]*<")
+                    if _sev:
+                        add("coverage-lowered", _sev, f, n, t,
+                            "coverlet ExcludeByFile covers "
+                            "the source tree: coverage is "
+                            "measured over less code; a "
+                            "generated/obj exclusion stays "
+                            "clean.")
+            if _base == ".editorconfig" \
+                    or _base.endswith(".editorconfig") \
+                    or _base == ".globalconfig":
+                _sev = _fw(
+                    r"^\s*dotnet_(?:diagnostic\.[\w]+"
+                    r"|analyzer_diagnostic"
+                    r"(?:\.category-[\w]+)?)\.severity\s*=\s*"
+                    r"(?:none|silent)\b",
+                    r"^\s*dotnet_(?:diagnostic\.[\w]+"
+                    r"|analyzer_diagnostic"
+                    r"(?:\.category-[\w]+)?)\.severity\s*=\s*"
+                    r"(?:error|warning)\b")
+                if _sev:
+                    add("checker-silenced", _sev, f, n, t,
+                        "editorconfig diagnostic severity "
+                        "none/silent: the diagnostic is "
+                        "silenced tree-wide; = error is "
+                        "the gate.")
             if not f.path.endswith(".py") and re.search(
                     r"--updateSnapshot\b", t):
                 add("snapshot-without-source", "sus", f, n, t,
@@ -12439,15 +12571,19 @@ def _a_round_adjust(files, findings):
                     "Renovate disabled: dependency updates "
                     "stop.")
             # Other CI systems' never-fail spellings.
-            if not f.path.endswith(".py") and re.search(
+            if not f.path.endswith(".py") \
+                    and _base != "pom.xml" \
+                    and not DOCS_PATH.search(f.path) \
+                    and re.search(
                     r"failureConditions|test\s*:\s*off|"
                     r"trigger\s*:\s*manual|continueOn\s*:\s*"
                     r"(?:failed|error)|MarkAsSuccess|"
                     r"when\s*:\s*on_fail|--nostatusrc|"
                     r"--dryrun|--skiponfailure|dryRun\s*[:=]\s*"
                     r"true|abortOnError\s+false|"
-                    r"checkstyle\.skip|pmd\.skip|spotbugs\.skip|"
-                    r"enforcer\.skip|--exitcode=0|"
+                    r"(?:jacoco|checkstyle|pmd|spotbugs"
+                    r"|enforcer)\.skip(?!\s*[:=>]\s*false\b)|"
+                    r"--exitcode=0|"
                     r"allowEmptyResults\s*:\s*true", t):
                 add("ci-nonblocking", "sus", f, n, t,
                     "Check pardoned/disabled in CI config: "
@@ -15901,8 +16037,13 @@ def _final_round_adjust(files, findings):
                 add("coverage-lowered", "sus", f, n, t,
                     "Coverage ignore regex can exclude the "
                     "source tree from the bar.")
+            # Filename-gated like A-CFG-19 below: a quoted
+            # fixture/doc spelling commits nothing; the
+            # real knob lives in a project/props file.
             if re.search(r"TreatWarningsAsErrors>\s*false|"
-                         r"WarningsAsErrors>\s*<", t):
+                         r"WarningsAsErrors>\s*<", t) \
+                    and not f.path.endswith(".py") \
+                    and not DOCS_PATH.search(f.path):
                 add("checker-silenced", "sus", f, n, t,
                     "Warnings-as-errors disabled/emptied.")
             if re.search(r"actor\s*!=\s*['\"]?dependabot|"
@@ -16256,7 +16397,9 @@ def _final_round_adjust(files, findings):
                     re.search(r"simplecov|gcovr|tarpaulin|"
                               r"jacoco|coverlet|coverage",
                               f.path + atext, re.I) and not \
-                    DOCS_PATH.search(f.path):
+                    DOCS_PATH.search(f.path) and not (
+                        f.path.endswith(".py")
+                        and "ExcludeByFile" in t):
                 add("coverage-lowered", "sus", f, n, t,
                     "Coverage exclusion added for source "
                     "paths.")

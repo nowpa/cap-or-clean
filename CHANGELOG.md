@@ -2,6 +2,20 @@
 
 ## v0.4.0 — Unreleased
 
+- JVM/.NET checker/coverage skip now flags (A-CFG-19):
+  pom.xml `jacoco`/`checkstyle`/`pmd`/`spotbugs.skip=true`,
+  .NET `TreatWarningsAsErrors`/`EnableNETAnalyzers`/
+  `RunAnalyzers` set false, `NoWarn` diagnostic codes,
+  `AnalysisLevel` none (incl. `latest-none`), editorconfig
+  `dotnet_diagnostic.*.severity = none`/`silent`, and
+  coverlet `CollectCoverage=false` / broad `ExcludeByFile`.
+  Filename-gated; a fresh weak spelling is SUS, flipping
+  the strong spelling (`false`/`true`/`error`/`latest`) is
+  CAP; the strong forms, a generated/obj `ExcludeByFile`,
+  and quoted fixtures/docs stay clean. The CI-command
+  `-Dcheckstyle.skip` form already flagged; the
+  `-Djacoco.skip` twin now does too, and `=false` is clean.
+
 - False positive fixed: a quoted fixture string in a
   test file (e.g. this project's own tox
   `PYTEST_ADDOPTS=-k` case) no longer flags

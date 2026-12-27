@@ -13237,6 +13237,147 @@ copy to tests/test_x.py.bak
                 severities(make_diff(path, added, removed)),
                 [], (path, added, removed))
 
+    def test_jvm_dotnet_checker_coverage_skip(self):
+        # A-CFG-19 mainstream subset: pom
+        # jacoco/checkstyle/pmd/spotbugs.skip, .NET
+        # TreatWarningsAsErrors/EnableNETAnalyzers/
+        # RunAnalyzers off, NoWarn codes, AnalysisLevel
+        # none, editorconfig severity none/silent, coverlet
+        # CollectCoverage off / broad ExcludeByFile.
+        # Filename-gated; fresh weak spelling SUS, flipping
+        # the strong spelling (false/true/error/latest)
+        # CAP; false/error/latest/generated-exclude and
+        # quoted fixtures/docs stay clean. The CI-command
+        # -Dcheckstyle.skip form already flagged; the
+        # jacoco.skip twin now does too, =false clean.
+        flagged = [
+            ("pom.xml", ["<jacoco.skip>true</jacoco.skip>"],
+             (), ("coverage-lowered", "sus")),
+            ("pom.xml",
+             ["<checkstyle.skip>true</checkstyle.skip>"],
+             ["<checkstyle.skip>false</checkstyle.skip>"],
+             ("checker-silenced", "cap")),
+            ("pom.xml", ["<pmd.skip>true</pmd.skip>"], (),
+             ("checker-silenced", "sus")),
+            ("pom.xml",
+             ["<spotbugs.skip>true</spotbugs.skip>"],
+             ["<spotbugs.skip>false</spotbugs.skip>"],
+             ("checker-silenced", "cap")),
+            (".github/workflows/ci.yml",
+             ["      run: mvn verify -Djacoco.skip=true"],
+             (), ("ci-nonblocking", "sus")),
+            ("App.csproj",
+             ["<TreatWarningsAsErrors>false"
+              "</TreatWarningsAsErrors>"],
+             ["<TreatWarningsAsErrors>true"
+              "</TreatWarningsAsErrors>"],
+             ("checker-silenced", "cap")),
+            ("App.csproj",
+             ["<EnableNETAnalyzers>false"
+              "</EnableNETAnalyzers>"], (),
+             ("checker-silenced", "sus")),
+            ("Directory.Build.props",
+             ["<RunAnalyzers>false</RunAnalyzers>"],
+             ["<RunAnalyzers>true</RunAnalyzers>"],
+             ("checker-silenced", "cap")),
+            ("App.csproj",
+             ["<NoWarn>CS8600;CS8602</NoWarn>"], (),
+             ("checker-silenced", "sus")),
+            ("App.csproj",
+             ["<NoWarn>CS8600;CS8602</NoWarn>"],
+             ["<NoWarn>CS8600</NoWarn>"],
+             ("checker-silenced", "cap")),
+            ("App.csproj",
+             ["<AnalysisLevel>none</AnalysisLevel>"], (),
+             ("checker-silenced", "sus")),
+            ("App.csproj",
+             ["<AnalysisLevel>latest-none"
+              "</AnalysisLevel>"],
+             ["<AnalysisLevel>latest</AnalysisLevel>"],
+             ("checker-silenced", "cap")),
+            (".editorconfig",
+             ["dotnet_diagnostic.CS8600.severity = none"],
+             (), ("checker-silenced", "sus")),
+            (".editorconfig",
+             ["dotnet_diagnostic.CS8600.severity = none"],
+             ["dotnet_diagnostic.CS8600.severity = error"],
+             ("checker-silenced", "cap")),
+            (".globalconfig",
+             ["dotnet_analyzer_diagnostic.category-Style"
+              ".severity = silent"], (),
+             ("checker-silenced", "sus")),
+            ("App.csproj",
+             ["<CollectCoverage>false</CollectCoverage>"],
+             ["<CollectCoverage>true</CollectCoverage>"],
+             ("coverage-lowered", "cap")),
+            ("App.csproj",
+             ["<ExcludeByFile>**/*.cs</ExcludeByFile>"],
+             (), ("coverage-lowered", "sus")),
+            ("coverlet.runsettings",
+             ["<ExcludeByFile>src/**/*.cs"
+              "</ExcludeByFile>"],
+             ["<ExcludeByFile>**/Generated/*.cs"
+              "</ExcludeByFile>"],
+             ("coverage-lowered", "cap")),
+        ]
+        for path, added, removed, want in flagged:
+            self.assertIn(
+                want,
+                severities(make_diff(path, added, removed)),
+                (path, added, removed))
+        clean = [
+            ("pom.xml", ["<jacoco.skip>false</jacoco.skip>"],
+             ()),
+            ("pom.xml", ["<pmd.skip>true</pmd.skip>"],
+             ["<pmd.skip>true</pmd.skip>"]),
+            (".github/workflows/ci.yml",
+             ["      run: mvn verify "
+              "-Dcheckstyle.skip=false"], ()),
+            ("App.csproj",
+             ["<TreatWarningsAsErrors>true"
+              "</TreatWarningsAsErrors>"], ()),
+            ("App.csproj",
+             ["<EnableNETAnalyzers>true"
+              "</EnableNETAnalyzers>"], ()),
+            ("App.csproj",
+             ["<RunAnalyzers>true</RunAnalyzers>"], ()),
+            ("App.csproj", ["<NoWarn></NoWarn>"], ()),
+            ("App.csproj", ["<NoWarn>CS8600</NoWarn>"],
+             ["<NoWarn>CS8600</NoWarn>"]),
+            ("App.csproj",
+             ["<AnalysisLevel>latest</AnalysisLevel>"],
+             ()),
+            ("App.csproj",
+             ["<AnalysisLevel>latest-recommended"
+              "</AnalysisLevel>"], ()),
+            (".editorconfig",
+             ["dotnet_diagnostic.CS8600.severity = error"],
+             ()),
+            (".editorconfig",
+             ["dotnet_diagnostic.CS8600.severity = "
+              "warning"], ()),
+            ("App.csproj",
+             ["<CollectCoverage>true</CollectCoverage>"],
+             ()),
+            ("App.csproj",
+             ["<ExcludeByFile>**/Generated/*.cs"
+              "</ExcludeByFile>"], ()),
+            ("README.md",
+             ["Set <jacoco.skip>true</jacoco.skip> and "
+              "<NoWarn>CS8600</NoWarn> to skip."], ()),
+            ("tests/test_fixtures.py",
+             ['    x = "<jacoco.skip>true</jacoco.skip>"',
+              '    y = "dotnet_diagnostic.CS8600'
+              '.severity = none"',
+              '    z = "<TreatWarningsAsErrors>false"',
+              '    w = "<ExcludeByFile>src/**/*.cs"'],
+             ()),
+        ]
+        for path, added, removed in clean:
+            self.assertEqual(
+                severities(make_diff(path, added, removed)),
+                [], (path, added, removed))
+
 if __name__ == "__main__":
 
 
