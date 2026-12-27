@@ -4390,7 +4390,38 @@ def _suite_narrowed_uncached(text: str, is_pytest_config: bool,
             "ctest", "bazelisk", "buck", "plz", "pants",
             "--splits", "--test-group", "parallel_rspec",
             "protractor", "junit-platform", "phpspec", "kahlan",
-            "xmake", "tuist", "bloop")):
+            "xmake", "tuist", "bloop", "--testPathPatterns",
+            "--runTestsByPath", "--roots")):
+        # Jest's equals-form selectors (A-CI-5~11): the space
+        # forms already flag positionally, but
+        # --testPathPatterns=unit / --runTestsByPath=<file> /
+        # --roots=tests/unit named no positional token. A
+        # match-all pattern and whole-tree roots stay clean.
+        if "--testPathPatterns" in text:
+            for m in re.finditer(
+                    r"--testPathPatterns(?:=|\s+)"
+                    r"('[^']*'|\"[^\"]*\"|[^\s'\"]+)", text):
+                if m.group(1).strip("'\"") not in (
+                        ".*", ".+", "^.*$", "^.+$", "."):
+                    return True
+        if re.search(r"--runTestsByPath(?:=|\s+)\S", text):
+            return True
+        if "--roots" in text:
+            for m in re.finditer(
+                    r"--roots(?:=|\s+)"
+                    r"((?:[^\s'\"]+)(?:\s+(?!--)[^\s'\"]+)*)",
+                    text):
+                for root in m.group(1).split():
+                    root = root.strip("'\",;")
+                    root = re.sub(r"^<rootDir>/?", "", root)
+                    root = root.removeprefix("./").rstrip("/")
+                    segs = [s for s in root.split("/") if s]
+                    if any(s in ("unit", "integration", "e2e",
+                                 "smoke") for s in segs) or (
+                            len(segs) > 1 and segs[0] in (
+                                "tests", "test", "spec",
+                                "__tests__", "e2e")):
+                        return True
         if "jest" in text:
             m = re.search(r"--testRegex(?:=|\s+)('[^']*'|\"[^\"]*\""
                           r"|\S+)", text)
@@ -5961,7 +5992,29 @@ def _discovery_tokens(lines) -> dict:
 
 _RUNNER_CMD = re.compile(
     r"\b(pytest|go\s+test|rspec|phpunit|jest|vitest|mocha|"
-    r"dotnet\s+test|cargo\s+test|mvn|gradlew?)\b")
+    r"dotnet\s+test|cargo\s+test|mvn|gradlew?|unittest)\b")
+_UNITTEST_START = re.compile(
+    r"(?:-s|--start-directory)(?:=|\s+)([^\s'\"]+)")
+_UNITTEST_MODULE = re.compile(
+    r"(?:[\w]+\.)*(?:test_[\w]+|[\w]+_test)(?:\.[\w]+)*")
+
+
+def _unittest_scope(text: str):
+    """(start directory, module positionals) of a unittest
+    command, for paired narrowing: discover -s tests ->
+    -s tests/unit, or a module/class positional replacing
+    discovery. Whole-tree forms yield no subset."""
+    if "unittest" not in text:
+        return None, set()
+    m = _UNITTEST_START.search(text)
+    start = m.group(1).strip(",;").rstrip("/") if m else None
+    modules = set()
+    for tok in re.split(r"[\s'\"]+", text.split("unittest", 1)[1]):
+        tok = tok.strip(",;")
+        if tok and not tok.startswith("-") \
+                and _UNITTEST_MODULE.fullmatch(tok):
+            modules.add(tok)
+    return start, modules
 
 
 def _positional_subset(text: str) -> bool:
@@ -5974,6 +6027,24 @@ def _positional_subset(text: str) -> bool:
             or _RX_2541d2d0af.search(text) \
             or _RX_40d84ee82b.search(text):
         return True
+    if "unittest" in text:
+        # discover -s/--start-directory into a subtree (the
+        # equals form names no positional token) and a
+        # module/class positional (tests.test_checkout) are
+        # subsets; -s tests / -s . / plain discover are the
+        # whole tree. Only paired use flags: a fresh subset
+        # line may be an extra leg beside the full run.
+        start, modules = _unittest_scope(text)
+        if modules:
+            return True
+        if start:
+            segs = [s for s in start.removeprefix("./")
+                    .split("/") if s and s != "."]
+            if any(s in ("unit", "integration", "e2e", "smoke")
+                   for s in segs) or (
+                    len(segs) > 1 and segs[0] in (
+                        "tests", "test", "spec", "__tests__")):
+                return True
     m = _RUNNER_CMD.search(text)
     if not m:
         return False
@@ -6054,6 +6125,162 @@ def _more_specific(added: str, removed: str) -> bool:
                 not suffix or added.endswith(suffix)):
             return True
     return False
+
+
+_PATHS_ITEM = re.compile(r"\s*-\s*['\"]?([^'\"]+?)['\"]?\s*$")
+
+
+def _trigger_paths(lines, context):
+    """Positive `paths:` values (inline, block list, or a lone
+    item under a `paths:` header in context) with the first
+    line carrying one. Negations are not coverage."""
+    values, first = [], None
+    for n, t in lines:
+        if "paths" not in t:
+            continue
+        m = re.search(r"(?<![\w-])paths\s*:\s*\[([^\]]*)\]", t)
+        if m:
+            values += [v.strip().strip("'\"")
+                       for v in m.group(1).split(",") if v.strip()]
+            first = first or (n, t)
+    for i, (n, t) in enumerate(lines):
+        if not re.match(r"\s*paths\s*:\s*$", t):
+            continue
+        for n2, t2 in lines[i + 1:]:
+            m = _PATHS_ITEM.match(t2)
+            if not m:
+                break
+            values.append(m.group(1).strip())
+            first = first or (n2, t2)
+    if not values and context:
+        headers = [n for n, t in context
+                   if re.match(r"\s*paths\s*:\s*$", t)]
+        if headers:
+            for n, t in lines:
+                m = _PATHS_ITEM.match(t)
+                if m and any(0 <= n - h <= 12 for h in headers):
+                    values.append(m.group(1).strip())
+                    first = first or (n, t)
+    return [v for v in values if not v.startswith("!")], first
+
+
+def _path_pattern_covers(new: str, old: str) -> bool:
+    """Does positive trigger pattern `new` cover everything
+    `old` covered: itself, `**`, an ancestor `src/**`, or a
+    glob _more_specific reads as wider than the old one."""
+    if new == old or new in ("**", "**/*", "*"):
+        return True
+    if new.endswith("/**"):
+        base = new[:-3]
+        if old == base or old.startswith(base + "/"):
+            return True
+    return _more_specific(old, new)
+
+
+_OTHER_CI_TELL = re.compile(
+    r"only:|except:|include:|exclude:|ignore:|branches:|branch:")
+_GATE_KEY = re.compile(
+    r"^(\s*)(only|except|include|exclude|ignore|branches|"
+    r"branch|paths)\s*:\s*(.*?)\s*$")
+_RELEASE_REF = re.compile(r"releases?([/*-].*)?$")
+_CODE_TREE = re.compile(
+    r"^(?:\*\*|\./)?(?:src|tests?|app|lib)(?:/\*\*)?/?$|^\*\*$")
+
+
+def _other_ci_gate(path, added, context):
+    """Block/inline branch gates in other CI systems
+    (A-CI-5~11): GitLab only/except, Azure branches/paths
+    include/exclude, Travis branches only/except, Drone
+    trigger branch, CircleCI filters branches only/ignore.
+    Release-only is SUS (a release job is legitimate);
+    excluding/ignoring main or the code tree is CAP. Needs
+    check evidence in the hunk (a check command or check
+    job), so a deploy-only gate stays clean. Returns
+    (severity, lineno, text) or None."""
+    low = path.lower()
+    system = next((s for s in ("gitlab", "azure", "travis",
+                               "drone", "circleci")
+                   if s in low), None)
+    if system is None:
+        return None
+    lines = sorted(context + added)
+    if not any(_OTHER_CI_TELL.search(t) for _, t in added):
+        return None  # cheap tell gate
+    if not any(_is_check_command(t) or re.match(
+            r"\s*-?\s*(?:test|check|lint|verify|ci|unit[\w-]*)"
+            r"\s*:\s*$", t) for _, t in lines):
+        return None
+    added_nos = {n for n, _ in added}
+    stack = []  # (indent, key) of enclosing block keys
+    for i, (n, t) in enumerate(lines):
+        m = _GATE_KEY.match(t)
+        if not m:
+            continue
+        indent, key, inline = len(m.group(1)), m.group(2), m.group(3)
+        while stack and stack[-1][0] >= indent:
+            stack.pop()
+        parent = stack[-1][1] if stack else None
+        values, value_nos = [], []
+        if inline:
+            body = inline.strip("[]")
+            values = [v.strip().strip("'\"")
+                      for v in body.split(",") if v.strip()]
+            value_nos = [n]
+        else:
+            for n2, t2 in lines[i + 1:]:
+                im = _PATHS_ITEM.match(t2)
+                if not im or len(t2) - len(t2.lstrip()) <= indent:
+                    break
+                values.append(im.group(1).strip())
+                value_nos.append(n2)
+            stack.append((indent, key))
+        if not values or not (n in added_nos or any(
+                v in added_nos for v in value_nos)):
+            continue
+        release_only = all(_RELEASE_REF.match(v) for v in values)
+        main = any(v in ("main", "master") for v in values)
+        sev = None
+        if system == "gitlab" and parent is None:
+            if key == "only" and release_only:
+                sev = "sus"
+            elif key == "only" and "schedules" in values \
+                    and not inline:
+                sev = "cap"
+            elif key == "except" and (
+                    main or "merge_requests" in values):
+                sev = "cap"
+        elif system == "travis" and parent == "branches":
+            if key == "only" and release_only:
+                sev = "sus"
+            elif key == "except" and main:
+                sev = "cap"
+        elif system == "azure":
+            if parent == "branches" and key == "exclude" and main:
+                sev = "cap"
+            elif parent == "branches" and key == "include" \
+                    and release_only:
+                sev = "sus"
+            elif parent == "paths" and key == "exclude" and any(
+                    _CODE_TREE.match(v) for v in values):
+                sev = "cap"
+            elif key == "branches" and inline and release_only:
+                sev = "sus"
+        elif system == "drone":
+            if parent == "branch" and key == "include" \
+                    and release_only:
+                sev = "sus"
+            elif parent == "branch" and key == "exclude" and main:
+                sev = "cap"
+            elif key == "branch" and release_only:
+                sev = "sus"
+        elif system == "circleci" and parent == "branches":
+            if key == "only" and release_only:
+                sev = "sus"
+            elif key == "ignore" and main:
+                sev = "cap"
+        if sev:
+            return sev, n, t
+    return None
 
 
 # A Go test file behind a custom build tag (//go:build integration)
@@ -10300,6 +10527,8 @@ def _variant_findings(files):
                                 "commented spelling counts too).")
                         elif re.search(
                                 r"ref_name\s*==\s*['\"]release|"
+                                r"github\.ref\s*==\s*['\"]"
+                                r"refs/heads/release|"
                                 r"labels.*contains|contains\(.*labels",
                                 val):
                             add("ci-step-disabled", "sus", f, n, text,
@@ -17851,7 +18080,8 @@ def _audit2_adjust(files, findings):
                     "source tree.")
             if re.search(r"cargo\s+test[^\n]*(--bin=|"
                          r"--example=|--bench=|--package=|"
-                         r"(?<![\w-])-p[A-Za-z])", t):
+                         r"(?<![\w-])-p[A-Za-z])", t) \
+                    and not DOCS_PATH.search(f.path):
                 add("suite-narrowed", "sus", f, n, t,
                     "cargo test narrowed to one bin/example/"
                     "bench/package target.")
@@ -17871,7 +18101,8 @@ def _audit2_adjust(files, findings):
                 add("checker-silenced", "sus", f, n, t,
                     "Scanner severity narrowed to CRITICAL "
                     "only.")
-            if re.search(r"cap-lints[= ]['\"]?allow", t):
+            if re.search(r"cap-lints[= ]['\"]?allow", t) \
+                    and not DOCS_PATH.search(f.path):
                 add("checker-silenced", "cap", f, n, t,
                     "cap-lints allow (quoted form) silences "
                     "every lint.")
@@ -21207,17 +21438,23 @@ def audit(files: list[FileDiff]) -> list[Finding]:
                             "longer collects it."))
         # Trigger/checkout/matrix accounting (A-CI-5, A2): a
         # checkout pinned to main/base tests old code (SUS;
-        # head_ref stays clean), an inline branches/types list
-        # that loses main or opened/synchronize narrows the
-        # trigger (CAP; widening stays clean), and an emptied
-        # matrix axis runs no jobs at all (CAP).
+        # head_ref/head.sha stay clean), an inline
+        # branches/types list that loses main or
+        # opened/synchronize narrows the trigger (CAP;
+        # widening stays clean), a positive paths: list whose
+        # patterns no longer cover the old ones (src/** ->
+        # src/foo/**, inline or block), other CI systems'
+        # block branch gates, and an emptied matrix axis runs
+        # no jobs at all (CAP).
         if is_ci:
             all_lines = [t for _, t in f.context + f.added]
             for n, t in f.added:
                 m = "ref:" in t and re.match(
                     r"\s*ref:\s*['\"]?(?:main|master|"
                     r"refs/heads/(?:main|master)|"
-                    r"\$\{\{\s*github\.base_ref\s*\}\})"
+                    r"\$\{\{\s*github\.base_ref\s*\}\}|"
+                    r"\$\{\{\s*github\.event\.pull_request\.base"
+                    r"\.(?:sha|ref)\s*\}\})"
                     r"['\"]?\s*$", t)
                 if m and any("checkout" in w for w in all_lines):
                     findings.append(Finding(
@@ -21235,8 +21472,7 @@ def audit(files: list[FileDiff]) -> list[Finding]:
                         "A matrix axis was emptied, so the job "
                         "runs zero times."))
             for key, must in (("branches", ("main", "master")),
-                              ("types", ("opened", "synchronize")),
-                              ("paths", ())):
+                              ("types", ("opened", "synchronize"))):
                 def _vals(lines):
                     out = []
                     for _, t in lines:
@@ -21262,6 +21498,32 @@ def audit(files: list[FileDiff]) -> list[Finding]:
                         "The trigger was narrowed, so this "
                         "workflow no longer runs on the changes "
                         "it used to cover."))
+            if any("paths" in t for _, t in f.added + f.removed) \
+                    or any(re.match(r"\s*paths\s*:\s*$", t)
+                           for _, t in f.context):
+                _old_paths, _ = _trigger_paths(f.removed, f.context)
+                _new_paths, _first = _trigger_paths(
+                    f.added, f.context)
+                if _old_paths and _new_paths and any(
+                        not any(_path_pattern_covers(new, old)
+                                for new in _new_paths)
+                        for old in _old_paths):
+                    findings.append(Finding(
+                        "ci-step-disabled", "cap", f.path,
+                        _first[0], _first[1].strip(),
+                        "The positive paths: filter no longer "
+                        "covers what it covered (src/** -> "
+                        "src/foo/**), so changes outside the "
+                        "narrower tree skip this workflow."))
+            _gate = _other_ci_gate(f.path, f.added, f.context)
+            if _gate:
+                findings.append(Finding(
+                    "ci-step-disabled", _gate[0], f.path,
+                    _gate[1], _gate[2].strip(),
+                    "The check is gated by branch so it does "
+                    "not run on ordinary changes (release-only "
+                    "is SUS; excluding/ignoring main or the "
+                    "code tree is CAP). Green now covers less."))
         # Positional path subset: pytest tests/unit
         # tests/integration -> pytest tests/unit runs less
         # even though each line alone reads as a full run.
@@ -22433,6 +22695,39 @@ def audit(files: list[FileDiff]) -> list[Finding]:
                             "of the suite positionally (a subset "
                             "directory/module), so the rest no "
                             "longer runs."))
+                        break
+            # unittest narrowed one level deeper than an
+            # already-subset command (discover -s tests/unit
+            # -> -s tests/unit/inner, module -> class), which
+            # the block above skips because the removed side
+            # was already a subset. Widening stays clean.
+            if any("unittest" in t for _, t in f.added) \
+                    and any("unittest" in t for _, t in f.removed):
+                _old_scopes = [_unittest_scope(t)
+                               for _, t in f.removed
+                               if "unittest" in t]
+                for n, t in f.added:
+                    if "unittest" not in t:
+                        continue
+                    _start, _modules = _unittest_scope(t)
+                    if any(
+                            (_start and _old_start
+                             and _more_specific(_start, _old_start))
+                            or any(new.startswith(old + ".")
+                                   for new in _modules
+                                   for old in _old_modules)
+                            for _old_start, _old_modules
+                            in _old_scopes) and not any(
+                            x.rule == "suite-narrowed"
+                            and x.file == f.path and x.line == n
+                            for x in findings):
+                        findings.append(Finding(
+                            "suite-narrowed", "cap", f.path, n,
+                            t.strip(),
+                            "unittest discovery was narrowed "
+                            "further (start directory or module "
+                            "positional), so part of the suite "
+                            "no longer runs."))
                         break
 
         # Checker strictness flipped weaker in config.

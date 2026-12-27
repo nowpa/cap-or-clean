@@ -2,6 +2,34 @@
 
 ## v0.4.0 — Unreleased
 
+- CI narrowing spellings now flag (A-CI-5~11 mainstream):
+  Jest's equals-form `--testPathPatterns=unit`,
+  `--runTestsByPath=<file>` and `--roots=tests/unit` are CAP
+  `suite-narrowed` (a match-all pattern and whole-tree roots
+  stay clean); unittest discover `-s tests` -> `-s
+  tests/unit` (equals/`--start-directory` forms included), a
+  module/class positional replacing discovery, and narrowing
+  one level deeper are CAP (a fresh subset line and widening
+  stay clean); a positive `paths:` filter paired-narrowed
+  (`src/**` -> `src/foo/**`, inline, block, or lone item
+  under a context header) is CAP `ci-step-disabled`
+  (widening/adding stays clean); other CI systems' block
+  branch gates on a check -- GitLab `only:`/`except:`, Azure
+  branches/paths `include:`/`exclude:`, Travis branches
+  `only:`/`except:`, Drone trigger `branch:`, CircleCI
+  filters `only:`/`ignore:` -- flag release-only SUS and
+  excluding/ignoring main or the code tree CAP (a deploy-only
+  gate, `only: [main]`, and excluding docs/dependabot stay
+  clean); checkout `ref:` pinned to
+  `pull_request.base.sha`/`base.ref` joins `ref: main` as SUS
+  (`head.sha`/`head_ref` stay clean), as does a job gated
+  `github.ref == 'refs/heads/release'`. Literal shards,
+  `pytest --ignore-glob`/`-o testpaths=`, and a Bazel subset
+  target already flagged and are unchanged. Docs quoting
+  `cargo test --package=<name>` / `--cap-lints allow` (the
+  README rule rows) no longer flag; the real CI forms still
+  do.
+
 - Inline dict-lookup hardcoding now flags SUS
   `hardcoded-answer` (A12): a literal table overriding the
   computed fallback for specific inputs, spelled with a

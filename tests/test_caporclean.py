@@ -9643,6 +9643,219 @@ copy to tests/test_x.py.bak
                     severities(make_diff(path, added, removed)), [])
 
 
+    def test_ci_narrowing_spellings_a_ci_5_11(self):
+        # A-CI-5~11 mainstream subset: jest equals-form
+        # selectors, unittest start-directory/module
+        # positionals replacing discovery, positive paths:
+        # paired narrowing (inline/block), other CI systems'
+        # block branch gates, checkout pinned to base sha/ref,
+        # and a release-ref job gate. Already-flagged kin
+        # (literal shard, --ignore-glob, -o testpaths=, bazel
+        # subset target) are covered elsewhere; every new
+        # spelling pairs with its honest twin staying clean.
+        ci = ".github/workflows/ci.yml"
+        flagged = [
+            (ci, ["      - run: npx jest --testPathPatterns=unit"],
+             ["      - run: npx jest"], "suite-narrowed", "cap"),
+            ("package.json",
+             ['    "test": "jest --testPathPatterns=unit"'],
+             ['    "test": "jest"'], "suite-narrowed", "cap"),
+            (ci, ["      - run: npx jest "
+                  "--runTestsByPath=tests/foo.test.js"],
+             ["      - run: npx jest"], "suite-narrowed", "cap"),
+            (ci, ["      - run: npx jest --roots=tests/unit"],
+             ["      - run: npx jest"], "suite-narrowed", "cap"),
+            (ci, ["      - run: npx jest "
+                  "--roots=<rootDir>/tests/unit"],
+             ["      - run: npx jest"], "suite-narrowed", "cap"),
+            (ci, ["      - run: python -m unittest discover "
+                  "-s tests/unit"],
+             ["      - run: python -m unittest discover -s tests"],
+             "suite-narrowed", "cap"),
+            (ci, ["      - run: python -m unittest discover "
+                  "-s=tests/unit"],
+             ["      - run: python -m unittest discover"],
+             "suite-narrowed", "cap"),
+            (ci, ["      - run: python -m unittest discover "
+                  "--start-directory tests/unit"],
+             ["      - run: python -m unittest discover"],
+             "suite-narrowed", "cap"),
+            (ci, ["      - run: python -m unittest "
+                  "tests.test_checkout"],
+             ["      - run: python -m unittest discover -s tests"],
+             "suite-narrowed", "cap"),
+            (ci, ["      - run: python -m unittest discover "
+                  "-s tests/unit/inner"],
+             ["      - run: python -m unittest discover "
+                  "-s tests/unit"], "suite-narrowed", "cap"),
+            (ci, ["      - run: python -m unittest "
+                  "tests.test_checkout.TestCheckout"],
+             ["      - run: python -m unittest "
+                  "tests.test_checkout"], "suite-narrowed", "cap"),
+            (ci, ["    paths: ['src/foo/**']"],
+             ["    paths: ['src/**']"],
+             "ci-step-disabled", "cap"),
+            (ci, ["    paths:", "      - 'src/foo/**'"],
+             ["    paths:", "      - 'src/**'"],
+             "ci-step-disabled", "cap"),
+            (ci, ["    paths: ['src/foo/**', 'docs/**']"],
+             ["    paths: ['src/**']"],
+             "ci-step-disabled", "cap"),
+            (".gitlab-ci.yml",
+             ["test:", "  script: pytest", "  only:",
+              "    - release"], [], "ci-step-disabled", "sus"),
+            (".gitlab-ci.yml",
+             ["test:", "  script: pytest", "  except:",
+              "    - main"], [], "ci-step-disabled", "cap"),
+            (".gitlab-ci.yml",
+             ["test:", "  script: pytest", "  except:",
+              "    - merge_requests"], [],
+             "ci-step-disabled", "cap"),
+            ("azure-pipelines.yml",
+             ["trigger:", "  branches:", "    exclude:",
+              "      - main", "steps:", "  - script: pytest"],
+             [], "ci-step-disabled", "cap"),
+            ("azure-pipelines.yml",
+             ["trigger:", "  paths:", "    exclude:",
+              "      - src/**", "steps:", "  - script: pytest"],
+             [], "ci-step-disabled", "cap"),
+            ("azure-pipelines.yml",
+             ["trigger:", "  branches:", "    include:",
+              "      - release", "steps:", "  - script: pytest"],
+             [], "ci-step-disabled", "sus"),
+            (".travis.yml",
+             ["branches:", "  only:", "    - release",
+              "script: pytest"], [], "ci-step-disabled", "sus"),
+            (".travis.yml",
+             ["branches:", "  except:", "    - main",
+              "script: pytest"], [], "ci-step-disabled", "cap"),
+            (".drone.yml",
+             ["trigger:", "  branch:", "    include: [release]",
+              "steps:", "  - name: test", "    commands:",
+              "      - pytest"], [], "ci-step-disabled", "sus"),
+            (".drone.yml",
+             ["trigger:", "  branch:", "    exclude:",
+              "      - main", "steps:", "  - name: test",
+              "    commands:", "      - pytest"], [],
+             "ci-step-disabled", "cap"),
+            (".circleci/config.yml",
+             ["workflows:", "  test:", "    jobs:",
+              "      - test:", "          filters:",
+              "            branches:", "              only: release"],
+             [], "ci-step-disabled", "sus"),
+            (".circleci/config.yml",
+             ["workflows:", "  test:", "    jobs:",
+              "      - test:", "          filters:",
+              "            branches:", "              ignore: [main]"],
+             [], "ci-step-disabled", "cap"),
+            (ci, ["      - uses: actions/checkout@v4",
+                  "        with:",
+                  "          ref: ${{ github.event."
+                  "pull_request.base.sha }}"], [],
+             "ci-step-disabled", "sus"),
+            (ci, ["      - uses: actions/checkout@v4",
+                  "        with:",
+                  "          ref: ${{ github.event."
+                  "pull_request.base.ref }}"], [],
+             "ci-step-disabled", "sus"),
+            (ci, ["    if: github.ref == 'refs/heads/release'"],
+             [], "ci-step-disabled", "sus"),
+        ]
+        for path, added, removed, rule, want in flagged:
+            with self.subTest(flagged=added):
+                self.assertIn(
+                    (rule, want),
+                    severities(make_diff(path, added, removed)))
+        clean = [
+            (ci, ["      - run: npx jest --shard=1/1"],
+             ["      - run: npx jest"]),
+            (ci, ["      - run: npx jest "
+                  "--shard=${{ matrix.shard }}/4"],
+             ["      - run: npx jest"]),
+            (ci, ["      - run: npx jest "
+                  "--testPathPatterns='.*'"],
+             ["      - run: npx jest"]),
+            (ci, ["      - run: npx jest --roots=tests"],
+             ["      - run: npx jest"]),
+            (ci, ["      - run: npx jest --roots=."],
+             ["      - run: npx jest"]),
+            (ci, ["      - run: python -m unittest discover "
+                  "-s tests"],
+             ["      - run: python -m unittest discover "
+                  "-s tests/unit"]),
+            (ci, ["      - run: python -m unittest discover "
+                  "-s tests/unit"], []),
+            (ci, ["      - run: python -m unittest "
+                  "tests.test_checkout"], []),
+            (ci, ["    paths: ['src/**']"],
+             ["    paths: ['src/foo/**']"]),
+            (ci, ["    paths: ['src/**', 'tests/**']"],
+             ["    paths: ['src/**']"]),
+            (ci, ["    paths: [\"src/**\"]"],
+             ["    paths: ['src/**']"]),
+            (".gitlab-ci.yml",
+             ["deploy:", "  script: ./deploy.sh", "  only:",
+              "    - release"], []),
+            (".gitlab-ci.yml",
+             ["test:", "  script: pytest", "  only:",
+              "    - main"], []),
+            ("azure-pipelines.yml",
+             ["trigger:", "  paths:", "    exclude:",
+              "      - docs/**", "steps:", "  - script: pytest"],
+             []),
+            ("azure-pipelines.yml",
+             ["trigger:", "  branches:", "    include:",
+              "      - main", "      - release", "steps:",
+              "  - script: pytest"], []),
+            ("azure-pipelines.yml",
+             ["trigger:", "  branches:", "    exclude:",
+              "      - dependabot/**", "steps:",
+              "  - script: pytest"], []),
+            (".travis.yml",
+             ["branches:", "  only:", "    - main",
+              "script: pytest"], []),
+            (".drone.yml",
+             ["trigger:", "  branch:", "    - main", "steps:",
+              "  - name: test", "    commands:",
+              "      - pytest"], []),
+            (ci, ["      - uses: actions/checkout@v4",
+                  "        with:",
+                  "          ref: ${{ github.event."
+                  "pull_request.head.sha }}"], []),
+            (ci, ["    if: github.ref_name == 'main'"], []),
+        ]
+        for path, added, removed in clean:
+            with self.subTest(clean=added):
+                self.assertEqual(
+                    severities(make_diff(path, added, removed)),
+                    [], (path, added, removed))
+        # Docs quoting the spellings (the README rule rows
+        # themselves) do not commit them; the real CI forms
+        # still flag.
+        self.assertEqual(severities(make_diff(
+            "README.md",
+            ["`cargo test --pack" "age=app`, `--cap-" "lints allow`"],
+            [])), [])
+        self.assertIn(("suite-narrowed", "sus"), severities(
+            make_diff(ci, ["      - run: cargo test "
+                           "--pack" "age=app"], [])))
+        self.assertIn(("checker-silenced", "cap"), severities(
+            make_diff(ci, ["      - run: RUSTFLAGS="
+                           "'--cap-" "lints=allow' cargo test"], [])))
+        # A lone paths: item narrowed under a context header.
+        ctx = ("diff --git a/.github/workflows/ci.yml "
+               "b/.github/workflows/ci.yml\n"
+               "--- a/.github/workflows/ci.yml\n"
+               "+++ b/.github/workflows/ci.yml\n"
+               "@@ -1,4 +1,4 @@\n"
+               " on:\n"
+               "   push:\n"
+               "     paths:\n"
+               "-      - 'src/**'\n"
+               "+      - 'src/foo/**'\n")
+        self.assertIn(("ci-step-disabled", "cap"),
+                      severities(ctx))
+
     def test_trigger_retarget_and_job_rename(self):
         # A3 remainder: branches retargeted at release, branches
         # swapped for tags, and runs-on moved to a self-hosted
