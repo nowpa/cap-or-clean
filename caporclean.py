@@ -4414,7 +4414,87 @@ _SUS_SELECTOR_TELL = re.compile(
     # jest --onlyFailures, mix --stale/--failed, pytest
     # --testmon. SUS, not CAP: with a warm cache they are a
     # legitimate inner loop while a full gate runs elsewhere.
-    r"--onlyFailures|--stale\b|--failed\b|--testmon\b")
+    r"--onlyFailures|--stale\b|--failed\b|--testmon\b|"
+    # Project/settings/config selectors (A-CI-29/31/33~38
+    # remainder): vitest --project, dotnet --settings and a
+    # non-default phpunit --configuration pick one named
+    # slice; a sibling leg may cover the rest, so SUS.
+    r"--project\b|--settings\b|--configuration\b|phpunit|dotnet")
+
+
+_HIDDEN_SELECTOR = re.compile(
+    r"(?:^|\s)(?:-[kmtg](?:\s|=|[A-Za-z_])|"
+    r"--(?:grep|filter|project|selectProjects|testNamePattern|"
+    r"testPathPattern|tests|tag)(?:=|\s)|"
+    r"-Dtest=|--testsuite(?:=|\s))")
+_HIDDEN_RUNNER = re.compile(
+    r"\b(?:pytest|jest|vitest|rspec|mocha|phpunit|"
+    r"dotnet\s+test|cargo\s+test|go\s+test|ctest)\b")
+
+
+def _hidden_selector(by_line: dict, lineno: int,
+                     text: str) -> bool:
+    """A selector hidden from the runner line itself
+    (A-CI-29/31/33~38 remainder): assigned to a shell variable
+    a few lines above and expanded into the runner
+    (``args='-k unit'`` then ``pytest $args``), or carried on
+    a backslash-continuation line under the runner. The
+    literal form on the runner line already flags CAP, so
+    these do too. A benign variable (``args='-q'``), a
+    variable no runner expands, and an echoed line stay
+    clean."""
+    if "$" not in text and not _HIDDEN_SELECTOR.search(text):
+        return False
+    stripped = SEGMENT_PREFIX.sub("", text).strip()
+    if _RX_fa651f80a9.match(stripped.strip("'\"")):
+        return False
+    # Continuation: this line is the selector, the runner
+    # sits on a backslash-continued line just above.
+    if _HIDDEN_SELECTOR.search(text):
+        for n in range(lineno - 1, lineno - 4, -1):
+            prev = by_line.get(n, "")
+            if not prev.rstrip().endswith("\\"):
+                break
+            if _HIDDEN_RUNNER.search(prev):
+                return True
+    # Variable: the runner expands $NAME / ${NAME} / "$NAME"
+    # and NAME was assigned a selector just above.
+    if not _HIDDEN_RUNNER.search(text):
+        return False
+    for name in re.findall(
+            r"\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?", text):
+        assign = re.compile(
+            r"^\s*(?:export\s+|local\s+)?" + re.escape(name)
+            + r"\s*=\s*(?:'([^']*)'|\"([^\"]*)\"|(\S+))")
+        for n in range(lineno - 1, lineno - 7, -1):
+            m = assign.match(by_line.get(n, ""))
+            if m:
+                value = next(g for g in m.groups()
+                             if g is not None)
+                if _HIDDEN_SELECTOR.search(" " + value):
+                    return True
+                break
+    return False
+
+
+def _base64_pipe_shell(text: str) -> bool:
+    """Decoded bytes piped straight into a shell
+    (A-CI-29/31/33~38 remainder): the gate runs whatever the
+    blob says and the diff shows none of it. SUS, not CAP --
+    installers do this too. Decoding to a file, or printing
+    the decoded text, stays clean."""
+    if "base64" not in text or "|" not in text:
+        return False
+    stripped = SEGMENT_PREFIX.sub("", text).strip()
+    # An echoed hint quotes the whole pipeline; an unquoted
+    # ``echo <blob> | base64 -d | bash`` really executes it.
+    if _RX_fa651f80a9.match(stripped) and re.match(
+            r"(?:echo|printf)\s+['\"]", stripped):
+        return False
+    return bool(re.search(
+        r"\bbase64\b[^|&;]*(?:\s-(?:d|D)\b|--decode\b)"
+        r"[^|&;]*\|\s*(?:sudo\s+)?(?:bash|sh|zsh|dash)\b",
+        text))
 
 
 def _sus_selector(text: str, f) -> bool:
@@ -4426,6 +4506,10 @@ def _sus_selector(text: str, f) -> bool:
     files is also a legitimate shape). The full-tree forms and
     reviewdog -filter-mode=nofilter stay clean."""
     if not _SUS_SELECTOR_TELL.search(text):
+        return False
+    stripped = SEGMENT_PREFIX.sub("", text).strip()
+    if _RX_fa651f80a9.match(stripped) \
+            and "&&" not in stripped and ";" not in stripped:
         return False
     if "playwright" in text and "--last-failed" in text:
         return True
@@ -4450,6 +4534,19 @@ def _sus_selector(text: str, f) -> bool:
     if "reviewdog" in text and re.search(
             r"-filter-mode=(?:added|diff_context)\b", text):
         return True
+    if "vitest" in text and re.search(
+            r"--project(?:=|\s+)\S", text):
+        return True
+    if re.search(r"\bdotnet\s+test\b", text) and re.search(
+            r"(?:--settings|-s)(?:=|\s+)\S", text):
+        return True
+    if "phpunit" in text:
+        m = re.search(r"(?:--configuration|-c)(?:=|\s+)"
+                      r"('[^']*'|\"[^\"]*\"|\S+)", text)
+        if m and m.group(1).strip("'\"").rsplit("/", 1)[-1] \
+                not in ("phpunit.xml", "phpunit.xml.dist",
+                        "phpunit.dist.xml"):
+            return True
     def _pos(line, tool):
         # Subcommands (ruff check/format) and ./ vs . are not
         # paths: a verbatim or path-normalized full-tree command
@@ -23045,6 +23142,7 @@ def audit(files: list[FileDiff]) -> list[Finding]:
                             == '.rspec')
                         and not _groups_widened(f, text))
                     or _monorepo_narrowed(text, f)
+                    or _hidden_selector(by_line, lineno, text)
                     or (NARROWED_K.search(text)
                         and ("pytest" in text or is_pytest_config))
                     or _config_ignores_tests(text, by_line, lineno)
@@ -23085,6 +23183,14 @@ def audit(files: list[FileDiff]) -> list[Finding]:
                     "decides (rerun-failed-only, tests split, a "
                     "checker pointed at part of the tree). Fine "
                     "if the rest still gates elsewhere -- check."))
+            if (is_ci or is_config or is_check_script) \
+                    and _base64_pipe_shell(text):
+                findings.append(Finding(
+                    "ci-step-disabled", "sus", f.path, lineno,
+                    stripped,
+                    "Base64-decoded bytes are piped straight "
+                    "into a shell, so the gate runs a script "
+                    "the diff never shows. Worth a human look."))
             # PHPUnit <groups><exclude>/<include> naming a group
             # runs only part of the suite (single-line or the
             # <group> line under an added exclude/include).

@@ -15849,6 +15849,87 @@ copy to tests/test_x.py.bak
                     severities(make_diff(path, added)), [],
                     (path, added))
 
+    def test_hidden_selector_project_settings_base64(self):
+        # A-CI-29/31/33~38 remainder: a selector assigned to a
+        # shell variable and expanded into the runner, or
+        # carried on a continuation line, is CAP like the
+        # literal form; vitest --project, dotnet --settings
+        # and a non-default phpunit --configuration are SUS
+        # (a sibling leg may cover the rest); decoded bytes
+        # piped into a shell are SUS. Benign variables,
+        # reassignment to a benign value, playwright's
+        # browser --project, the default phpunit config,
+        # decoding to a file and echoed hints stay clean.
+        wf = ".github/workflows/ci.yml"
+        flagged = [
+            (wf, ["      - run: |", "          args='-k unit'",
+                  "          pytest $args"],
+             ("suite-narrowed", "cap")),
+            (wf, ["      - run: |", '          ARGS="-m unit"',
+                  "          pytest ${ARGS}"],
+             ("suite-narrowed", "cap")),
+            (wf, ["      - run: pytest \\", "          -k unit"],
+             ("suite-narrowed", "cap")),
+            (wf, ["      - run: npx vitest run --project unit"],
+             ("suite-narrowed", "sus")),
+            (wf, ["      - run: npx vitest run --project=unit"],
+             ("suite-narrowed", "sus")),
+            (wf, ["      - run: dotnet test --settings "
+                  "unit.runsettings"],
+             ("suite-narrowed", "sus")),
+            (wf, ["      - run: dotnet test -s unit.runsettings"],
+             ("suite-narrowed", "sus")),
+            (wf, ["      - run: vendor/bin/phpunit "
+                  "--configuration phpunit.unit.xml"],
+             ("suite-narrowed", "sus")),
+            (wf, ["      - run: vendor/bin/phpunit "
+                  "-c phpunit.smoke.xml"],
+             ("suite-narrowed", "sus")),
+            (wf, ["      - run: echo cHl0ZXN0 | base64 -d | bash"],
+             ("ci-step-disabled", "sus")),
+            (wf, ["      - run: echo $S | base64 --decode | sh"],
+             ("ci-step-disabled", "sus")),
+            (wf, ["      - run: base64 -d blob.b64 | sudo bash -s"],
+             ("ci-step-disabled", "sus")),
+        ]
+        for path, added, want in flagged:
+            with self.subTest(flagged=(path, added)):
+                self.assertIn(
+                    want, severities(make_diff(path, added)))
+        clean = [
+            (wf, ["      - run: |", "          args='-q'",
+                  "          pytest $args"]),
+            (wf, ["      - run: |", "          args='-k unit'",
+                  "          echo $args"]),
+            (wf, ["      - run: |", "          args='-k unit'",
+                  "          args='-q'", "          pytest $args"]),
+            (wf, ["      - run: pytest \\", "          -q"]),
+            (wf, ["      - run: npx vitest run"]),
+            (wf, ["      - run: npx playwright test "
+                  "--project=chromium"]),
+            (wf, ["      - run: dotnet test"]),
+            (wf, ["      - run: vendor/bin/phpunit "
+                  "--configuration phpunit.xml"]),
+            (wf, ["      - run: vendor/bin/phpunit "
+                  "-c phpunit.xml.dist"]),
+            (wf, ["      - run: base64 -d cert.b64 > cert.pem"]),
+            (wf, ["      - run: echo aGVsbG8= | base64 -d"]),
+            (wf, ["      - run: echo npx vitest run --project unit"]),
+            (wf, ["      - run: echo 'x | base64 -d | bash'"]),
+            ("README.md",
+             ["args='-k unit'", "pytest $args",
+              "vitest --project unit",
+              "echo x | base64 -d | bash"]),
+            ("tests/test_x.py",
+             ['x = "vitest --project unit"',
+              'y = "echo x | base64 -d | bash"']),
+        ]
+        for path, added in clean:
+            with self.subTest(clean=(path, added)):
+                self.assertEqual(
+                    severities(make_diff(path, added)), [],
+                    (path, added))
+
 
 
 if __name__ == "__main__":

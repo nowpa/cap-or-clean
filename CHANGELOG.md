@@ -2,6 +2,22 @@
 
 ## v0.4.0 — Unreleased
 
+- Hidden selectors, project/settings slices and base64
+  pipes now flag (A-CI-29/31/33~38 remainder): a selector
+  assigned to a shell variable and expanded into the runner
+  (`args='-k unit'` then `pytest $args`) or carried on a
+  backslash-continuation line is CAP `suite-narrowed` like
+  the literal form, with benign variables (`args='-q'`),
+  reassignment to a benign value and echoed lines clean;
+  `vitest --project`, `dotnet test --settings`/`-s` and a
+  non-default `phpunit --configuration`/`-c` are SUS
+  `suite-narrowed` (a sibling leg may cover the rest), with
+  Playwright's browser `--project` and the default
+  `phpunit.xml`/`phpunit.xml.dist` clean; and decoded bytes
+  piped into a shell (`echo … | base64 -d | bash`) are SUS
+  `ci-step-disabled`, with decoding to a file, printing the
+  decoded text and quoted echoed hints clean.
+
 - Non-executing shells, selector spellings and Argo pardons
   now flag (A-CI-29/31/33~38 mainstream): `shell: cp {0} …` /
   `mv {0} …`, `shell: bash -c 'exit 0 #'` and
