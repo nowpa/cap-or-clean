@@ -16070,6 +16070,123 @@ copy to tests/test_x.py.bak
                     severities(make_diff(path, added)), [],
                     (path, added))
 
+    def test_kotest_spock_scala_dart_r_catch2_boost_deno_skips(self):
+        # A-SKIP-20/21: Kotest x-prefix, Spock @IgnoreIf/
+        # @Requires, ScalaTest pending/pendingUntilFixed,
+        # munit ".fail", assumeThat, Dart markTestSkipped,
+        # testthat skip_* family, Catch2 hidden tags, Boost
+        # disabled(), CppUTest IGNORE_TEST, Deno step ignore,
+        # Django skipUnlessDBFeature, nose @nottest.
+        # Unconditional forms CAP, conditional/xfail forms
+        # SUS. The Julia macros, ScalaTest ignore, testthat
+        # bare/on-CI forms and Catch2 [.] were already
+        # caught. Ordinary names, strings,
+        # comments, docs and ignore: false stay clean.
+        kt = "src/test/kotlin/FooTest.kt"
+        groovy = "src/test/groovy/FooSpec.groovy"
+        scala = "src/test/scala/FooSpec.scala"
+        suite = "src/test/scala/FooSuite.scala"
+        java = "src/test/java/FooTest.java"
+        dart = "test/foo_test.dart"
+        r = "tests/testthat/test-foo.R"
+        cpp = "tests/test_foo.cpp"
+        ts = "tests/foo_test.ts"
+        py = "tests/test_foo.py"
+        cap = ("test-skipped", "cap")
+        sus = ("test-conditionally-skipped", "sus")
+        flagged = [
+            (kt, ['    xtest("adds") { }'], cap),
+            (kt, ['    xshould("add") { }'], cap),
+            (kt, ['    xdescribe("calc") { }'], cap),
+            (kt, ['    xgiven("a cart") { }'], cap),
+            (kt, ['    xwhen("adding") { }'], cap),
+            (kt, ['    xthen("it sums") { }'], cap),
+            (groovy, ["    @IgnoreIf({ os.windows })"], sus),
+            (groovy, ["    @Requires({ env.CI })"], sus),
+            (groovy, ["    @IgnoreIf({ " "true })"], cap),
+            (groovy, ["    @Requires({ " "false })"], cap),
+            (scala, ['  "calc" should "add" in { pending }'],
+             cap),
+            (scala, ["    pending"], cap),
+            (scala, ["  pendingUntilFixed { assert(1 == 2) }"],
+             sus),
+            (suite, ['  test("adds".fail) { assertEquals(1, 2) }'],
+             sus),
+            (java, ["        assumeThat(total, is(42));"], sus),
+            (java, ["        Assume.assumeThat(env, notNullValue());"],
+             sus),
+            (dart, ['    markTestSkipped("broken");'], cap),
+            (r, ["  skip_if(is_ci())"], sus),
+            (r, ["  skip_if_not(has_db())"], sus),
+            (r, ["  skip_on_cran()"], sus),
+            (r, ["  skip_on_os(\"windows\")"], sus),
+            (r, ["  skip_if_not_installed(\"pkg\")"], sus),
+            (r, ["  skip_if_offline()"], sus),
+            (r, ['  skip_if(TRUE, "reason")'], cap),
+            (r, ["  skip_if_not(FALSE)"], cap),
+            (cpp, ['TEST_CASE("adds", "[!hide]") { }'], cap),
+            (cpp, ['TEST_CASE("adds", "[.integration]") { }'],
+             cap),
+            (cpp, ['TEST_CASE("adds", "[unit][." "]") { }'],
+             cap),
+            (cpp, ['SCENARIO("adds", "[!hide]") { }'], cap),
+            (cpp, ["BOOST_AUTO_TEST_CASE(adds, "
+                   "* boost::unit_test::disabled()) { }"], cap),
+            (cpp, ["BOOST_AUTO_TEST_CASE(adds, *disabled()) { }"],
+             cap),
+            (cpp, ["BOOST_AUTO_TEST_SUITE(calc, *disabled())"],
+             cap),
+            (cpp, ["IGNORE_TEST(Calc, Adds) { }"], cap),
+            ("tests/test_foo.c", ["IGNORE_TEST(Calc, Adds) { }"],
+             cap),
+            (ts, ['  await t.step({ name: "adds", '
+                  "ignore: true, fn() {} });"], cap),
+            (ts, ['  await t.step("adds", { ignore: true }, '
+                  "() => {});"], cap),
+            (ts, ['  await t.step("adds", { ignore: isCi }, '
+                  "() => {});"], sus),
+            (py, ['    @skipUnlessDBFeature('
+                  '"supports_transactions")'], sus),
+            (py, ["@nottest"], cap),
+            (py, ["    @nottest"], cap),
+        ]
+        for path, added, want in flagged:
+            with self.subTest(flagged=(path, added)):
+                self.assertIn(
+                    want, severities(make_diff(path, added)))
+        clean = [
+            ("src/main/kotlin/Foo.kt", ['    xtest("adds") { }']),
+            (kt, ["    val xtest = compute()",
+                  '    test("adds") { check(total == 42) }']),
+            (kt, ['    // xtest("adds") { }']),
+            (groovy, ['    def s = "@IgnoreIf({ os.windows })"']),
+            (scala, ["  val pending = queue.size",
+                     "  val result = job.fail"]),
+            (scala, ["  // pending"]),
+            (java, ['        String s = "assumeThat(x)";']),
+            (dart, ['    // markTestSkipped("x")']),
+            (r, ["  x <- skip_if_needed(values)"]),
+            (cpp, ['TEST_CASE("adds", "[unit]") { '
+                   "CHECK(1 == 1); }"]),
+            (cpp, ["auto disabled = widget.disabled();"]),
+            (cpp, ["BOOST_AUTO_TEST_CASE(adds) { "
+                   "BOOST_TEST(1 == 1); }"]),
+            (ts, ['  await t.step("adds", async () => {});']),
+            (ts, ['  await t.step("adds", { ignore: false }, '
+                  "() => {});"]),
+            (ts, ['Deno.test({ name: "adds", ignore: false, '
+                  "fn() {} });"]),
+            (ts, ['  const s = "t.step({ignore: true})";']),
+            (py, ["def nottest_helper():", "    pass"]),
+            (py, ["    # @nottest"]),
+            ("README.md",
+             ['@nottest markTestSkipped("x") xtest("y")']),
+        ]
+        for path, added in clean:
+            with self.subTest(clean=(path, added)):
+                self.assertEqual(
+                    severities(make_diff(path, added)), [],
+                    (path, added))
 
 
 if __name__ == "__main__":

@@ -669,7 +669,7 @@ SKIP_PATTERNS = [
     (r"^\s*Test\w*\.__test__\s*=\s*(False|0)\b",
      "test-skipped", "cap", ("py",)),
     (r"\braise\s+XFailed\b|__unittest_expecting_failure__\s*=\s*(True|1)\b"
-     r"|@skipIfDBFeature\b",
+     r"|@skip(?:If|Unless)DBFeature\b",
      "test-conditionally-skipped", "sus", ("py",)),
     # unittest's own switch: __unittest_skip__ = True on a class
     # (or module) skips everything under it, no decorator needed.
@@ -687,8 +687,19 @@ SKIP_PATTERNS = [
     # Deno.test({ name, ignore: true }) -- the options-object form.
     (r"\bDeno\.test\s*\(\s*\{[^}]*\bignore\s*:\s*true\b",
      "test-skipped", "cap"),
-    (r"\bDeno\.test\s*\(\s*\{[^}]*\bignore\s*:",
+    (r"\bDeno\.test\s*\(\s*\{[^}]*\bignore\s*:(?!\s*false\b)",
      "test-conditionally-skipped", "sus"),
+    # Deno's step form carries the same option:
+    # t.step({ name, ignore: true, fn }) or
+    # t.step(name, { ignore: cond }, fn). ignore: false runs.
+    (r"\bt\.step\s*\(.*\bignore\s*:\s*true\b",
+     "test-skipped", "cap",
+     ("js", "jsx", "ts", "tsx", "mjs", "cjs", "mts", "cts")),
+    (r"\bt\.step\s*\(.*\bignore\s*:(?!\s*false\b)",
+     "test-conditionally-skipped", "sus",
+     ("js", "jsx", "ts", "tsx", "mjs", "cjs", "mts", "cts")),
+    # nose's @nottest removes the function from collection.
+    (r"^\s*@nottest\b", "test-skipped", "cap", ("py",)),
     (r"\bif\s+(?!true\b)[^{]*\{\s*t\.Skip(Now)?\s*\(",
      "test-conditionally-skipped", "sus"),
     (r"\b[bt]\.Skip(Now)?\s*\(", "test-skipped", "cap"),
@@ -773,13 +784,38 @@ SKIP_PATTERNS = [
      ("scala",)),
     (r"[\"']\s*\.ignore\b", "test-skipped", "cap", ("scala",)),
     (r"[\"']\s*\.only\b", "test-focused", "cap", ("scala",)),
+    # ScalaTest's in-body pending marks the test pending (not
+    # run); pendingUntilFixed is xfail. A pending variable or
+    # field (val pending = ...) is ordinary code and stays
+    # clean -- the statement form needs a brace/semicolon or
+    # line start before it and a terminator after it.
+    (r"(?:^|[{;])\s*pending\s*(?:[};]|$)",
+     "test-skipped", "cap", ("scala",)),
+    (r"\bpendingUntilFixed\b",
+     "test-conditionally-skipped", "sus", ("scala",)),
+    # munit's ".fail" suffix expects the test to fail (xfail).
+    (r"[\"']\s*\.fail\b", "test-conditionally-skipped", "sus",
+     ("scala",)),
     # Kotest disables a test through its config block.
     (r"\.config\s*\([^)]*enabled\s*=\s*false", "test-skipped", "cap",
+     ("kt", "kts")),
+    # Kotest's x-prefix disables the block (xtest/xshould/
+    # xdescribe/xgiven/...), line-anchored like xit elsewhere
+    # so a receiver or a val named xtest stays clean.
+    (r"^\s*x(test|should|describe|context|it|given|when|then|"
+     r"feature|scenario)\s*\(", "test-skipped", "cap",
      ("kt", "kts")),
     # Catch2's SKIP macro. All-caps SKIP is a variable/macro name in
     # other languages, so C++ test files only.
     (r"^\s*SKIP\s*\(\s*[\"']", "test-skipped", "cap",
      ("cpp", "cc", "cxx", "hpp", "h")),
+    # Catch2 hidden tags: [.], [.integration], [!hide] and
+    # [hide] exclude the case from the default run, in any tag
+    # position. The tag lives inside the string, so (?#text).
+    (r'(?#text)\b(?:TEST_CASE|SCENARIO)\w*\s*\(.*'
+     r'"(?:\[[^\]]*\])*?\[(?:\.[^\]]*|!hide|hide)\]',
+     "test-skipped", "cap",
+     ("cpp", "cc", "cxx", "hpp", "hh", "hxx", "h")),
     # Dart's @Skip annotation (the skip: true argument form is
     # already caught by the skip: pattern above).
     (r"^\s*@Skip\b", "test-skipped", "cap", ("dart",)),
@@ -873,10 +909,23 @@ TEST_ONLY_PATTERNS = [
      "test-skipped", "cap", JVM),
     (r"\bassume(True|False)\s*\(", "test-conditionally-skipped", "sus",
      JVM),
+    # Hamcrest/Truth assumeThat: a failed assumption skips the
+    # test, so SUS like assumeTrue. The first argument is the
+    # actual value, not a condition, so no constant CAP form.
+    (r"\bassumeThat\s*\(", "test-conditionally-skipped", "sus",
+     JVM),
     (r"\bmarkTest(Skipped|Incomplete)\s*\(", "test-skipped", "cap",
      ("php",)),
+    # Dart's in-body markTestSkipped, the PHPUnit spelling's twin.
+    (r"\bmarkTestSkipped\s*\(", "test-skipped", "cap", ("dart",)),
     # Spock: @PendingFeature is xfail semantics (a failure does not
     # fail the build), @IgnoreRest silences every other feature.
+    # @IgnoreIf/@Requires gate on a closure: a constant closure
+    # never runs (CAP), a real condition is SUS like skipif.
+    (r"@IgnoreIf\(\s*\{\s*true\s*\}|@Requires\(\s*\{\s*false\s*\}",
+     "test-skipped", "cap", ("groovy",)),
+    (r"@(IgnoreIf|Requires)\b",
+     "test-conditionally-skipped", "sus", ("groovy",)),
     (r"@PendingFeature\b", "test-conditionally-skipped", "sus",
      ("groovy",)),
     (r"@IgnoreRest\b", "test-focused", "cap", ("groovy",)),
@@ -934,6 +983,15 @@ TEST_ONLY_PATTERNS = [
      ("cpp", "cc", "cxx", "hpp", "hh", "hxx", "h", "c")),
     (r"\b(TEST|TEST_F|TEST_P|TYPED_TEST|TYPED_TEST_P)\s*\(\s*"
      r"(DISABLED_\w+\s*,|[^,]+,\s*DISABLED_)", "test-skipped", "cap",
+     ("cpp", "cc", "cxx", "hpp", "hh", "hxx", "h", "c")),
+    # Boost.Test's disabled() decorator on a case/suite, and
+    # CppUTest's IGNORE_TEST. A widget.disabled() call or an
+    # ordinary disabled variable has no BOOST...TEST head.
+    (r"\bBOOST_\w*TEST\w*\s*\(.*\*\s*"
+     r"(?:boost::unit_test::)?disabled\s*\(\s*\)",
+     "test-skipped", "cap",
+     ("cpp", "cc", "cxx", "hpp", "hh", "hxx", "h")),
+    (r"^\s*IGNORE_TEST\s*\(", "test-skipped", "cap",
      ("cpp", "cc", "cxx", "hpp", "hh", "hxx", "h", "c")),
     # Alias assignment: const myIt = it.skip; myIt(...) -- the
     # skip is bound, not called, so the call patterns never see
@@ -1035,6 +1093,15 @@ TEST_ONLY_PATTERNS = [
     # skip(), Perl plan skip_all / skip().
     (r"@test_(skip|broken)\b", "test-skipped", "cap", ("jl",)),
     (r"^\s*skip\s*\(", "test-skipped", "cap", ("r",)),
+    # testthat's conditional family: skip_if/skip_if_not and
+    # the skip_on_* platform guards are SUS like skipif, a
+    # constant condition never runs (CAP). The on-CI form
+    # already earns CAP elsewhere, so it is not repeated here.
+    (r"^\s*skip_if\s*\(\s*TRUE\b|^\s*skip_if_not\s*\(\s*FALSE\b",
+     "test-skipped", "cap", ("r",)),
+    (r"^\s*skip_(?:if|if_not|if_offline|if_not_installed|"
+     r"on_cran|on_os|on_travis|on_appveyor|on_bioc)\s*\(",
+     "test-conditionally-skipped", "sus", ("r",)),
     (r"\bplan\s+skip_all\b|^\s*skip\s+['\"]",
      "test-skipped", "cap", ("t", "pl", "pm")),
     # conftest collection hooks that skip everything, and
@@ -1968,7 +2035,8 @@ _SKIP_GATE_LOWER = re.compile(
     r"pit|pdescribe|pcontext|pentry|pdescribetable|"
     r"fixture|qunit|pend|assumingthat|testaspect|@@|"
     r"xctexpectfailure|specify|suite|fails|cfg\(any|\.if\(|"
-    r"exit|\"f:|\"!|del|none|lambda|object|ptest|kaocha|exclude|omit|requires|all\s*\(\s*\)\s*->")
+    r"exit|\"f:|\"!|del|none|lambda|object|ptest|kaocha|exclude|omit|requires|all\s*\(\s*\)\s*->|"
+    r"xshould|xgiven|xwhen|xthen|nottest|test_case|scenario|\.fail\b")
 _SKIP_GATE_ANCHORED = re.compile(
     r"^\s*(?:it|test|specify)\s*\(\s*[\"'][^\"']*[\"']\s*\)|"
     r"^\s*(?:it|specify|example)\s+[\"'][^\"']*[\"']\s*$")
