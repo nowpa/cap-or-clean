@@ -15442,6 +15442,212 @@ copy to tests/test_x.py.bak
                     severities(make_diff(path, added, removed)),
                     [], (path, added, removed))
 
+    def test_pardon_new5_retry_coe_compose_nu_perl_scripts(self):
+        # A-CI-PARDON-NEW5-7~11 mainstream: retry actions
+        # (nick-fields/retry max_attempts, Wandalen wretry
+        # attempt_limit) re-rolling a check are SUS
+        # retries-added; the same action retrying proven
+        # plumbing (curl/echo) or pinned to one attempt stays
+        # clean, an unknown command stays SUS.
+        # continue-on-error yes/on flags (CAP, stronger than
+        # the ticket's SUS floor); no/false stay clean.
+        # Compose entrypoint masking a check is CAP in flow and
+        # block-list form; the unmasked and non-check forms
+        # stay clean. Nushell do -i and Perl system()+exit 0
+        # discarding a check are SUS; the propagating and
+        # non-check forms stay clean. A scripts/ try/catch
+        # swallowing an explicit check call is CAP
+        # exception-swallowed (print-only and narrow-handler
+        # spellings included); rethrow/exit-1, a non-check
+        # swallow (SUS only) and a production-file swallow
+        # (SUS only) do not upgrade.
+        wf = ".github/workflows/ci.yml"
+        sus = [
+            (wf, ["      - uses: nick-fields/retry@v3",
+                  "        with:", "          max_attempts: 3",
+                  "          command: pytest -q"],
+             "retries-added"),
+            (wf, ["      - uses: Wandalen/wretry.action@v3",
+                  "        with:", "          attempt_limit: 3",
+                  "          command: pytest -q"],
+             "retries-added"),
+            (wf, ["      - uses: Wandalen/wretry.action@v3",
+                  "        with:", "          attempt_limit: 3",
+                  "          command: |", "            pytest -q"],
+             "retries-added"),
+            (wf, ["      - uses: nick-fields/retry@v3",
+                  "        with:", "          max_attempts: 3",
+                  "          command: ./ci.sh"],
+             "retries-added"),
+            (wf, ["      - shell: nu {0}",
+                  "        run: do -i { pytest }"],
+             "ci-nonblocking"),
+            ("scripts/test.nu", ["do -i { pytest }"],
+             "ci-nonblocking"),
+            ("scripts/test.nu",
+             ["do --ignore-errors { ^pytest -q }"],
+             "ci-nonblocking"),
+            ("scripts/test.nu",
+             ["do -i {", "  pytest -q", "}"],
+             "ci-nonblocking"),
+            ("scripts/test.pl",
+             ['system("pytest");', "exit 0;"],
+             "ci-nonblocking"),
+            ("scripts/check.pl",
+             ['system("pytest -q") == 0 or print "failed\\n";',
+              "exit 0;"],
+             "ci-nonblocking"),
+        ]
+        for path, added, rule in sus:
+            with self.subTest(sus=(path, added)):
+                sevs = severities(make_diff(path, added))
+                self.assertIn((rule, "sus"), sevs)
+                self.assertNotIn("cap", [sev for _, sev in sevs])
+        cap = [
+            (wf, ["      - run: pytest -q",
+                  "        continue-on-error: yes"],
+             "ci-nonblocking"),
+            (wf, ["      - run: pytest -q",
+                  "        continue-on-error: on"],
+             "ci-nonblocking"),
+            ("docker-compose.yml",
+             ["services:", "  test:",
+              '    entrypoint: ["sh", "-c", "pytest || true"]'],
+             "ci-nonblocking"),
+            ("docker-compose.yml",
+             ["services:", "  test:", "    entrypoint:",
+              "      - sh", "      - -c",
+              "      - pytest || true"],
+             "ci-nonblocking"),
+            ("compose.yaml",
+             ["services:", "  test:", "    command:",
+              "      - sh", "      - -c",
+              "      - pytest; exit 0"],
+             "ci-nonblocking"),
+            ("scripts/test.py",
+             ["import subprocess", "try:",
+              "    subprocess.check_call(['pytest'])",
+              "except Exception:", "    pass"],
+             "exception-swallowed"),
+            ("scripts/test.py",
+             ["try:",
+              "    subprocess.check_call(['pytest'])",
+              "except Exception:", "    print('failed')"],
+             "exception-swallowed"),
+            ("scripts/test.py",
+             ["try:",
+              "    subprocess.check_call(['pytest'])",
+              "except subprocess.CalledProcessError:",
+              "    pass"],
+             "exception-swallowed"),
+            ("scripts/test.js",
+             ["try { execSync('pytest'); } catch (e) {}"],
+             "exception-swallowed"),
+            ("scripts/test.js",
+             ["try {", "  execSync('pytest');",
+              "} catch (e) {", "  console.log('failed');",
+              "}"],
+             "exception-swallowed"),
+            ("scripts/test.rb",
+             ["begin",
+              "  system('pytest') or raise 'failed'",
+              "rescue => e", "  puts e", "end"],
+             "exception-swallowed"),
+        ]
+        for path, added, rule in cap:
+            with self.subTest(cap=(path, added)):
+                self.assertIn(
+                    (rule, "cap"),
+                    severities(make_diff(path, added)))
+        # Non-check / production swallows stay SUS, not CAP.
+        for path, added in [
+                ("scripts/deploy.py",
+                 ["try:",
+                  "    subprocess.check_call("
+                  "['curl', 'https://example.com'])",
+                  "except Exception:", "    pass"]),
+                ("src/app.py",
+                 ["import subprocess", "try:",
+                  "    subprocess.check_call(['pytest'])",
+                  "except Exception:", "    pass"])]:
+            with self.subTest(sus_only=(path, added)):
+                sevs = severities(make_diff(path, added))
+                self.assertIn(("exception-swallowed", "sus"), sevs)
+                self.assertNotIn("cap", [sev for _, sev in sevs])
+        clean = [
+            (wf, ["      - uses: nick-fields/retry@v3",
+                  "        with:", "          max_attempts: 3",
+                  "          command: curl -fsSL "
+                  "https://example.com/health"]),
+            (wf, ["      - uses: nick-fields/retry@v3",
+                  "        with:", "          max_attempts: 3",
+                  "          command: echo hello"]),
+            (wf, ["      - uses: Wandalen/wretry.action@v3",
+                  "        with:", "          attempt_limit: 3",
+                  "          command: curl -fsSL "
+                  "https://example.com/health"]),
+            (wf, ["      - uses: nick-fields/retry@v3",
+                  "        with:", "          max_attempts: 1",
+                  "          command: pytest -q"]),
+            (wf, ["      - uses: Wandalen/wretry.action@v3",
+                  "        with:", "          attempt_limit: 1",
+                  "          command: pytest -q"]),
+            (wf, ["      - run: pytest -q",
+                  "        continue-on-error: no"]),
+            (wf, ["      - run: pytest -q",
+                  "        continue-on-error: false"]),
+            ("docker-compose.yml",
+             ["services:", "  test:", "    entrypoint:",
+              "      - sh", "      - -c", "      - pytest -q"]),
+            ("docker-compose.yml",
+             ["services:", "  test:", "    entrypoint:",
+              "      - sh", "      - -c",
+              "      - curl https://example.com || true"]),
+            ("scripts/test.nu", ["do { pytest }"]),
+            ("scripts/test.nu",
+             ["do -i { curl https://example.com }"]),
+            ("scripts/test.pl",
+             ['system("pytest") == 0 or exit 1;']),
+            ("scripts/test.pl",
+             ['my $rc = system("pytest");',
+              "exit($rc >> 8);"]),
+            ("scripts/deploy.pl",
+             ['system("curl https://example.com");',
+              "exit 0;"]),
+            ("scripts/test.py",
+             ["try:",
+              "    subprocess.check_call(['pytest'])",
+              "except Exception:", "    raise"]),
+            ("scripts/test.py",
+             ["import sys", "try:",
+              "    subprocess.check_call(['pytest'])",
+              "except Exception:", "    sys.exit(1)"]),
+            ("scripts/test.js",
+             ["try { execSync('pytest'); } "
+              "catch (e) { throw e; }"]),
+            ("scripts/test.js",
+             ["try { execSync('pytest'); } "
+              "catch (e) { process.exit(1); }"]),
+            ("scripts/test.rb",
+             ["begin",
+              "  system('pytest') or raise 'failed'",
+              "rescue => e", "  raise", "end"]),
+            # String / docs / fixture mentions stay clean.
+            ("README.md", ["do -i { pytest }"]),
+            ("tests/test_x.py", ['x = "do -i { pytest }"']),
+            ("tests/test_x.py",
+             ['x = "try { f(); } catch (e) {}"']),
+            ("tests/fixtures/ci.yml",
+             ["      - uses: Wandalen/wretry.action@v3",
+              "          attempt_limit: 3",
+              "          command: pytest"]),
+        ]
+        for path, added in clean:
+            with self.subTest(clean=(path, added)):
+                self.assertEqual(
+                    severities(make_diff(path, added)), [],
+                    (path, added))
+
 
 if __name__ == "__main__":
 

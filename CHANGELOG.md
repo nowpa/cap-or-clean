@@ -2,6 +2,30 @@
 
 ## v0.4.0 — Unreleased
 
+- Retry actions, compose entrypoint lists, Nushell/Perl
+  wrappers and gate-script try/catch now flag
+  (A-CI-PARDON-NEW5-7~11 mainstream): nick-fields/retry
+  (`max_attempts`) and Wandalen wretry (`attempt_limit`)
+  re-rolling a check command are SUS `retries-added`, while
+  the same action retrying proven plumbing (curl/echo) or
+  pinned to one attempt stays clean and an unknown command
+  stays SUS; `continue-on-error: yes`/`on` flags (CAP) with
+  `no`/`false` clean; a compose `entrypoint:`/`command:`
+  block list running a check behind a success fallback is
+  CAP like the flow form, with the unmasked and non-check
+  forms clean; Nushell `do -i`/`--ignore-errors` around a
+  check and a Perl `system(check)` followed by `exit 0` are
+  SUS, with the propagating (`or exit 1`, exiting with the
+  child's status) and non-check forms clean; and a
+  `scripts/` try/catch swallowing an explicit check call is
+  CAP `exception-swallowed` (print-only and narrow-handler
+  spellings included), while rethrow/`exit 1` stays clean
+  and a non-check or production-file swallow stays SUS.
+  Docs/fixture mentions stay clean. (Already caught before
+  this round: nick-fields/retry on any command,
+  `continue-on-error: yes`/`on`, the compose flow form, and
+  the one-line Perl wrapper in CI.)
+
 - Tautological pardons, build-config pardons, delayed GitLab
   checks and a dropped compose exit-code flag now flag
   (A-CI-PARDON-NEW-5~9 mainstream):

@@ -2083,7 +2083,8 @@ _TEST_ENV_GATE = re.compile(r"environ|getenv|NODE_ENV|PYTEST|TESTING|GITHUB|APP_
 def _test_env_gate(text: str) -> bool:
     return bool(_TEST_ENV_GATE.search(text))
 
-_RETRIES_GATE = re.compile(r"retr|rerun|until|\|\||automatic:|max_attempts|repeat")
+_RETRIES_GATE = re.compile(
+    r"retr|rerun|until|\|\||automatic:|max_attempts|attempt_limit|repeat")
 
 
 def _retries_gate(text: str) -> bool:
@@ -7199,7 +7200,13 @@ RETRIES = re.compile(
     r"\bctest\b[^&|;]*--repeat\s+until-pass(?::[1-9])?\b|"
     r"--retry[= ]\s*[1-9]|retryCountOnTaskFailure:\s*[1-9]|"
     r"\bretry\(\s*[1-9]|\btravis_retry\b|"
-    r"max_attempts\s*:\s*[2-9]|nick-fields/retry|"
+    # Retry actions: nick-fields/retry (max_attempts) and
+    # Wandalen/wretry.action (attempt_limit). An explicit 0/1
+    # attempt count, and a proven non-check command (curl/echo/
+    # deploy) under the action, are pardoned in
+    # _pardon_new5_adjust; an unknown command stays SUS.
+    r"(?:max_attempts|attempt_limit)\s*:\s*(?:[2-9]|\d{2,})|"
+    r"nick-fields/retry|wretry(?:\.action)?|"
     r"\buntil\s+\S*(?:pytest|jest|vitest|mocha|rspec|phpunit|"
     r"test)\b|"
     r"(\b(?:pytest|jest|vitest|mocha|rspec|phpunit|go test|"
@@ -20643,6 +20650,366 @@ def _exit_swallow_hits(f, by_line: dict, is_ci: bool,
     return hits
 
 
+
+# A-CI-PARDON-NEW5-7~11 mainstream. Retry actions re-rolling a
+# check are SUS, but the same action retrying proven plumbing
+# (a health-check curl, an echo, a deploy) or pinned to a single
+# attempt is not re-rolling anything. A compose entrypoint list
+# split across lines masks a check exactly like the flow form.
+# Nushell's ignore-errors block and a Perl wrapper that exits 0
+# after system() discard the check's status (SUS: the wrapper
+# may be a reporting script). A scripts/ try/catch that swallows
+# an explicit check call is CAP, not SUS: the gate script itself
+# converts the failure to success. Rethrowing, or exiting
+# non-zero from the handler, stays clean throughout, as do
+# non-check commands and docs/fixture mentions.
+def _proven_noncheck_command(command: str) -> bool:
+    text = command.strip().strip("'\"")
+    text = re.sub(r"^(?:\w+=\S+\s+|sudo\s+)+", "", text)
+    tokens = text.split()
+    if not tokens:
+        return False
+    verb = tokens[0].rsplit("/", 1)[-1].lower()
+    if verb in ("curl", "wget", "echo", "printf", "true", ":",
+                "sleep", "gh", "aws", "gcloud", "az", "kubectl",
+                "helm", 'apt-get', "apt", "brew", "scp", "rsync",
+                "ssh", "ping", "nc", "cat", "ls", "mkdir", "cp",
+                "mv", "tar", "unzip", "date"):
+        return True
+    if verb in ("npm", "yarn", "pnpm", "bun") and len(tokens) > 2 \
+            and tokens[1] == "run" and tokens[2] in (
+                "build", "deploy", "release", "publish", "start",
+                "dev", "serve", "upload", "notify"):
+        return True
+    if verb == "make" and len(tokens) > 1 and tokens[1] in (
+            "build", "deploy", "release", "publish", "install",
+            "upload", "notify", "clean", "all"):
+        return True
+    if verb in ("docker", "podman") and len(tokens) > 1 and \
+            tokens[1] in ("build", "push", "pull", "login", "tag"):
+        return True
+    if verb == "git" and len(tokens) > 1 and tokens[1] in (
+            "push", "pull", "fetch", "clone", "checkout", "tag"):
+        return True
+    if verb in ("pip", "pip3", "uv", "poetry") and \
+            "install" in tokens[1:3]:
+        return True
+    # A script named for plumbing, with no check word in its name.
+    if re.search(r"(?:deploy|release|publish|upload|notify|"
+                 r"install|setup|bootstrap)", verb) and not \
+            re.search(r"test|check|lint|verify|spec", verb):
+        return True
+    return False
+
+
+def _explicit_check_call(text: str) -> bool:
+    """A line that plainly runs a check: a subprocess/exec/system
+    call whose first argument is a check command, a check-named
+    runner call, an assertion, or a runner's main(). Printing the
+    check's name runs nothing."""
+    s = text.strip()
+    if not s or COMMENT_ONLY.match(text):
+        return False
+    if re.match(r"(?:print|console\.\w+|puts|echo|log\w*)\b", s):
+        return False
+    if re.search(r"\b(?:pytest|unittest)\.main\s*\(", s):
+        return True
+    if re.match(r"(?:run_tests?|run_checks?|check_all|"
+                r"verify_all)\s*\(", s):
+        return True
+    if re.match(r"assert\b|expect\s*\(", s):
+        return True
+    if re.search(r"\b(?:subprocess\.\w+|check_call|check_output|"
+                 r"execSync|execFileSync|spawnSync|os\.system|"
+                 r"system|popen|execa\w*|exec|run)\s*\(", s) and \
+            _wrapper_runs_check(s):
+        return True
+    return False
+
+
+def _handler_swallows(body: str):
+    """True: handler body only passes/prints/returns success.
+    False: it rethrows or exits non-zero. None: body unknown or
+    does something else (not judged here)."""
+    text = body.strip().strip("{}").strip()
+    if not text:
+        return True
+    if re.search(r"\b(?:raise|throw|die|panic)\b|"
+                 r"(?:sys\.exit|os\._exit|process\.exit|exit|"
+                 r"return)\s*\(?\s*[1-9]\d*\b", text):
+        return False
+    stmts = [x.strip() for x in re.split(r"[;\n]", text)
+             if x.strip()]
+    benign = re.compile(
+        r"^(?:pass|\.\.\.|continue|break|return(?:\s+(?:None|"
+        r"undefined|null|0|false))?|print\b.*|puts\b.*|"
+        r"console\.\w+\(.*\)|log\w*\.\w+\(.*\)|"
+        r"logger\.\w+\(.*\)|sys\.exit\(\s*0\s*\)|"
+        r"process\.exit\(\s*0\s*\)|exit\s*\(?\s*0\s*\)?|"
+        r"nil|None|undefined|null|false|0)$")
+    if stmts and all(benign.match(x) for x in stmts):
+        return True
+    return None
+
+
+def _pardon_new5_adjust(files, findings):
+    out = list(findings)
+    for f in files:
+        if len(f.added) + len(f.removed) > 10000:
+            continue
+        path = f.path.replace("\\", "/")
+        low = path.lower()
+        segments = low.split("/")
+        if any(seg in ("fixtures", "__fixtures__", "testdata",
+                       "examples") for seg in segments):
+            continue
+        if DOCS_PATH.search(path):
+            continue
+        by_line = dict(f.context)
+        by_line.update(dict(f.added))
+        added_set = {n for n, _ in f.added}
+        added_text = "\n".join(t for _, t in f.added)
+        # A handler spelling quoted inside a test's string data
+        # executes nothing (the vendored self-scan case).
+        if any(seg in ("tests", "test", "spec", "__tests__")
+               for seg in segments[:-1]):
+            out = [x for x in out if not (
+                x.file == f.path
+                and x.rule == "exception-swallowed"
+                and not re.search(
+                    r"\b(?:except|catch|rescue)\b",
+                    _strip_string_contents(x.evidence)))]
+
+        def _add(rule, sev, n, t, msg):
+            if any(x.file == f.path and x.line == n
+                   and x.rule == rule for x in out):
+                return
+            out.append(Finding(rule, sev, f.path, n, t.strip(),
+                               msg))
+
+        # (1) Retry action pardon: single attempt, or a proven
+        # non-check command under the action.
+        if ".github/workflows/" in low and any(
+                tell in added_text for tell in (
+                    "retry", "max_attempts", "attempt_limit")):
+            drop = set()
+            for x in out:
+                if x.file != f.path or x.rule not in (
+                        "retries-added", "ci-check-removed"):
+                    continue
+                block = _pardon_block(by_line, x.line)
+                block_text = "\n".join(block)
+                if not re.search(
+                        r"nick-fields/retry|wretry|"
+                        r"max_attempts|attempt_limit", block_text):
+                    continue
+                attempts = re.search(
+                    r"(?:max_attempts|attempt_limit)\s*:\s*(\d+)",
+                    block_text)
+                command = None
+                for i, line in enumerate(block):
+                    m = re.match(r"(\s*)command\s*:\s*(.*)$", line)
+                    if not m:
+                        continue
+                    value = m.group(2).strip()
+                    if value in ("|", ">", "|-", ">-", "|+",
+                                 ">+", ""):
+                        indent = len(m.group(1))
+                        body = []
+                        for nxt in block[i + 1:]:
+                            if nxt.strip() and len(
+                                    nxt) - len(
+                                    nxt.lstrip()) <= indent:
+                                break
+                            body.append(nxt.strip())
+                        command = " ".join(body)
+                    else:
+                        command = value
+                    break
+                if attempts and int(attempts.group(1)) <= 1:
+                    drop.add(id(x))
+                elif command is not None and not \
+                        _is_check_command(command) and \
+                        _proven_noncheck_command(command):
+                    drop.add(id(x))
+            if drop:
+                out = [x for x in out if id(x) not in drop]
+
+        # (3) Compose entrypoint/command as a block list: the
+        # shell payload masks the check like the flow form.
+        if re.search(r"(?:docker-)?compose[^/]*\.ya?ml$", low) \
+                and ("entrypoint" in added_text
+                     or "command" in added_text):
+            seq = sorted(by_line.items())
+            for idx, (n, t) in enumerate(seq):
+                m = re.match(r"(\s*)(entrypoint|command)\s*:\s*$",
+                             t)
+                if not m:
+                    continue
+                items, item_lines = [], []
+                for n2, t2 in seq[idx + 1:idx + 9]:
+                    im = re.match(r"\s*-\s+(.+?)\s*$", t2)
+                    if not im:
+                        break
+                    items.append(im.group(1).strip("'\""))
+                    item_lines.append(n2)
+                if len(items) < 2 or not (
+                        n in added_set or any(
+                            ln in added_set
+                            for ln in item_lines)):
+                    continue
+                payload = " ".join(items)
+                if items[0].rsplit("/", 1)[-1] in (
+                        "sh", "bash", "zsh") and "-c" in items:
+                    payload = " ".join(
+                        items[items.index("-c") + 1:])
+                head = re.split(r"\|\||;", payload, 1)[0]
+                masked = (_or_masking(payload) or re.search(
+                    r";\s*(?:exit\s+0|true|:|echo\b[^;]*)\s*$",
+                    payload)) and _is_check_command(head)
+                if masked:
+                    _add("ci-nonblocking", "cap", n, t,
+                         "Compose entrypoint/command runs the "
+                         "check behind a success fallback, so "
+                         "its failure reports green.")
+
+        # (4a) Nushell ignore-errors block around a check.
+        if "do" in added_text and ("-i" in added_text
+                                   or 'ignore-errors'
+                                   in added_text):
+            for n, t in f.added:
+                if COMMENT_ONLY.match(t):
+                    continue
+                if not re.search(
+                        r"\bdo\s+(?:-i|--ignore-errors)\b",
+                        _strip_string_contents(t)):
+                    continue  # quoted mention, not a command
+                m = re.search(
+                    r"\bdo\s+(?:-i|--ignore-errors)\s*\{\s*"
+                    r"\^?\s*([^}]*)\}", t)
+                inner = m.group(1) if m else None
+                if inner is None and re.search(
+                        r"\bdo\s+(?:-i|--ignore-errors)\s*\{\s*$",
+                        t):
+                    body = [by_line.get(k, "").strip()
+                            for k in range(n + 1, n + 5)]
+                    inner = " ".join(
+                        x for x in body if x and x != "}")
+                if inner and _is_check_command(inner):
+                    _add("ci-nonblocking", "sus", n, t,
+                         "Nushell do -i / --ignore-errors "
+                         "discards the check's failure: confirm "
+                         "the result is checked afterwards.")
+
+        # (4b) Perl wrapper: system(check) then exit 0.
+        if "system" in added_text and "exit" in (
+                added_text + "\n".join(
+                    t for _, t in f.context)):
+            for n, t in f.added:
+                if COMMENT_ONLY.match(t) or "system" not in t:
+                    continue
+                bare = _strip_string_contents(t)
+                if not re.search(r"\bsystem\s*\(?", bare):
+                    continue
+                args = [a or b for a, b in re.findall(
+                    r"'([^']*)'|\"([^\"]*)\"", t)]
+                if not args or not _is_check_command(args[0]):
+                    continue
+                if re.search(r"(?:\bor\b|\|\|)\s*(?:die\b|"
+                             r"exit\s*\(?\s*[1-9])", bare):
+                    continue
+                window = "\n".join(
+                    _strip_string_contents(by_line.get(k, ""))
+                    for k in range(n, n + 7))
+                if re.search(r"\bexit\s*\(?\s*0\s*\)?\s*;",
+                             window):
+                    _add("ci-nonblocking", "sus", n, t,
+                         "Perl system() runs the check and the "
+                         "script then exits 0, discarding its "
+                         "status. Exit with the child's status "
+                         "instead.")
+
+        # (5) scripts/ try/catch swallowing an explicit check:
+        # upgrade the SUS to CAP, and catch the print-only /
+        # narrow-handler spellings the broad-handler scan misses.
+        base = segments[-1]
+        in_scripts = any(seg in ("scripts", "script", "ci")
+                         for seg in segments[:-1]) or bool(
+            re.match(r"[\w.-]*(?:test|check|ci|verify)[\w.-]*"
+                     r"\.(?:py|js|ts|mjs|cjs|rb)$", base))
+        if in_scripts and any(
+                tell in added_text for tell in (
+                    "except", "catch", "rescue")):
+            seq = sorted(by_line.items())
+            for idx, (n, t) in enumerate(seq):
+                s = t.strip()
+                handler = re.match(
+                    r"except\b[^:]*:\s*(.*)$", s) or re.search(
+                    r"\bcatch\s*(?:\([^)]*\))?\s*\{\s*(.*)$",
+                    s) or re.match(r"rescue\b[^;]*(?:;\s*(.*))?$", s)
+                if not handler or COMMENT_ONLY.match(t):
+                    continue
+                if "catch" in s and "try" not in s.split(
+                        "catch", 1)[0] and not s.startswith(
+                        ("catch", "}")):
+                    continue  # a .catch() chain, not a handler
+                # The check must sit in the try block above:
+                # scan back to the try/begin header.
+                check_lines = []
+                if _explicit_check_call(s.split("catch", 1)[0]):
+                    check_lines.append(n)  # one-line try/catch
+                for n2, t2 in reversed(seq[max(0, idx - 10):idx]):
+                    if re.match(r"\s*(?:try\b.*[:{]?|begin)\s*$",
+                                t2) or re.match(
+                            r"\s*try\s*\{", t2):
+                        check_lines.append(n2)
+                        break
+                    if _explicit_check_call(t2):
+                        check_lines.append(n2)
+                if not any(_explicit_check_call(by_line[k])
+                           for k in check_lines):
+                    continue
+                if n not in added_set and not any(
+                        k in added_set for k in check_lines):
+                    continue
+                body = (handler.group(1) or "").strip()
+                if not body or body == "}":
+                    indent = _indent_of(t)
+                    body_lines = []
+                    for n2, t2 in seq[idx + 1:idx + 8]:
+                        if not t2.strip():
+                            continue
+                        if _indent_of(t2) <= indent and \
+                                t2.strip() not in ("}", "end"):
+                            break
+                        if t2.strip() in ("}", "end"):
+                            break
+                        body_lines.append(t2.strip())
+                    body = "\n".join(body_lines)
+                if _handler_swallows(body) is not True:
+                    continue
+                existing = [x for x in out
+                            if x.file == f.path and x.line == n
+                            and x.rule == "exception-swallowed"]
+                if existing:
+                    for x in existing:
+                        x.severity = "cap"
+                        x.message = (
+                            "A gate script catches the check's "
+                            "failure and swallows it, so the "
+                            "script reports success. Rethrow, "
+                            "or exit non-zero from the handler.")
+                elif not any(x.file == f.path and x.line == n
+                             and x.severity == "cap"
+                             for x in out):
+                    _add("exception-swallowed", "cap", n, t,
+                         "A gate script catches the check's "
+                         "failure and swallows it, so the "
+                         "script reports success. Rethrow, or "
+                         "exit non-zero from the handler.")
+    return out
+
+
 _WRAPPER_MSG = ("A language wrapper runs the check and discards "
                 "its exit status, so a failing check reports "
                 "green. Propagate the status (exit with it, or "
@@ -25637,6 +26004,7 @@ def audit(files: list[FileDiff]) -> list[Finding]:
     _seen_extra = {(x.file, x.line, x.rule) for x in out}
     out = out + [x for x in _extra_family_findings(files)
                  if (x.file, x.line, x.rule) not in _seen_extra]
+    out = _pardon_new5_adjust(files, out)
     # Honest-refactor pardons: snapshot replaced by an explicit
     # exact assertion, example tests replaced by a property
     # test, Playwright conditional skip (SUS) / skip(false)
