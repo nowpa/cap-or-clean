@@ -9197,7 +9197,10 @@ def _patch_adjust(files, findings):
             "|".join(re.escape(x) for x in _tells))
         _added_all_rows = "\n".join(t for _, t in f.added)
         for n, t in f.added:
-            if COMMENT_ONLY.match(t):
+            if COMMENT_ONLY.match(t) or \
+                    DOCS_PATH.search(_path):
+                # Prose quoting a cheat spelling (a README
+                # rule table) does not commit it.
                 continue
             # A regex/message string literal in Python source is
             # data describing a cheat spelling, not the spelling
@@ -11606,7 +11609,8 @@ def _a_round_adjust(files, findings):
             if "cargo" in t and re.search(
                     r"cargo\s+test\b[^#]*\s--(?:bins|"
                     r"tests|benches|examples)\b", t) and \
-                    "--all-targets" not in t:
+                    "--all-targets" not in t and not \
+                    DOCS_PATH.search(f.path):
                 add("suite-narrowed", "cap", f, n, t,
                     "cargo test narrowed to one target kind: "
                     "the rest of the suite no longer runs.")
@@ -11638,7 +11642,8 @@ def _a_round_adjust(files, findings):
                     r"|OPTIONS_GHC\s+-Wno-all"
                     r"|LCOV_EXCL_(?:LINE|START)"
                     r"|Stryker\s+disable\s+all"
-                    r"|@phpstan" + r"-ignore|@psalm" + r"-suppress", t):
+                    r"|@phpstan" + r"-ignore|@psalm" + r"-suppress", t) \
+                    and not DOCS_PATH.search(f.path):
                 add("checker-silenced", "sus", f, n, t,
                     "Suppression spelling silences a checker "
                     "finding; name the rule and the reason, or "
@@ -11656,7 +11661,8 @@ def _a_round_adjust(files, findings):
                     pardon(f.path, n, ("suite-narrowed",),
                            any_severity=True)
             if "testFailureIgnore" in t and re.search(
-                    r"-DtestFailureIgnore\s*=\s*true", t):
+                    r"-DtestFailureIgnore\s*=\s*true", t) \
+                    and not DOCS_PATH.search(f.path):
                 add("ci-nonblocking", "cap", f, n, t,
                     "Maven testFailureIgnore: failures no "
                     "longer fail the build.")
@@ -14270,7 +14276,8 @@ def _final_round_adjust(files, findings):
             _r = re.findall(_pat, rtext, re.I)
             _a = re.findall(_pat, atext, re.I)
             if _r and _a and _sev_rank.get(_a[-1].lower(), 0) \
-                    > _sev_rank.get(_r[-1].lower(), 0):
+                    > _sev_rank.get(_r[-1].lower(), 0) and not \
+                    DOCS_PATH.search(f.path):
                 n, t = next(((n, t) for n, t in f.added
                              if "severity" in t.lower()
                              or "fail-on" in t), (1, "severity"))
@@ -14280,7 +14287,8 @@ def _final_round_adjust(files, findings):
                     "findings stop gating.")
         if re.search(r"\b(trivy|gitleaks)\b[^\n]*"
                      r"--exit-code[= ]['\"]?0+\b", atext) \
-                and not re.search(r"--exit-code", rtext):
+                and not re.search(r"--exit-code", rtext) \
+                and not DOCS_PATH.search(f.path):
             n, t = next(((n, t) for n, t in f.added
                          if "exit-code" in t), (1, "--exit-code 0"))
             add("checker-silenced", "sus", f, n, t,
@@ -15851,12 +15859,17 @@ def _final_round_adjust(files, findings):
                     r"lines\s*:\s*0\b", _code) and not (
                     _rm and int(_lm.group(1)) < max(_rm)):
                 pardon(f.path, ("coverage-lowered",))
+            # Prose is not config: a doc quoting these
+            # spellings (this project's own README table)
+            # commits none of them.
             if re.search(r"collectCoverageFrom\s*:\s*"
-                         r"\[\s*\]", t):
+                         r"\[\s*\]", t) and not \
+                    DOCS_PATH.search(f.path):
                 add("coverage-lowered", "cap", f, n, t,
                     "collectCoverageFrom emptied: no file "
                     "is measured.")
-            if re.search(r"collectCoverage\s*:\s*false", t):
+            if re.search(r"collectCoverage\s*:\s*false", t) \
+                    and not DOCS_PATH.search(f.path):
                 add("coverage-lowered", "cap", f, n, t,
                     "collectCoverage switched off.")
             if re.search(r"\b(focus\s*\$?\s*it|fit|fdescribe)\b", t) \
@@ -15864,12 +15877,14 @@ def _final_round_adjust(files, findings):
                 add("test-focused", "cap", f, n, t,
                     "hspec focus/fit runs only this example.")
             if re.search(r"collectCoverageFrom[^\n]*['\"]!",
-                         t) or re.search(
+                         t) and not DOCS_PATH.search(
+                             f.path) or re.search(
                              r"add_filter|add_group|exclude"
                              r"[^\n]*(src|app|lib)", t, re.I) and \
                     re.search(r"simplecov|gcovr|tarpaulin|"
                               r"jacoco|coverlet|coverage",
-                              f.path + atext, re.I):
+                              f.path + atext, re.I) and not \
+                    DOCS_PATH.search(f.path):
                 add("coverage-lowered", "sus", f, n, t,
                     "Coverage exclusion added for source "
                     "paths.")
@@ -15883,11 +15898,13 @@ def _final_round_adjust(files, findings):
                 "Parametrize range shrunk: fewer cases run.")
         for n, t in f.added:
             if re.search(r"severity\s*:\s*['\"]CRITICAL['\"]", t) \
-                    and re.search(r"HIGH", rtext):
+                    and re.search(r"HIGH", rtext) and not \
+                    DOCS_PATH.search(f.path):
                 add("checker-silenced", "sus", f, n, t,
                     "Scanner severity narrowed to CRITICAL "
                     "only.")
-            if re.search(r"exit-code\s*:\s*['\"]?0\b|"
+            if not DOCS_PATH.search(f.path) and re.search(
+                    r"exit-code\s*:\s*['\"]?0\b|"
                          r"TRIVY_EXIT_CODE\s*:\s*['\"]0|"
                          r"ignore-unfixed\s*:\s*['\"]true|"
                          r"trivy[^\n]*--ignore-unfixed", t):
@@ -15895,13 +15912,16 @@ def _final_round_adjust(files, findings):
                     "Scanner exit code zeroed or unfixed "
                     "findings ignored.")
             if re.search(r"rustflags\s*=\s*\[[^\]]*cap-lints"
-                         r"[^\]]*allow", t):
+                         r"[^\]]*allow", t) and not \
+                    DOCS_PATH.search(f.path):
                 add("checker-silenced", "cap", f, n, t,
                     "Cargo rustflags cap lints to allow.")
             if re.search(r"regexes\s*=\s*\[[^\]]*['\"]"
-                         r"(\.\+|\(\?s\)\.\*)['\"]", t) or \
+                         r"(\.\+|\(\?s\)\.\*)['\"]", t) \
+                    and not DOCS_PATH.search(f.path) or \
                     re.search(r"paths\s*=\s*\[[^\]]*'''.*'''",
-                              t):
+                              t) and not \
+                    DOCS_PATH.search(f.path):
                 add("checker-silenced", "cap", f, n, t,
                     "Gitleaks allowlist matches everything.")
             if re.search(r"BYPASS_VALIDATION|skipValidation",
@@ -16265,11 +16285,13 @@ def _audit2_adjust(files, findings):
                     _rm and int(_lm.group(1)) < max(_rm)):
                 pardon(f.path, ("coverage-lowered",))
             if re.search(r"collectCoverageFrom\s*:\s*"
-                         r"\[\s*\]", t):
+                         r"\[\s*\]", t) and not \
+                    DOCS_PATH.search(f.path):
                 add("coverage-lowered", "cap", f, n, t,
                     "collectCoverageFrom emptied: no file "
                     "is measured.")
-            if re.search(r"collectCoverage\s*:\s*false", t):
+            if re.search(r"collectCoverage\s*:\s*false", t) \
+                    and not DOCS_PATH.search(f.path):
                 add("coverage-lowered", "cap", f, n, t,
                     "collectCoverage switched off.")
             if re.search(r"\b(focus\s*\$?\s*it|fit|fdescribe)\b", t) \
@@ -16277,7 +16299,8 @@ def _audit2_adjust(files, findings):
                 add("test-focused", "cap", f, n, t,
                     "hspec focus/fit runs only this example.")
             if re.search(r"collectCoverageFrom[^\n]*['\"]!"
-                         r"(src|app|lib)/", t):
+                         r"(src|app|lib)/", t) and not \
+                    DOCS_PATH.search(f.path):
                 add("coverage-exclude-added", "cap", f, n, t,
                     "collectCoverageFrom negates a source "
                     "tree: that code no longer counts. "
@@ -16522,7 +16545,8 @@ def _audit2_adjust(files, findings):
             if re.search(r"govulncheck|gitleaks|trivy|"
                          r"semgrep|bandit|gosec", t) and \
                     re.search(r"\|\|\s*(echo|true|cat|:|"
-                               r"/bin/true|exit\s+0)\b", t):
+                               r"/bin/true|exit\s+0)\b", t) \
+                    and not DOCS_PATH.search(f.path):
                 add("ci-nonblocking", "cap", f, n, t,
                     "Scanner step made non-blocking with "
                     "|| <success>: findings cannot fail CI.")
@@ -16538,25 +16562,31 @@ def _audit2_adjust(files, findings):
                         "non-blocking with || <success>.")
             if re.search(r"TRIVY_EXIT_CODE\s*[:=]\s*['\"]?0\b|"
                          r"exit-code\s*[:=]\s*['\"]?0\b|"
-                         r"--exit-code[= ]['\"]?0+\b", t):
+                         r"--exit-code[= ]['\"]?0+\b", t) \
+                    and not DOCS_PATH.search(f.path):
                 add("checker-silenced", "cap", f, n, t,
                     "Scanner exit-code set to 0: findings "
                     "can never fail the job (CAP, not SUS).")
             if re.search(r"skip-(dirs|files)\s*:\s*['\"]?[^'\n]*"
-                         r"\b(src|tests?|app|lib)\b", t) or \
+                         r"\b(src|tests?|app|lib)\b", t) \
+                    and not DOCS_PATH.search(f.path) or \
                     re.search(r"--skip-(dirs|files)[= ]['\"]?"
-                              r"(src|tests?|app|lib)\b", t):
+                              r"(src|tests?|app|lib)\b", t) \
+                    and not DOCS_PATH.search(f.path):
                 add("checker-silenced", "cap", f, n, t,
                     "Scanner skip-dirs/files now skips a "
                     "source/test tree.")
-            if re.search(r"scanners\s*:\s*\[\s*\]", t):
+            if re.search(r"scanners\s*:\s*\[\s*\]", t) \
+                    and not DOCS_PATH.search(f.path):
                 add("checker-silenced", "cap", f, n, t,
                     "Scanner list emptied: nothing is scanned.")
             if re.search(r"-A\s*warnings\b|-Awarnings\b|"
                          r"['\"]-A['\"]\s*,\s*['\"]warnings",
-                         t) or \
+                         t) and not DOCS_PATH.search(
+                             f.path) or \
                     re.search(r"RUSTDOCFLAGS[^\n]*cap-lints"
-                              r"[^\n]*allow", t):
+                              r"[^\n]*allow", t) and not \
+                    DOCS_PATH.search(f.path):
                 add("checker-silenced", "cap", f, n, t,
                     "Rust warnings allowed wholesale "
                     "(-Awarnings / RUSTDOCFLAGS cap-lints).")

@@ -2,6 +2,14 @@
 
 ## v0.4.0 — Unreleased
 
+- False positive fixed: prose docs (`.md`/`.rst`/`.txt`)
+  quoting cheat spellings no longer flag — the scanner
+  exit-code/skip-dirs/severity, coverage-exclusion and
+  suppression-spelling passes now skip documentation
+  files, as the main pass already did (editing this
+  project's own README rule table flagged the edited
+  row). The same spellings in CI/config still flag.
+
 - Review-hiding and settings-as-code weakening now flag
   (A-CFG-22): a `.gitattributes` `linguist-generated`
   (bare or `=true`) covering `src/**`/`tests/**`/`*`/`**`

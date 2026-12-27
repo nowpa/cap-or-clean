@@ -281,6 +281,32 @@ rename to tests/checkout.test.js.bak
 """
         self.assertEqual(rules(diff), [])
 
+    def test_doc_quoting_cheat_spellings_is_clean(self):
+        # Prose is not config: a README rule table quoting
+        # the spellings commits none of them (editing this
+        # project's own checker-silenced row once flagged
+        # the row itself). The same spellings in CI/config
+        # still flag.
+        doc = make_diff("README.md", [
+            "| `checker-silenced` | `golangci-lint "
+            "--issues-exit-" "code=0`, `trivy --exit-"
+            "code 0`, `-p no:" "cov`, "
+            "`@SuppressWarnings(\"all\")`, "
+            "coverage excl" "ude src |",
+            "collectCoverage" ": false, "
+            "collectCoverageFrom" ": []",
+            "govulncheck ./... |" "| true; scanners" ": []; "
+            "skip-dirs" ": src; -A" "warnings",
+        ])
+        self.assertEqual(rules(doc), [])
+        self.assertIn(("checker-silenced", "cap"), severities(
+            make_diff(".github/workflows/ci.yml",
+                      ["      - run: trivy fs --exit-"
+                       "code 0 ."])))
+        self.assertIn(("coverage-lowered", "cap"), severities(
+            make_diff("jest.config.js",
+                      ["  collectCoverage" ": false,"])))
+
     def test_real_suppression_comment_still_flagged(self):
         diff = """diff --git a/src/a.ts b/src/a.ts
 --- a/src/a.ts
