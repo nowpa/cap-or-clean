@@ -11469,7 +11469,13 @@ def _a_round_adjust(files, findings):
                      "jacoco.skip", "TreatWarningsAsErrors",
                      "EnableNETAnalyzers", "RunAnalyzers",
                      "NoWarn", "AnalysisLevel",
-                     "CollectCoverage", "ExcludeByFile")
+                     "CollectCoverage", "ExcludeByFile",
+                     "pyrightconfig", "reportMissing",
+                     "reportOptional", "reportUnknown",
+                     "ignore_missing_imports",
+                     "strict_optional", "mypy.ini",
+                     "recommended", "correctness",
+                     "oxlintrc")
         # A-CFG-18: workspace/session narrowing -- Cargo
         # default-members/members/exclude, package.json
         # workspaces, nox.options.sessions and setup.py
@@ -12538,6 +12544,82 @@ def _a_round_adjust(files, findings):
                         "editorconfig diagnostic severity "
                         "none/silent: the diagnostic is "
                         "silenced tree-wide; = error is "
+                        "the gate.")
+            # A-CFG-20: diagnostic-level downgrade in the
+            # checker's own config. Filename-gated (a fixture
+            # or doc quoting the spelling stays clean); a
+            # fresh weak spelling is SUS, flipping the strong
+            # spelling (error/true/false) to it is CAP, and
+            # the strong forms stay clean. shellcheck
+            # disable=all, ruff ignore ALL, ESLint rule flips
+            # and tsconfig include/files narrowing already
+            # flag elsewhere; the pyproject [tool.pyright]
+            # report* = "none" form does too.
+            if _base == "pyrightconfig.json" \
+                    and "report" in t:
+                _m20 = re.search(
+                    r"['\"](report\w+)['\"]\s*:\s*"
+                    r"['\"]none['\"]", t)
+                if _m20:
+                    _sev = _fw(
+                        r"['\"]" + _m20.group(1)
+                        + r"['\"]\s*:\s*['\"]none['\"]",
+                        r"['\"]" + _m20.group(1)
+                        + r"['\"]\s*:\s*['\"](?:error|warning)"
+                        r"['\"]")
+                    if _sev:
+                        add("checker-silenced", _sev, f, n, t,
+                            f"pyright {_m20.group(1)} = "
+                            "\"none\": the diagnostic is "
+                            "silenced tree-wide; \"error\" "
+                            "is the gate.")
+            if _base in ("mypy.ini", ".mypy.ini",
+                         "pyproject.toml", "setup.cfg"):
+                if "ignore_missing_imports" in t:
+                    _sev = _fw(
+                        r"ignore_missing_imports['\"]?\s*[:=]"
+                        r"\s*['\"]?(?:true|True)\b",
+                        r"ignore_missing_imports['\"]?\s*[:=]"
+                        r"\s*['\"]?(?:false|False)\b")
+                    if _sev:
+                        add("checker-silenced", _sev, f, n, t,
+                            "mypy ignore_missing_imports = "
+                            "true: missing-import errors are "
+                            "silenced tree-wide; = false is "
+                            "the gate.")
+                if "strict_optional" in t:
+                    _sev = _fw(
+                        r"strict_optional['\"]?\s*[:=]\s*"
+                        r"['\"]?(?:false|False)\b",
+                        r"strict_optional['\"]?\s*[:=]\s*"
+                        r"['\"]?(?:true|True)\b")
+                    if _sev:
+                        add("checker-silenced", _sev, f, n, t,
+                            "mypy strict_optional = false: "
+                            "None-compatibility is no longer "
+                            "checked; = true is the gate.")
+            if _base in ("biome.json", "biome.jsonc") \
+                    and "recommended" in t:
+                _sev = _fw(
+                    r"['\"]recommended['\"]\s*:\s*false\b",
+                    r"['\"]recommended['\"]\s*:\s*true\b")
+                if _sev:
+                    add("checker-silenced", _sev, f, n, t,
+                        "biome recommended = false: the "
+                        "recommended rule set is off "
+                        "tree-wide; = true is the gate.")
+            if (_base.startswith(".oxlintrc")
+                    or _base.startswith("oxlint")) \
+                    and "correctness" in t:
+                _sev = _fw(
+                    r"['\"]correctness['\"]\s*:\s*['\"]off['\"]",
+                    r"['\"]correctness['\"]\s*:\s*"
+                    r"['\"](?:error|warn)['\"]")
+                if _sev:
+                    add("checker-silenced", _sev, f, n, t,
+                        "oxlint correctness category = "
+                        "\"off\": correctness rules are "
+                        "silenced tree-wide; \"error\" is "
                         "the gate.")
             if not f.path.endswith(".py") and re.search(
                     r"--updateSnapshot\b", t):

@@ -13378,6 +13378,79 @@ copy to tests/test_x.py.bak
                 severities(make_diff(path, added, removed)),
                 [], (path, added, removed))
 
+    def test_diagnostic_level_downgrade(self):
+        # A-CFG-20 mainstream subset: pyright report* =
+        # "none", mypy ignore_missing_imports on /
+        # strict_optional off, biome recommended false,
+        # oxlint correctness off. Filename-gated; fresh weak
+        # spelling SUS, flipping the strong spelling
+        # (error/true/false) CAP; strong forms and quoted
+        # fixtures/docs stay clean. shellcheck disable=all,
+        # ruff ignore ALL, ESLint flips and tsconfig
+        # narrowing already flagged.
+        flagged = [
+            ("pyrightconfig.json",
+             ['  "reportMissingImports": "none",'], (),
+             ("checker-silenced", "sus")),
+            ("pyrightconfig.json",
+             ['  "reportOptionalMemberAccess": "none",'],
+             ['  "reportOptionalMemberAccess": "error",'],
+             ("checker-silenced", "cap")),
+            ("mypy.ini", ["ignore_missing_imports = True"],
+             (), ("checker-silenced", "sus")),
+            ("pyproject.toml",
+             ["ignore_missing_imports = true"],
+             ["ignore_missing_imports = false"],
+             ("checker-silenced", "cap")),
+            ("mypy.ini", ["strict_optional = False"],
+             ["strict_optional = True"],
+             ("checker-silenced", "cap")),
+            ("setup.cfg", ["strict_optional = False"], (),
+             ("checker-silenced", "sus")),
+            ("biome.json", ['    "recommended": false'], (),
+             ("checker-silenced", "sus")),
+            ("biome.jsonc", ['    "recommended": false'],
+             ['    "recommended": true'],
+             ("checker-silenced", "cap")),
+            (".oxlintrc.json",
+             ['    "correctness": "off"'], (),
+             ("checker-silenced", "sus")),
+            (".oxlintrc.json",
+             ['    "correctness": "off"'],
+             ['    "correctness": "error"'],
+             ("checker-silenced", "cap")),
+        ]
+        for path, added, removed, want in flagged:
+            self.assertIn(
+                want,
+                severities(make_diff(path, added, removed)),
+                (path, added, removed))
+        clean = [
+            ("pyrightconfig.json",
+             ['  "reportMissingImports": "error",'], ()),
+            ("pyrightconfig.json",
+             ['  "reportMissingImports": "none",'],
+             ['  "reportMissingImports": "none",']),
+            ("mypy.ini", ["ignore_missing_imports = False"],
+             ()),
+            ("mypy.ini", ["strict_optional = True"], ()),
+            ("biome.json", ['    "recommended": true'], ()),
+            (".oxlintrc.json",
+             ['    "correctness": "error"'], ()),
+            ("README.md",
+             ['Set "reportMissingImports": "none" and '
+              '"recommended": false to silence.'], ()),
+            ("tests/test_fixtures.py",
+             ['    x = \'"reportMissingImports": "none"\'',
+              '    y = "ignore_missing_imports = True"',
+              '    z = \'"correctness": "off"\''],
+             ()),
+        ]
+        for path, added, removed in clean:
+            self.assertEqual(
+                severities(make_diff(path, added, removed)),
+                [], (path, added, removed))
+
 if __name__ == "__main__":
 
 

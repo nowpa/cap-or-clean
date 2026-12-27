@@ -2,6 +2,18 @@
 
 ## v0.4.0 — Unreleased
 
+- Diagnostic-level downgrade now flags (A-CFG-20):
+  pyrightconfig `report* = "none"`, mypy
+  `ignore_missing_imports = true` / `strict_optional =
+  false`, biome `"recommended": false`, and oxlint
+  `"correctness": "off"`. Filename-gated; a fresh weak
+  spelling is SUS, flipping the strong spelling
+  (`error`/`true`/`false`) is CAP; the strong forms and
+  quoted fixtures/docs stay clean. shellcheck
+  `disable=all`, ruff `ignore = ["ALL"]`, ESLint rule
+  flips, and tsconfig include/files narrowing already
+  flagged.
+
 - JVM/.NET checker/coverage skip now flags (A-CFG-19):
   pom.xml `jacoco`/`checkstyle`/`pmd`/`spotbugs.skip=true`,
   .NET `TreatWarningsAsErrors`/`EnableNETAnalyzers`/
