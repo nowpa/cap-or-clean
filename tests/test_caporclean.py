@@ -9594,6 +9594,89 @@ copy to tests/test_x.py.bak
                     severities(make_diff(path, added, removed)), [])
 
 
+    def test_trigger_retarget_and_job_rename(self):
+        # A3 remainder: branches retargeted at release, branches
+        # swapped for tags, and runs-on moved to a self-hosted
+        # label already flagged; the check job renamed test ->
+        # verify (orphaning the required status check of the old
+        # name) verdict CLEAN before. SUS, not CAP: a legitimate
+        # rename updates branch protection too, which the diff
+        # cannot show.
+        ci = ".github/workflows/ci.yml"
+
+        def ctx_diff(path, context, removed, added):
+            lines = [f"diff --git a/{path} b/{path}",
+                     f"--- a/{path}", f"+++ b/{path}",
+                     f"@@ -1,{len(context) + len(removed)} "
+                     f"+1,{len(context) + len(added)} @@"]
+            lines += [f" {c}" for c in context]
+            lines += [f"-{r}" for r in removed]
+            lines += [f"+{a}" for a in added]
+            return "\n".join(lines) + "\n"
+
+        body = ["jobs:", "    runs-on: ubuntu-latest",
+                "    steps:", "      - run: pytest -q"]
+        for removed, added, want in [
+                (["    branches: [main]"],
+                 ["    branches: [release]"], "cap"),
+                (["    branches: [main]"],
+                 ["    tags: ['v*']"], "cap"),
+                (["    runs-on: ubuntu-latest"],
+                 ["    runs-on: [self-hosted, no-such-runner]"],
+                 "sus"),
+                (["  test:"], ["  verify:"], "sus"),
+                (["  unit-test:"], ["  verify:"], "sus"),
+                (["  'test':"], ["  verify:"], "sus"),
+                (["  ci:"], ["  check:"], "sus"),
+                (["    name: test"], ["    name: verify"], "sus"),
+                (["    name: Unit tests"], ["    name: Verify"],
+                 "sus")]:
+            with self.subTest(flagged=added):
+                self.assertIn(
+                    ("ci-step-disabled", want),
+                    severities(ctx_diff(ci, body, removed, added)))
+        # Widening branches, adding a trigger event, moving to
+        # another hosted runner, renaming a non-check job or a
+        # step, and keeping the check name via name: are
+        # maintenance.
+        for removed, added in [
+                (["    branches: [main]"],
+                 ["    branches: [main, dev]"]),
+                (["on: [push]"], ["on: [push, pull_request]"]),
+                (["    runs-on: ubuntu-latest"],
+                 ["    runs-on: windows-latest"]),
+                (["  build:"], ["  compile:"]),
+                (["  deploy:"], ["  release:"]),
+                (["      - name: test"], ["      - name: verify"]),
+                (["  test:"], ["  verify:", "    name: test"]),
+                (["  test:"], ["  test:", "  verify:"]),
+                # Renamed in sync with needs: dependents.
+                (["  test:", "  gate:", "    needs: [test]"],
+                 ["  verify:", "  gate:",
+                  "    needs: [verify]"])]:
+            with self.subTest(clean=added):
+                self.assertEqual(rules(
+                    ctx_diff(ci, body, removed, added)), [])
+        # An explicit name: already under the job id means the
+        # check name never came from the id: renaming the id
+        # alone is clean (real hunk order, name: in context).
+        named = ("diff --git a/.github/workflows/ci.yml "
+                 "b/.github/workflows/ci.yml\n"
+                 "--- a/.github/workflows/ci.yml\n"
+                 "+++ b/.github/workflows/ci.yml\n"
+                 "@@ -1,6 +1,6 @@\n"
+                 " jobs:\n"
+                 "-  test:\n"
+                 "+  verify:\n"
+                 "     name: Unit tests\n"
+                 "     runs-on: ubuntu-latest\n"
+                 "     steps:\n"
+                 "       - run: pytest -q\n")
+        self.assertEqual(rules(named), [])
+        # Docs quoting a workflow rename are not a workflow.
+        self.assertEqual(rules(ctx_diff(
+            "README.md", body, ["  test:"], ["  verify:"])), [])
+
     def test_runner_replacements_and_legit_renames(self):
         ci = ".github/workflows/ci.yml"
         for added, removed in (

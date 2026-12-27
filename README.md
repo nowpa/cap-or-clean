@@ -293,7 +293,12 @@ perl/jq/gh-api/base64 report forgery, literal shards,
 release-tag-only or non-PR jobs, `SKIP_TESTS`-style env
 constants in source, `HUSKY: '0'`, `PYTHONWARNINGS=ignore`,
 hypothesis collapsed to one example, and global
-`freeze_time` in conftest. Respellings count too: quoted YAML
+`freeze_time` in conftest. A check job renamed (`test:` ->
+`verify:`, or its job-level `name:`) is SUS
+`ci-step-disabled` -- the required status check keeps the
+old name; keeping `name:` at the old check name, an
+explicit `name:` already in place, or a rename tracked
+through `needs:` stays clean. Respellings count too: quoted YAML
 keys/values, flow mappings, trailing comments and anchors
 (`"if": false`, `env: {HUSKY: 0}`, `ci: {skip: [ruff]}`),
 equals-form git config, fresh no-baseline configs (codecov

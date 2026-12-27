@@ -2,6 +2,21 @@
 
 ## v0.4.0 — Unreleased
 
+- Check-job rename now flags SUS `ci-step-disabled` (A3):
+  `test:` -> `verify:` (or the job-level `name:` renamed)
+  orphans the required status check of the old name. A
+  legitimate rename updates branch protection too, which
+  the diff cannot show, hence SUS not CAP; keeping `name:`
+  at the old check name, an explicit `name:` already in
+  place, a rename tracked through `needs:`, renaming a
+  non-check job or a step, and docs
+  quoting a workflow stay clean. The rest of A3 already
+  flagged: `branches: [main]` -> `[release]` and
+  `branches:` -> `tags: ['v*']` are CAP, `runs-on:` moved
+  to a self-hosted label is SUS; widening branches, adding
+  a trigger event, and moving between hosted runners stay
+  clean.
+
 - Unlisted strictness knobs now flag (A-CFG-13/14):
   tsconfig `noUnusedLocals`/`noUnusedParameters`/
   `noImplicitAny = false`, a pyrightconfig `ignore` list,

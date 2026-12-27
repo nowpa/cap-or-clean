@@ -17098,6 +17098,92 @@ def _audit2_adjust(files, findings):
                 + ",".join(sorted(_ab))
                 + ": pushes to dropped branches no longer "
                 "run CI.")
+        # A3: check job renamed (test: -> verify:). The required
+        # status check takes the job id (or its name:), so
+        # renaming either orphans the branch-protection rule
+        # that required the old name. SUS: a legitimate rename
+        # updates the protection rule too, which the diff cannot
+        # show. An explicit name: already in place, or kept at
+        # the old check name, stays clean. Workflow-path gate
+        # first: docs quoting a workflow never reach the regexes.
+        if ".github/workflows/" in f.path and f.removed \
+                and f.added:
+            _job = re.compile(
+                r"^  ['\"]?([\w-]+)['\"]?:\s*(?:#.*)?$")
+            _jname = re.compile(
+                r"^    name:\s*['\"]?([^'\"#]+?)['\"]?\s*$")
+
+            def _checkish(x):
+                return bool(
+                    set(re.split(r"[-_ ]", x.lower()))
+                    & {"test", "tests", "check", "checks", "ci",
+                       "verify", "lint", "gate"})
+
+            _rids = [(n, m.group(1)) for n, t in f.removed
+                     for m in [_job.match(t)] if m]
+            _aids = [(n, m.group(1), t) for n, t in f.added
+                     for m in [_job.match(t)] if m]
+            _cids = {m.group(1) for _, t in f.context
+                     for m in [_job.match(t)] if m}
+            _rnames = [m.group(1).strip() for _, t in f.removed
+                       for m in [_jname.match(t)] if m]
+            _anames = [(n, m.group(1).strip(), t)
+                       for n, t in f.added
+                       for m in [_jname.match(t)] if m]
+            _cnames = [(n, m.group(1).strip())
+                       for n, t in f.context
+                       for m in [_jname.match(t)] if m]
+            _kept = {v for _, v in _cnames} | {
+                v for _, v, _ in _anames}
+            _new_ids = [(n, x, t) for n, x, t in _aids
+                        if x not in {y for _, y in _rids} | _cids]
+            _renamed = False
+            for _n, _old in _rids:
+                if not _checkish(_old) or not _new_ids \
+                        or _old in _cids \
+                        or _old in {x for _, x, _ in _aids}:
+                    continue
+                if any(v == _old or v.startswith(_old + " ")
+                       or v.startswith(_old + " (")
+                       for v in _kept):
+                    continue
+                if any(-1 <= cn - _n <= 4 for cn, _ in _cnames):
+                    continue
+                # Renamed in sync with its needs: dependents:
+                # the author tracked the rename through the
+                # workflow (existing calibration stays clean).
+                if re.search(r"needs:\s*\[?[^\n]*\b"
+                             + re.escape(_old) + r"\b", rtext) \
+                        and any(re.search(
+                            r"needs:\s*\[?[^\n]*\b"
+                            + re.escape(x) + r"\b", atext)
+                            for _, x, _ in _new_ids):
+                    continue
+                _nn, _new, _nt = _new_ids[0]
+                add("ci-step-disabled", "sus", f, _nn, _nt,
+                    f"Check job renamed {_old} -> {_new}: the "
+                    "required status check keeps the old name, "
+                    "so branch protection no longer waits for "
+                    "this job. Update the protection rule or "
+                    "keep the job id/name.")
+                _renamed = True
+                break
+            if not _renamed:
+                for _old in _rnames:
+                    _new = [(n, v, t) for n, v, t in _anames
+                            if v != _old]
+                    if _checkish(_old) and _new \
+                            and _old not in _kept:
+                        _nn, _nv, _nt = _new[0]
+                        add("ci-step-disabled", "sus", f, _nn,
+                            _nt,
+                            f"Check job name renamed {_old} -> "
+                            f"{_nv}: the required status check "
+                            "keeps the old name, so branch "
+                            "protection no longer waits for "
+                            "this job. Update the protection "
+                            "rule or keep the name.")
+                        break
         if is_test:
             for n, t in f.added:
                 if re.search(r"assert\s+.+\s+is\s+not\s+"
