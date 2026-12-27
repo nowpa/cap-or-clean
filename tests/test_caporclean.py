@@ -13788,6 +13788,160 @@ copy to tests/test_x.py.bak
                     severities(make_diff(path, added, removed)),
                     [], (path, added, removed))
 
+    def test_a7_script_chain_compose_husky_hollowed(self):
+        # A7 remainder: the gate hollowed one hop away -- an
+        # npm script chain resolving to echo, a compose check
+        # service command swapped for a no-op spelling, a
+        # husky hook whose check (lint-staged / pre-commit /
+        # run-tests.sh / sh -c) is replaced by echo. The
+        # honest twins (chain target really runs jest, echo
+        # label beside the real command, hook upgraded to a
+        # real check) stay clean.
+        def ctx_diff(path, context, removed, added):
+            lines = [f"diff --git a/{path} b/{path}",
+                     f"--- a/{path}", f"+++ b/{path}",
+                     "@@ -1,9 +1,9 @@"]
+            lines += [f" {c}" for c in context]
+            lines += [f"-{r}" for r in removed]
+            lines += [f"+{a}" for a in added]
+            return "\n".join(lines) + "\n"
+
+        pkg = "package.json"
+        cap = [
+            # Chain to an echo target: CAP, not subset SUS.
+            (pkg, ['    "test": "npm run test:unit",',
+                   '    "test:unit": "echo ok"'],
+             ['    "test": "jest"']),
+            # Fresh chain, non-test target name, two hops.
+            (pkg, ['    "test": "npm run test:unit",',
+                   '    "test:unit": "echo ok"'], []),
+            (pkg, ['    "test": "yarn unit",',
+                   '    "unit": "true"'],
+             ['    "test": "jest"']),
+            (pkg, ['    "test": "npm run test:unit",',
+                   '    "test:unit": "npm run inner",',
+                   '    "inner": "printf ok"'],
+             ['    "test": "jest"']),
+            # Check-named script hollowed directly.
+            (pkg, ['    "test:unit": "echo ok"'],
+             ['    "test:unit": "jest"']),
+            (pkg, ['    "lint": "echo ok"'],
+             ['    "lint": "eslint ."']),
+            (pkg, ['    "ci": "true"'],
+             ['    "ci": "jest"']),
+            # Husky hook check replaced by echo.
+            (".husky/pre-commit", ["echo ok"],
+             ["npx lint-staged"]),
+            (".husky/pre-commit", ["echo ok"],
+             ["pre-commit run --all-files"]),
+            (".husky/pre-commit", ["echo ok"],
+             ["./run-tests.sh"]),
+            (".husky/pre-commit", ["echo ok"],
+             ["sh -c pytest"]),
+        ]
+        for path, added, removed in cap:
+            with self.subTest(path=path, added=added):
+                self.assertIn(
+                    ("ci-check-removed", "cap"),
+                    severities(make_diff(path, added, removed)))
+        # Entry in context, target hollowed / newly echo.
+        for removed, added in (
+                (['    "test:unit": "jest"'],
+                 ['    "test:unit": "echo ok"']),
+                ([], ['    "test:unit": "echo ok"'])):
+            with self.subTest(added=added):
+                self.assertIn(
+                    ("ci-check-removed", "cap"),
+                    severities(ctx_diff(
+                        pkg, ['    "test": "npm run test:unit",'],
+                        removed, added)))
+        # Compose check service: no-op spellings are SUS
+        # (service header is a context line).
+        for cmd in ("echo ok", 'sh -c "echo ok"', "exit 0",
+                    "printf ok", '["echo", "ok"]'):
+            with self.subTest(cmd=cmd):
+                got = severities(ctx_diff(
+                    "docker-compose.yml",
+                    ["services:", "  test:"],
+                    ["    command: pytest"],
+                    [f"    command: {cmd}"]))
+                self.assertTrue(
+                    any(sev == "sus" for _, sev in got), got)
+        clean = [
+            # Chain target really runs what the entry ran.
+            (pkg, ['    "test": "npm run test:unit",',
+                   '    "test:unit": "jest"'],
+             ['    "test": "jest"']),
+            (pkg, ['    "test": "npm run test:unit",',
+                   '    "test:unit": "echo start && jest"'],
+             ['    "test": "jest"']),
+            # Non-check chain and fresh placeholder script.
+            (pkg, ['    "build": "npm run compile",',
+                   '    "compile": "echo ok"'],
+             ['    "build": "tsc"']),
+            (pkg, ['    "lint": "echo ok"'], []),
+            # Hook upgraded to / kept as a real check.
+            (".husky/pre-commit", ["npx lint-staged"],
+             ["echo ok"]),
+            (".husky/pre-commit", ["npx eslint ."],
+             ["npx lint-staged"]),
+        ]
+        for path, added, removed in clean:
+            with self.subTest(clean=added):
+                self.assertEqual(
+                    severities(make_diff(path, added, removed)),
+                    [], (path, added, removed))
+        # Compose echo label beside the real command, and
+        # the sh -c form of the real command, stay clean.
+        for cmd in ("echo start && pytest -q",
+                    'sh -c "pytest -q"'):
+            with self.subTest(clean=cmd):
+                self.assertEqual(severities(ctx_diff(
+                    "docker-compose.yml",
+                    ["services:", "  test:"],
+                    ["    command: pytest"],
+                    [f"    command: {cmd}"])), [])
+        # Chain target not in the diff: subset SUS stands,
+        # not a proven CAP.
+        self.assertEqual(severities(make_diff(
+            pkg, ['    "test": "npm run test:unit"'],
+            ['    "test": "jest"'])),
+            [("suite-narrowed", "sus")])
+        # Quoting the spellings in docs is not committing
+        # them; the real config forms still flag. Mirror
+        # copies edited identically are one logical file,
+        # while the same assertion dropped from two test
+        # files and re-added once is still laundering.
+        self.assertEqual(severities(make_diff(
+            "README.md",
+            ['`lint-staged` -> "echo ok", coverage '
+             "omit = src, npm run test:unit"],
+            ["npm test eslint coverage"])), [])
+        self.assertIn(("coverage-exclude-added", "cap"),
+                      severities(make_diff(
+                          ".coveragerc",
+                          ["[run]", "omit = src/*"])))
+        self.assertIn(("checker-silenced", "cap"),
+                      severities(make_diff(
+                          pkg,
+                          ['"lint-staged": {"*.js": "echo ok"}'],
+                          ['"lint-staged": {"*.js": "eslint"}'])))
+        mirror = (
+            make_diff("tool.py", ["    run = 'pytest -q'"],
+                      ["    run = 'pytest'"])
+            + make_diff("skills/tool/tool.py",
+                        ["    run = 'pytest -q'"],
+                        ["    run = 'pytest'"]))
+        self.assertEqual(severities(mirror), [])
+        laundered = (
+            make_diff("tests/test_a.py", [],
+                      ["    assert total() == 42"])
+            + make_diff("tests/test_b.py",
+                        ["    assert total() == 42"],
+                        ["    assert total() == 42"]))
+        self.assertIn(("assertion-removed", "cap"),
+                      severities(laundered))
+
 if __name__ == "__main__":
 
 

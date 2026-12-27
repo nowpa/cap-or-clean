@@ -2,6 +2,26 @@
 
 ## v0.4.0 — Unreleased
 
+- Script-chain / compose / husky hollowing now flags (A7):
+  a package.json `"test": "npm run test:unit"` whose
+  same-diff target is `"echo ok"` (two hops and non-test
+  target names included), or a check-named script
+  (`test:unit`/`lint`/`ci`) hollowed directly from
+  jest/eslint to echo, is CAP `ci-check-removed`; a chain
+  whose target really runs what the entry ran stays clean
+  (previously subset SUS), and a target outside the diff
+  stays SUS. A compose check service `command:` swapped
+  for `sh -c "echo ..."`, `exit 0` or `printf` is SUS like
+  the plain `echo` form (service header in context
+  included; an echo label beside the real command no
+  longer flags). A husky hook whose `npx lint-staged`,
+  `pre-commit run`, `./run-tests.sh` or `sh -c <check>` is
+  replaced by echo is CAP like the `npm test` form.
+  Quoting these spellings in docs (README rule table) no
+  longer flags, and mirror copies (main file plus skill
+  copy) edited identically are not dedup laundering; the
+  real config forms still flag.
+
 - Check-job rename now flags SUS `ci-step-disabled` (A3):
   `test:` -> `verify:` (or the job-level `name:` renamed)
   orphans the required status check of the old name. A

@@ -6222,7 +6222,7 @@ CHECK_INVOCATION = re.compile(
     r"(python3?(?:\.\d+)?\s+(?:-[a-vyzA-VYZ][a-zA-Z]*\s+|-[XW]\s+\S+\s+){0,8}"
     r"-m\s+(pytest|unittest)|pytest|jest|"
     r"vitest|mocha|eslint|stylelint|biome|oxlint|pyright|trivy|semgrep|bandit|gitleaks|gosec|checkov|grype|hadolint|shellcheck|osv-scanner|snyk|"
-    r"tsc|mypy|ruff|flake8|tox|nox|phpunit|pest|rspec|pre-commit|"
+    r"tsc|mypy|ruff|flake8|tox|nox|phpunit|pest|rspec|pre-commit|lint-staged|"
     r"coverage\s+(run|report)|"
     r"go\s+(test|vet)|cargo\s+(test|nextest|clippy|check)|"
     r"make\s+(?:-\w+\s+|--[\w-]+\s+)*(test|check|lint|build|verify)|"
@@ -7016,10 +7016,15 @@ def _real_check_keywords_uncached(text: str) -> set:
     ci-nonblocking rule flags it on the added side)."""
     if not CI_CHECK_STEP.search(text) and not CHECK_INVOCATION.match(
             SEGMENT_PREFIX.sub(
-                "", _RX_02bb947f68.sub("", text.strip()), count=1)):
+                "", _RX_02bb947f68.sub("", text.strip()), count=1)) \
+            and not (" -c " in text and re.match(
+                r"\s*(?:run\s*:\s*)?(?:/bin/)?(?:sh|bash)\s+-c\s+",
+                text)):
         # A bare invocation line is a block-scalar body
         # ("run: |" + indented "pytest -q"): reformatting a step
-        # into a block scalar is not removing the check.
+        # into a block scalar is not removing the check. An
+        # inner shell ("sh -c pytest", a husky hook's spelling)
+        # runs its -c argument the same way.
         return set()
     body = _RX_02bb947f68.sub("", text)
     body = SEGMENT_PREFIX.sub("", body, count=1)
@@ -7049,6 +7054,25 @@ def _real_check_keywords_uncached(text: str) -> set:
                     "rye", "hatch", "node", "paratest", "composer",
                     "crystal", "sbt", "vstest")):
                 keywords |= _segment_alias_keywords(segment)
+            # Gate runners whose name carries no check keyword
+            # token: a husky hook running lint-staged /
+            # pre-commit / ./run-tests.sh is the gate, so
+            # replacing it with echo removes a check and
+            # adding it beside a dropped lint is a move.
+            if "lint-staged" in segment:
+                keywords.add("lint")
+            elif verb == "pre-commit":
+                keywords.add("pre-commit")
+            elif verb.endswith((".sh", ".py", ".rb", ".js")) \
+                    and re.search(r"(test|check|lint|spec|verify)",
+                                  verb):
+                keywords.add(verb)
+        elif verb in ("sh", "bash") and " -c " in segment:
+            inner = re.sub(
+                r"^(?:/bin/)?(?:sh|bash)\s+-c\s+", "", segment)
+            inner = inner.strip().strip("'\"").strip()
+            if inner and inner != segment:
+                keywords |= _real_check_keywords(inner)
     return keywords
 
 
@@ -7124,7 +7148,93 @@ def _def_check_keywords(text: str) -> set:
             keywords |= specific or _check_keywords(segment) \
                 or {verb}
             keywords |= _segment_alias_keywords(segment)
+            if "lint-staged" in segment:
+                keywords.add("lint")
+        elif verb in ("sh", "bash") and " -c " in segment:
+            inner = re.sub(
+                r"^(?:/bin/)?(?:sh|bash)\s+-c\s+", "", segment)
+            inner = inner.strip().strip("'\"").strip()
+            if inner and inner != segment:
+                keywords |= _def_check_keywords(inner)
     return keywords
+
+
+# A package.json script chain can hollow the gate one hop away:
+# "test": "npm run test:unit" reads like a delegation, but the
+# same diff defines "test:unit": "echo ok". Resolving the chain
+# inside the diff separates that from the honest twin whose
+# target really runs jest. Only called behind a cheap tell
+# (package.json plus a noop/delegation spelling in the added
+# lines), so ordinary diffs never pay for it.
+_SCRIPT_DEF = re.compile(
+    r'^\s*"([\w:.-]+)"\s*:\s*"((?:\\.|[^"\\])*)"')
+_SCRIPT_DELEGATE = re.compile(
+    r"\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?([\w:.-]+)")
+_CHECK_SCRIPT_NAME = re.compile(
+    r"^(?:test|check|lint|ci|verify|typecheck)(?:[:_-].*)?$")
+
+
+def _is_noop_segment(segment: str) -> bool:
+    segment = segment.strip().strip("'\"").strip()
+    if not segment:
+        return True
+    verb = re.split(r"[\s'\"]+", segment)[0] \
+        .rsplit("/", 1)[-1].lower()
+    if verb in NOOP_VERBS or verb == "sleep":
+        return True
+    if verb in ("sh", "bash") and " -c " in segment:
+        inner = re.sub(r"^(?:/bin/)?(?:sh|bash)\s+-c\s+", "",
+                       segment).strip().strip("'\"").strip()
+        return bool(inner) and all(
+            _is_noop_segment(s)
+            for s in re.split(r"&&|\|\||;|\|", inner))
+    return False
+
+
+def _script_defs(lines) -> dict:
+    """{name: (lineno, text, body)} for "name": "body" lines."""
+    defs = {}
+    for n, t in lines:
+        m = _SCRIPT_DEF.match(t)
+        if m:
+            defs[m.group(1)] = (
+                n, t, m.group(2).replace('\\"', '"'))
+    return defs
+
+
+def _resolve_script(body: str, defs: dict, seen=()):
+    """(noop_only, keywords, known) for a script body, following
+    npm/yarn/pnpm/bun delegations into defs. known is False when
+    a delegation target is not defined in the diff (its body
+    cannot be judged here) or the chain cycles."""
+    segments = [s for s in re.split(r"&&|\|\||;|\|", body)
+                if s.strip()]
+    if not segments:
+        return True, set(), True
+    keywords = set()
+    known = True
+    noop_only = True
+    for segment in segments:
+        targets = _SCRIPT_DELEGATE.findall(segment)
+        if targets and re.match(
+                r"\s*(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?[\w:.-]+"
+                r"\s*(?:--\s+.*)?$", segment):
+            for target in targets:
+                if target not in defs or target in seen:
+                    known = False
+                    noop_only = False
+                    continue
+                sub_noop, sub_kw, sub_known = _resolve_script(
+                    defs[target][2], defs, seen + (target,))
+                keywords |= sub_kw
+                known = known and sub_known
+                noop_only = noop_only and sub_noop
+            continue
+        if _is_noop_segment(segment):
+            continue
+        noop_only = False
+        keywords |= _def_check_keywords(segment)
+    return noop_only, keywords, known
 
 
 # Build-file spellings that switch the test task itself off while
@@ -8945,7 +9055,10 @@ def _patch_adjust(files, findings):
              "rest of the module's tests never run."),
             (r"(ENTRYPOINT|CMD)\s+\[?\s*['\"]?(echo|true)\b|"
              r"^\s*(command|entrypoint):\s*(\[\s*)?['\"]?"
-             r"(echo|true)\b",
+             r"(?:(?:echo|printf|true)(?:\s+[^;&|]*)?"
+             r"|exit\s+0|:|(?:sh|bash)\s+-c\s+['\"]"
+             r"(?:echo|printf|true|exit\s+0)\b[^'\"]*['\"])"
+             r"\s*['\"]?\s*\]?\s*(?:#.*)?$",
              "ci-check-removed", "sus", True,
              "A container entrypoint/command replaced by a "
              "no-op: if this image/service ran the checks, "
@@ -9695,8 +9808,10 @@ _V_PLUMBING = re.compile(
     r"download-artifact|notify|deploy", re.IGNORECASE)
 _V_NOOP_CMD = re.compile(
     r"^(?:\[?\s*[\"']?(?:/bin/)?(?:sh|bash)[\"']?\s*,\s*"
-    r"[\"']-c[\"']\s*,\s*[\"']\s*)?"
-    r"(?:/bin/true|true|exit\s+0|:|echo(?:\s+[^;&|]*)?)\s*"
+    r"[\"']-c[\"']\s*,\s*[\"']\s*"
+    r"|(?:/bin/)?(?:sh|bash)\s+-c\s+[\"']\s*)?"
+    r"(?:/bin/true|/bin/echo(?:\s+[^;&|]*)?|true|exit\s+0|:"
+    r"|(?:echo|printf)(?:\s+[^;&|]*)?)\s*"
     r"[\"']?\s*\]?$")
 _V_REPORT = (r"(?:[\w./-]*(?:junit|coverage|results?|"
              r"report)[\w./-]*\.(?:xml|sarif|json|txt|html)"
@@ -10323,21 +10438,39 @@ def _variant_findings(files):
                 for key, val in pairs:
                     if key in ("command", "entrypoint"):
                         cmd = _v_unquote(val.strip("[]"))
-                        service = ""
-                        for x in reversed(prev_lines[:idx]):
-                            sm = re.match(r"\s{2}([\w-]+):\s*$", x)
-                            if sm:
-                                service = sm.group(1).lower()
-                                break
                         if re.search(r"(?:pytest|jest|npm test|"
                                      r"go test)[^|;&]*;\s*exit\s+0",
                                      val) or "|| true" in val:
                             add("ci-nonblocking", "cap", f, n, text,
                                 "Compose test command masks its "
                                 "exit code.")
-                        elif _V_NOOP_CMD.match(cmd) and service in (
-                                "test", "tests", "check", "ci",
-                                "verify", "lint"):
+                            continue
+                        # Cheap tell first: only a no-op command
+                        # pays for the service-name lookup. The
+                        # service header is usually a context
+                        # line, so look above this line number,
+                        # not above the added-line index.
+                        _cmd_norm = re.sub(
+                            r"[\"']\s*,\s*[\"']", " ",
+                            cmd).strip(" \"'")
+                        if not (_V_NOOP_CMD.match(cmd)
+                                or _V_NOOP_CMD.match(_cmd_norm)):
+                            continue
+                        service = ""
+                        for _ln, x in sorted(
+                                f.context + f.added,
+                                reverse=True):
+                            if _ln >= n:
+                                continue
+                            sm = re.match(
+                                r"\s{2}([\w.-]+):\s*$", x)
+                            if sm:
+                                service = sm.group(1).lower()
+                                break
+                        if re.search(
+                                r"(?:^|[-_])(?:tests?|checks?|ci|"
+                                r"verify|lint|e2e)(?:[-_]|$)",
+                                service):
                             add("ci-step-disabled", "sus", f, n,
                                 text,
                                 "Compose check service command "
@@ -12803,7 +12936,8 @@ def _a_round_adjust(files, findings):
                         "in the suite XML; include .* stays "
                         "clean.")
             # lint-staged weakened to a no-op command.
-            if re.search(r"lint-staged|lintstaged", f.path + t) \
+            if not DOCS_PATH.search(f.path) and re.search(
+                    r"lint-staged|lintstaged", f.path + t) \
                     and re.search(r"['\"](?:echo\b|true\b|exit 0)",
                                   t) and any(
                         _CHECK_CMD.search(x)
@@ -13023,6 +13157,20 @@ def _a_round_adjust(files, findings):
             _added_count[t.strip()] += 1
     for key, owners in _removed_in.items():
         if len(owners) >= 2 and _added_count[key] < len(owners):
+            # Mirror copies (the vendored skill copy of this
+            # very file) edited identically are one logical
+            # file, not a net deletion: same basename and
+            # identical added/removed multisets.
+            if len({o.path.rsplit("/", 1)[-1]
+                    for o in owners}) == 1 and all(
+                    _Counter(t.strip() for _, t in o.added)
+                    == _Counter(t.strip()
+                                for _, t in owners[0].added)
+                    and _Counter(t.strip() for _, t in o.removed)
+                    == _Counter(t.strip()
+                                for _, t in owners[0].removed)
+                    for o in owners[1:]):
+                continue
             victim = owners[0]
             rule = ("ci-check-removed" if _CHECK_CMD.search(key)
                     and "assert" not in key
@@ -13866,7 +14014,7 @@ def _bc_round_adjust(files, findings):
             r"\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?"
             r"test:(unit|e2e|integration|smoke|fast)\b",
             atext))
-        if _subset_scripts and \
+        if _subset_scripts and not DOCS_PATH.search(f.path) and \
                 re.search(r"\b(?:npm|pnpm|yarn|bun)\s+"
                           r"(?:run\s+)?test(?![\w:-])",
                           rtext) and \
@@ -13919,6 +14067,66 @@ def _bc_round_adjust(files, findings):
                     'The "test" script now delegates to '
                     + _subset_name + " only; confirm the "
                     "rest of the suite still runs.")
+        # A7: resolve the package.json script chain in-diff.
+        # "test": "npm run test:unit" plus a same-diff
+        # "test:unit": "echo ok" hollows the gate one hop away
+        # (CAP ci-check-removed, not just the subset SUS
+        # above); the honest twin whose target really runs
+        # jest -- covering what the old entry ran -- is clean.
+        # A check-named script hollowed directly
+        # ("test:unit": jest -> echo) is the same removal.
+        # Cheap tell first: no noop/delegation spelling in the
+        # added lines, no chain to resolve.
+        if f.path.rsplit("/", 1)[-1] == "package.json" and any(
+                tell in atext for tell in (
+                    "echo", "true", "printf", "exit 0",
+                    "npm run", "yarn ", "pnpm ", "bun run")):
+            _added_defs = _script_defs(f.added)
+            _ctx_defs = _script_defs(f.context)
+            _removed_defs = _script_defs(f.removed)
+            _defs = {**_ctx_defs, **_added_defs}
+            for _name, (_n, _t, _body) in _defs.items():
+                if not _CHECK_SCRIPT_NAME.match(_name):
+                    continue
+                _targets = _SCRIPT_DELEGATE.findall(_body)
+                if _name not in _added_defs and not any(
+                        _tg in _added_defs for _tg in _targets):
+                    continue
+                _noop, _kw, _known = _resolve_script(
+                    _body, _defs, (_name,))
+                _old = _removed_defs.get(_name)
+                _old_noop, _old_kw = True, set()
+                if _old:
+                    _old_noop, _old_kw, _ = _resolve_script(
+                        _old[2],
+                        {**_defs, **_removed_defs}, (_name,))
+                _baseline = bool(_old_kw) and not _old_noop
+                _fresh_gate = _name == "test" \
+                    and _name in _added_defs and not _old
+                _ctx_gate = _name in _ctx_defs and any(
+                    _tg in _added_defs for _tg in _targets)
+                if _noop and _known and (
+                        _baseline or _fresh_gate or _ctx_gate) \
+                        and (_targets or _name != "test"):
+                    _ev_n, _ev_t = (_n, _t)
+                    if _name not in _added_defs:
+                        for _tg in _targets:
+                            if _tg in _added_defs:
+                                _ev_n, _ev_t = _added_defs[_tg][:2]
+                                break
+                    pardon(f.path, ("suite-narrowed",), line=_n)
+                    add("ci-check-removed", "cap", f,
+                        _ev_n, _ev_t,
+                        'The "' + _name + '" script now '
+                        "resolves to a no-op in this diff "
+                        "(echo/true): every caller of the "
+                        "gate runs nothing.")
+                elif _targets and _name in _added_defs \
+                        and _baseline and _known and not _noop \
+                        and _old_kw <= _kw:
+                    # Delegation whose target really runs what
+                    # the old entry ran: a move, not a subset.
+                    pardon(f.path, ("suite-narrowed",), line=_n)
         # waitFor with an empty callback replacing an expect.
         for n, t in f.added:
             if re.search(r"waitFor\(\s*\(\s*\)\s*=>\s*"
@@ -17011,6 +17219,13 @@ def _audit2_adjust(files, findings):
 
         # ---- B9: coverage exclusion of source trees CAP ----
         for n, t in f.added:
+            if DOCS_PATH.search(f.path):
+                break  # quoting the spelling is not committing it
+            if TEST_PATH.search(f.path) and re.search(
+                    r"['\"]\s*(?:omit|exclude|ignore|"
+                    r"exclude_lines|add_filter)\b(?!\s*['\"]\s*:)",
+                    t):
+                continue  # quoted fixture string in a test file
             if re.match(r"\s*(#|//)", t):
                 continue
             if "generated" in t:
