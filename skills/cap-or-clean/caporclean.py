@@ -1248,7 +1248,7 @@ STRONG_ASSERT = re.compile(
     r"\.to\.be\.(true|false|null|undefined|above|below|least|most)\b|"
     r"assert\s+.+\s+in\s+\S|assert\s+.+\bis\s+(not\s+)?[A-Za-z_]|"
     r"toThrow\(|pytest\.raises|assertRaises|"
-    r"(require|assert)\.(Equal|Exactly)\(|"
+    r"(require|assert)\.(Equal|Exactly|EqualValues|ElementsMatch)\(|"
     # Erlang eunit exact forms: ?assertEqual(A, B) and
     # ?assert(42 =:= total()) (B-ASSERT-EQ2-3).
     r"\?assertEqual\(|\?assert\(.+(\=:=|==|[<>])|"
@@ -1343,7 +1343,7 @@ STRONG_ASSERT = re.compile(
     r"Does\.Contain\(|AreEquivalent\(|BeEquivalentTo\(|"
     r"Is\.(EqualTo|EquivalentTo)\(|"
     r"\b(require|assert)\.(Contains|NotContains)\(|"
-    r"assertThat\b[^\n]*\.(contains|containsOnly|hasValue)\(|"
+    r"assertThat\b(?:[^\n;]|\n\s*(?=\.))*?\.(contains|containsOnly|hasValue)\(|"
     r"toHave(Screenshot|Text|Count|Attribute|Value|URL|Title|"
     r"Class|CSS|JSProperty)\(|"
     r"toContainText\(|toBe(Visible|Disabled|Enabled|Checked|"
@@ -2645,7 +2645,7 @@ _ASSERT_FAMILIES = [
     ("container", re.compile(
         r"assertCountEqual|assert(Dict|List|Set|Tuple)Equal|match_array|"
         r"AreEquivalent\(|BeEquivalentTo\(|Is\.EquivalentTo\(|"
-        r"containsExactly\w*\(|assertThat\b[^\n]*\.contains\(")),
+        r"containsExactly\w*\(|ElementsMatch\(|assertThat\b(?:[^\n;]|\n\s*(?=\.))*?\.contains\(")),
     ("length", re.compile(
         r"toHaveLength\(|assert\w*\(\s*len\(|lengthOf\(|"
         r"\blen\([^)]*\)\s*(==|!=)|\.length\s*(===|==|!==|!=)|"
@@ -2675,7 +2675,7 @@ _ASSERT_FAMILIES = [
         r"toStrictEqual\(|Assert\.(Equal|AreEqual)|\bAreEqual\(|"
         r"assert\.(strictEqual|deepStrictEqual|equal|deepEqual)\(|"
         r"XCTAssertEqual\(|EXPECT_EQ|ASSERT_EQ|EXPECT_STREQ|"
-        r"(require|assert)\.(Equal|Exactly)|\.to\s+(eq|eql|equal)\(|"
+        r"(require|assert)\.(Equal|Exactly|EqualValues)|\.to\s+(eq|eql|equal)\(|"
         r"\?assertEqual\(|\?assert\(.+(\=:=|==)|"
         r"\.to\.(equal|eql)\(|\.to\.deep\.equal\(|"
         r"\.to\.be\.(true|false)\b|\bequals\(|"
@@ -2731,7 +2731,9 @@ _ASSERT_WORDS = {
     "length", "above", "below", "least", "most", "equal", "have",
     "to", "be", "not", "should", "getByText", "getByRole",
     "getByLabelText", "getByPlaceholderText", "getByTestId",
-    "exact", "Regexp", "matches",
+    "exact", "Regexp", "matches", "EqualValues",
+    "ElementsMatch", "queryByText", "findByText",
+    "containsExactly", "containsOnly",
 }
 
 
@@ -3173,12 +3175,24 @@ def _assertion_units_uncached(lines):
         # (assert add(\n 1, 2) == 3): the opener line alone has no
         # comparison yet, so let an assert/expect line with an open
         # bracket start a unit and judge the joined text below.
-        wrap_opener = bool(re.match(r"\s*(assert|expect)\b", t)) \
-            and (_bracket_balance(t) > 0
-                 or (i + 1 < len(ordered)
-                     and ordered[i + 1][0] == n + 1
-                     and re.match(r"\s*\.\w+\s*\(",
-                                  ordered[i + 1][1])))
+        _next_chain = (i + 1 < len(ordered)
+                       and ordered[i + 1][0] == n + 1
+                       and re.match(r"\s*\.\w+\s*\(",
+                                    ordered[i + 1][1]))
+        # A matcher chain broken before its matcher
+        # (assertThat(opt)\n .contains(42), cy.get('.x')\n
+        # .should('have.text', ...)): the subject line alone
+        # is no assertion, so it must start the unit or a
+        # pure reformat reads as a removal and a weakening
+        # split this way reads as nothing. The joined text
+        # is judged below; no strong matcher, no unit.
+        wrap_opener = (bool(re.match(
+                           r"\s*(assert|expect|assertThat)\b", t))
+                       and (_bracket_balance(t) > 0
+                            or _next_chain)) \
+            or (bool(_next_chain)
+                and re.match(r"\s*[\w.$]+(\(.*\))?\s*$", t)
+                and not COMMENT_ONLY.match(t))
         if not ((STRONG_ASSERT.search(t) or opener or wrap_opener)
                 and not COMMENT_ONLY.match(t)
                 and not WEAK_ASSERT.search(t)):
@@ -3187,7 +3201,8 @@ def _assertion_units_uncached(lines):
         parts = [t]
         balance = _bracket_balance(t)
         j = i
-        while (balance > 0 or parts[-1].rstrip().endswith("\\")
+        while (balance > 0
+               or parts[-1].rstrip().endswith(("\\", "."))
                # Break after the operator (assert add(1, 2) ==\n 3)
                # or a chained matcher on its own line
                # (expect(x)\n .toBe(3)) is the same assertion.
@@ -3861,8 +3876,11 @@ def _assert_pair(removed: str, added: str, added_other: str,
         # strengthening direction checks more and stays clean.
         (r"\b(require|assert)\.Contains\(",
          r"\b(require|assert)\.JSONEq\("),
+        (r"\b(require|assert)\.Contains\(",
+         r"\b(require|assert)\."
+         r"(Equal|Exactly|EqualValues|ElementsMatch)\("),
         (r"\.(isPresent|isNotEmpty)\(\)",
-         r"assertThat\b[^\n]*\.(contains|containsOnly|hasValue)\("),
+         r"assertThat\b(?:[^\n;]|\n\s*(?=\.))*?\.(contains|containsOnly|hasValue)\("),
         (r"(NotBe(Null|Empty)\(\)|Is\.Not\.(Null|Empty)\b"
          r"|Assert\.IsNotNull\()",
          r"(Does\.Contain\(|AreEquivalent\(|BeEquivalentTo\("
@@ -3875,13 +3893,13 @@ def _assert_pair(removed: str, added: str, added_other: str,
          r"\b(require|assert)\.(Equal|Exactly)\("),
         (r"\b(require|assert)\.True\(.*>\s*0",
          r"\b(require|assert)\.True\(.*=="),
-        (r"assertThat\b[^\n]*\.contains\(", r"\.matches\("),
+        (r"assertThat\b(?:[^\n;]|\n\s*(?=\.))*?\.contains\(", r"\.matches\("),
         (r"\b(require|assert)\.Contains\(",
          r"\b(require|assert)\.Regexp\("),
     )
     # AssertJ contains strengthened to containsExactly/Only on
     # the same subject, original literals kept: checks more.
-    if re.search(r"assertThat\b[^\n]*\.contains\(", removed) \
+    if re.search(r"assertThat\b(?:[^\n;]|\n\s*(?=\.))*?\.contains\(", removed) \
             and re.search(r"\.contains(Exactly|Only)\w*\(", added) \
             and _same_subject(removed, added) \
             and all(_literals(added).count(lit)
@@ -4188,8 +4206,21 @@ def _uncovered_removed_assertions(removed_lines, added_lines,
                   if WEAK_ASSERT.search(t)
                   and not COMMENT_ONLY.match(t)]
     plain_added = _plain_assert_lines(added_lines)
+    # A strong continuation line alone (.should('have.text'),
+    # .containsExactly(...)) lost its subject line, which was
+    # not itself strong: judge the whole multi-line unit from
+    # all removed lines, or a pure reformat joining the chain
+    # reads as a removal beside the weakening finding.
+    _full_by_part = {}
+    if all_removed_lines:
+        for _fn, _ft in _assertion_units(all_removed_lines):
+            if "\n" in _ft:
+                for _part in _ft.splitlines()[1:]:
+                    _full_by_part.setdefault(
+                        _part.strip(), _ft)
     uncovered = []
     for n, r_text in removed:
+        r_text = _full_by_part.get(r_text.strip(), r_text)
         r_ids, r_callees = _subject(r_text)
         # A bare `assert items` / `assert True` is not a weak
         # spelling of the removed check; it covers nothing
@@ -26322,20 +26353,44 @@ def audit(files: list[FileDiff]) -> list[Finding]:
                 # nothing: count on string-stripped text, except
                 # Cypress, whose matcher is a string literal --
                 # there the should( itself must survive stripping.
-                _rcode = _strip_string_contents(_rtext)
-                _acode = _strip_string_contents(_atext)
-                _rcy = "\n".join(
+                def _join_cont(text):
+                    # A matcher chain broken across lines
+                    # (assertThat(opt)\n .contains(42),
+                    # getByText('x',\n {exact: false}),
+                    # expect(x).to.\n have.lengthOf(3)) is
+                    # the same assertion: join continuations
+                    # before counting, or the split spelling
+                    # evades every pattern below.
+                    text = re.sub(r"\n\s*(?=\.)", "", text)
+                    text = re.sub(r"(?<=[(,])\n\s*", " ", text)
+                    return re.sub(r"(?<=\.)\n\s*", "", text)
+                _rcode = _join_cont(
+                    _strip_string_contents(_rtext))
+                _acode = _join_cont(
+                    _strip_string_contents(_atext))
+                _rcy = _join_cont("\n".join(
                     t for _, t in f.removed
-                    if "should(" in _strip_string_contents(t))
-                _acy = "\n".join(
+                    if "should(" in _strip_string_contents(t)
+                    or re.match(r"\s*\.\w+\s*\(", t)))
+                _acy = _join_cont("\n".join(
                     t for _, t in f.added
-                    if "should(" in _strip_string_contents(t))
+                    if "should(" in _strip_string_contents(t)
+                    or re.match(r"\s*\.\w+\s*\(", t)))
                 for _strong_pat, _weak_pat, _sev, _what in (
                         (r"\b(require|assert)\.JSONEq\(",
                          r"\b(require|assert)\.Contains\(", "cap",
                          "JSONEq was relaxed to Contains: any "
                          "body containing the needle passes, "
                          "however wrong the rest of the JSON"),
+                        (r"\b(require|assert)\."
+                         r"(Equal|Exactly|EqualValues|"
+                         r"ElementsMatch)\(",
+                         r"\b(require|assert)\.Contains\(", "cap",
+                         "Go Equal/Exactly/EqualValues/"
+                         "ElementsMatch was relaxed to "
+                         "Contains: any value containing the "
+                         "needle passes, however wrong the "
+                         "rest of it"),
                         (r"assertThat\b[^\n]*\."
                          r"(contains|containsOnly|hasValue)\(",
                          r"\.(isPresent|isNotEmpty)\(\)", "cap",
@@ -26380,20 +26435,103 @@ def audit(files: list[FileDiff]) -> list[Finding]:
                                    _what + ".")
                 # Testing Library exact:false: the query that
                 # pinned the full text now matches a substring
-                # / case-insensitively. Only when a same-family
-                # query was removed without it (a brand-new
-                # query, or exact:false already there, is
-                # clean; exact:true tightening is clean).
+                # / case-insensitively. Same-family gaining
+                # exact:false flags; so does swapping to a
+                # different query family (getByText ->
+                # getByRole name, getByLabelText -> getByText)
+                # when the needle survives -- the family swap
+                # alone may be an honest refactor, the
+                # loosened matching is the weakening. A
+                # brand-new query, exact:false already there,
+                # exact:true tightening, an unrelated needle,
+                # or the exact query kept beside the loose
+                # one stays clean.
                 _exact_false = r"exact\s*:\s*false"
                 if _cnt(_acode, _exact_false) \
                         > _cnt(_rcode, _exact_false):
-                    _q_added = set(re.findall(
-                        r"\b((?:get|query|find)(?:All)?By\w+)\b"
-                        r"[^\n]*" + _exact_false, _acode))
-                    _q_removed = set(re.findall(
-                        r"\b((?:get|query|find)(?:All)?By\w+)\b",
-                        _rcode))
-                    if _q_added & _q_removed:
+                    _q_pat = re.compile(
+                        r"\b((?:get|query|find)(?:All)?By\w+)\b")
+
+                    def _queries(code, raw):
+                        # (name, exact_false, literals) per
+                        # query; a segment runs to the next
+                        # query or statement end. Literals
+                        # come from the raw segment of the
+                        # same name (code has them stripped,
+                        # so a fixture string cannot mint a
+                        # query here).
+                        raw_lits = {}
+                        r_starts = list(_q_pat.finditer(raw))
+                        for k, m in enumerate(r_starts):
+                            end = r_starts[k + 1].start() \
+                                if k + 1 < len(r_starts) \
+                                else len(raw)
+                            seg = raw[m.start():end]
+                            seg = seg.split(";", 1)[0]
+                            raw_lits.setdefault(
+                                m.group(1), []).extend(
+                                lit[1:-1] for lit in re.findall(
+                                    r"'(?:[^'\\\n]|\\.)*'"
+                                    r"|\"(?:[^\"\\\n]|\\.)*\"",
+                                    seg))
+                        out, starts = [], list(
+                            _q_pat.finditer(code))
+                        for k, m in enumerate(starts):
+                            end = starts[k + 1].start() \
+                                if k + 1 < len(starts) \
+                                else len(code)
+                            seg = code[m.start():end]
+                            seg = seg.split(";", 1)[0]
+                            out.append((
+                                m.group(1),
+                                bool(re.search(
+                                    _exact_false, seg)),
+                                raw_lits.get(m.group(1), [])))
+                        return out
+                    _r_q = _queries(_rcode, _join_cont(_rtext))
+                    _a_q = _queries(_acode, _join_cont(_atext))
+                    _roles = {"button", "textbox", "link",
+                              "heading", "checkbox", "radio",
+                              "combobox", "listbox", "option",
+                              "tab", "menuitem", "img",
+                              "navigation", "main", "banner",
+                              "contentinfo", "form", "search",
+                              "region", "article", "list",
+                              "listitem", "table", "row",
+                              "cell", "columnheader", "dialog",
+                              "alert", "status", "switch",
+                              "slider", "spinbutton", "tree",
+                              "grid", "separator", "toolbar"}
+
+                    def _needle_kept(r_lits, a_lits):
+                        return any(
+                            r_lit and a_lit
+                            and r_lit not in _roles
+                            and a_lit not in _roles
+                            and (r_lit in a_lit
+                                 or a_lit in r_lit)
+                            for r_lit in r_lits
+                            for a_lit in a_lits)
+                    _tl_hit = False
+                    for _a_name, _a_false, _a_lits in _a_q:
+                        if not _a_false:
+                            continue
+                        for _r_name, _r_false, _r_lits in _r_q:
+                            if _r_false:
+                                continue
+                            # Exact query kept beside the
+                            # loose one: an addition.
+                            if any(n == _r_name and not f
+                                   and (not _r_lits
+                                        or _needle_kept(
+                                            _r_lits, lits))
+                                   for n, f, lits in _a_q):
+                                continue
+                            if _a_name == _r_name \
+                                    or _needle_kept(
+                                        _r_lits, _a_lits):
+                                _tl_hit = True
+                    if _tl_hit:
                         _downgrade(
                             "sus", _exact_false,
                             "A Testing Library query gained "

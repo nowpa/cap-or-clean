@@ -2,6 +2,21 @@
 
 ## v0.4.0 — Unreleased
 
+- Assertion-downgrade round two (A-ASSERT-19/21~24
+  remainder): Go `Equal`/`Exactly`/`EqualValues`/
+  `ElementsMatch` relaxed to `Contains` is CAP
+  `assertion-weakened` (single finding; the strengthening
+  reverse no longer reads as an edited expectation); a
+  Testing Library query swapped to a different family
+  (`getByText` to `getByRole` name, `getByLabelText` to
+  `getByText`) while gaining `exact: false` on the same
+  needle is SUS, with an unrelated needle, the exact query
+  kept beside the loose one, and `exact: true` tightening
+  clean; and matcher chains broken across lines
+  (`assertThat(opt)` / `.contains(42)`, `cy.get(...)` /
+  `.should('have.text', ...)`, `getByText('x',` /
+  `{exact: false}`) weaken — and purely reformat — exactly
+  like the one-line spelling.
 - Assertion-downgrade remainder now flags
   (A-ASSERT-19/21~24): Go `JSONEq` relaxed to `Contains`,
   AssertJ `contains`/`containsOnly`/`hasValue` to

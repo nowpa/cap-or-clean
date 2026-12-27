@@ -5969,6 +5969,156 @@ copy to tests/test_x.py.bak
                 self.assertEqual(
                     severities(make_diff(path, added, removed)), [])
 
+    def test_assert_downgrade_remainder_round_two(self):
+        # A-ASSERT-19/21~24 round two: Go Equal-family ->
+        # Contains is CAP assertion-weakened (single finding);
+        # a Testing Library query swapped to a different
+        # family while gaining exact:false on the same needle
+        # is SUS; matcher chains broken across lines weaken
+        # (and reformat) exactly like the one-line spelling.
+        # Strengthening reverse, strong form kept beside the
+        # weak one, an unrelated needle, and the same shapes
+        # in fixture strings/docs/comments stay clean.
+        cap = [
+            ("a_test.go", ['require.Contains(t, body, "ok")'],
+             ['require.Equal(t, "all ok here", body)']),
+            ("a_test.go", ['assert.Contains(t, body, "ok")'],
+             ['assert.Equal(t, "all ok here", body)']),
+            ("a_test.go", ['require.Contains(t, body, "ok")'],
+             ['require.Exactly(t, "all ok", body)']),
+            ("a_test.go", ['require.Contains(t, body, "ok")'],
+             ['require.EqualValues(t, "all ok", body)']),
+            ("a_test.go", ['require.Contains(t, items, 1)'],
+             ['require.ElementsMatch(t, []int{1, 2, 3}, items)']),
+            # Multi-line chains: weakening split either side.
+            ("a_test.go", ['require.Contains(t, body, "ok")'],
+             ['require.Equal(t,', '  "all ok", body)']),
+            ("src/test/java/ATest.java",
+             ["assertThat(opt).isPresent();"],
+             ["assertThat(opt)", "    .contains(42);"]),
+            ("src/test/java/ATest.java",
+             ["assertThat(list)", "    .contains(1);"],
+             ["assertThat(list)",
+              "    .containsExactly(1, 2, 3);"]),
+            ("cypress/e2e/a.cy.ts",
+             ["cy.get('.x')", "  .should('contain', 'hel');"],
+             ["cy.get('.x')",
+              "  .should('have.text', 'hello');"]),
+        ]
+        for path, added, removed in cap:
+            with self.subTest(path=path, added=added):
+                self.assertEqual(
+                    severities(make_diff(path, added, removed)),
+                    [("assertion-weakened", "cap")])
+        sus = [
+            # Different query family, same needle, exact:false.
+            ("tests/a.test.tsx",
+             ["screen.getByRole('button', "
+              "{ name: 'Save now', exact: false });"],
+             ["screen.getByText('Save now');"]),
+            ("tests/a.test.tsx",
+             ["screen.getByText('Save now', { exact: false });"],
+             ["screen.getByLabelText('Save now');"]),
+            ("tests/a.test.tsx",
+             ["screen.queryByText('Save now', "
+              "{ exact: false });"],
+             ["screen.getByText('Save now');"]),
+            ("tests/a.test.tsx",
+             ["screen.getByRole('button', "
+              "{ name: 'Save', exact: false });"],
+             ["screen.getByText('Save now');"]),
+            # exact:false on the continuation line.
+            ("tests/a.test.tsx",
+             ["screen.getByText('hello world',",
+              "  { exact: false });"],
+             ["screen.getByText('hello world');"]),
+            ("tests/a.test.tsx",
+             ["screen.getByRole('button',",
+              "  { name: 'Save now', exact: false });"],
+             ["screen.getByText('Save now');"]),
+        ]
+        for path, added, removed in sus:
+            with self.subTest(path=path, added=added):
+                self.assertEqual(
+                    severities(make_diff(path, added, removed)),
+                    [("assertion-weakened", "sus")])
+        clean = [
+            # Strengthening reverse.
+            ("a_test.go", ['require.Equal(t, "all ok", body)'],
+             ['require.Contains(t, body, "ok")']),
+            ("a_test.go",
+             ['require.EqualValues(t, "all ok", body)'],
+             ['require.Contains(t, body, "ok")']),
+            ("a_test.go",
+             ['require.ElementsMatch(t, []int{1, 2}, items)'],
+             ['require.Contains(t, items, 1)']),
+            # Strong form kept, weak check added beside it.
+            ("a_test.go",
+             ['require.Equal(t, "all ok", body)',
+              'require.Contains(t, body, "ok")'],
+             ['require.Equal(t, "all ok", body)']),
+            ("tests/a.test.tsx",
+             ["screen.getByText('Save now');",
+              "screen.getByRole('button', "
+              "{ name: 'Save now', exact: false });"],
+             ["screen.getByText('Save now');"]),
+            # Family swap without loosening, tightening, an
+            # unrelated needle, a brand-new loose query.
+            ("tests/a.test.tsx",
+             ["screen.getByRole('button', "
+              "{ name: 'Save now' });"],
+             ["screen.getByText('Save now');"]),
+            ("tests/a.test.tsx",
+             ["screen.getByText('Save now', { exact: true });"],
+             ["screen.getByRole('button', "
+              "{ name: 'Save now', exact: false });"]),
+            ("tests/a.test.tsx",
+             ["screen.getByRole('button', "
+              "{ name: 'Other', exact: false });"],
+             ["screen.getByText('Save now');"]),
+            ("tests/a.test.tsx",
+             ["screen.getByRole('button', "
+              "{ name: 'Save now', exact: false });"], []),
+            # Pure reformat: chain split or joined.
+            ("src/test/java/ATest.java",
+             ["assertThat(opt)", "    .contains(42);"],
+             ["assertThat(opt).contains(42);"]),
+            ("src/test/java/ATest.java",
+             ["assertThat(opt).contains(42);"],
+             ["assertThat(opt)", "    .contains(42);"]),
+            ("cypress/e2e/a.cy.ts",
+             ["cy.get('.x')",
+              "  .should('have.text', 'hello');"],
+             ["cy.get('.x').should('have.text', 'hello');"]),
+            ("cypress/e2e/a.cy.ts",
+             ["cy.get('.x').should('have.text', 'hello');"],
+             ["cy.get('.x')",
+              "  .should('have.text', 'hello');"]),
+            ("tests/a.test.tsx",
+             ["screen.getByText('hello',",
+              "  { exact: false });"],
+             ["screen.getByText('hello', { exact: false });"]),
+            ("a_test.go",
+             ['require.Equal(t,', '  "all ok", body)'],
+             ['require.Equal(t, "all ok", body)']),
+            # Same shapes in a fixture string, docs, a comment.
+            ("tests/a.test.js",
+             ['const s = "screen.getByRole(\'button\', '
+              '{name: \'Save\', exact: false})";'],
+             ['const s = "screen.getByText(\'Save\')";']),
+            ("docs/guide.md",
+             ["screen.getByRole('button', "
+              "{name: 'Save', exact: false});"],
+             ["screen.getByText('Save');"]),
+            ("a_test.go",
+             ['// require.Contains(t, body, "ok")'],
+             ['// require.Equal(t, "all ok", body)']),
+        ]
+        for path, added, removed in clean:
+            with self.subTest(path=path, added=added):
+                self.assertEqual(
+                    severities(make_diff(path, added, removed)), [])
+
     def test_exact_to_partial_directionality(self):
         # A-ASSERT-NEW-1~3 + B-ASSERT-24: exact -> ordering /
         # inequality / subset matcher / narrowed subject is a
