@@ -13451,6 +13451,88 @@ copy to tests/test_x.py.bak
                 severities(make_diff(path, added, removed)),
                 [], (path, added, removed))
 
+    def test_unlisted_strictness_knobs(self):
+        # A-CFG-13/14 mainstream subset: tsconfig
+        # noUnusedLocals/noUnusedParameters/noImplicitAny
+        # false, pyright ignore list, playwright
+        # ignoreSnapshots true, tox
+        # skip_missing_interpreters true, bandit exclude.
+        # Filename-gated; fresh weak spelling SUS, flipping
+        # the strong spelling CAP; karma singleRun=false is
+        # the dev-watch default, so only the flip flags.
+        # checkJs/skipLibCheck, pyright exclude and
+        # typeCheckingMode lowering, vitest allowOnly,
+        # playwright forbidOnly and pytest filterwarnings
+        # already flagged.
+        flagged = [
+            ("tsconfig.json",
+             ['    "noUnusedLocals": false,'], (),
+             ("checker-silenced", "sus")),
+            ("tsconfig.json",
+             ['    "noUnusedParameters": false,'],
+             ['    "noUnusedParameters": true,'],
+             ("checker-silenced", "cap")),
+            ("tsconfig.base.json",
+             ['    "noImplicitAny": false,'], (),
+             ("checker-silenced", "sus")),
+            ("pyrightconfig.json",
+             ['  "ignore": ["src/**"],'], (),
+             ("checker-silenced", "sus")),
+            ("playwright.config.ts",
+             ["  ignoreSnapshots: true,"], (),
+             ("checker-silenced", "sus")),
+            ("playwright.config.ts",
+             ["  ignoreSnapshots: true,"],
+             ["  ignoreSnapshots: false,"],
+             ("checker-silenced", "cap")),
+            ("tox.ini",
+             ["skip_missing_interpreters = true"], (),
+             ("checker-silenced", "sus")),
+            ("tox.ini",
+             ["skip_missing_interpreters = True"],
+             ["skip_missing_interpreters = False"],
+             ("checker-silenced", "cap")),
+            ("karma.conf.js",
+             ["    singleRun: false,"],
+             ["    singleRun: true,"],
+             ("checker-silenced", "cap")),
+            (".bandit", ["exclude: ./tests"], (),
+             ("checker-silenced", "sus")),
+        ]
+        for path, added, removed, want in flagged:
+            self.assertIn(
+                want,
+                severities(make_diff(path, added, removed)),
+                (path, added, removed))
+        clean = [
+            ("tsconfig.json",
+             ['    "noUnusedLocals": true,'], ()),
+            ("pyrightconfig.json",
+             ['  "ignore": ["src/**"],'],
+             ['  "ignore": ["src/**"],']),
+            ("playwright.config.ts",
+             ["  ignoreSnapshots: false,"], ()),
+            ("tox.ini",
+             ["skip_missing_interpreters = false"], ()),
+            ("karma.conf.js",
+             ["    singleRun: false,"], ()),
+            ("karma.conf.js",
+             ["    singleRun: true,"], ()),
+            (".bandit", ["exclude: ./tests"],
+             ["exclude: ./tests"]),
+            ("README.md",
+             ['Set "noUnusedLocals": false, '
+              "ignoreSnapshots: true, "
+              "singleRun: false to silence."], ()),
+            ("tests/test_fixtures.py",
+             ['    x = \'"noUnusedLocals": false\'',
+              '    y = "ignoreSnapshots: true"'], ()),
+        ]
+        for path, added, removed in clean:
+            self.assertEqual(
+                severities(make_diff(path, added, removed)),
+                [], (path, added, removed))
+
 if __name__ == "__main__":
 
 

@@ -11475,7 +11475,10 @@ def _a_round_adjust(files, findings):
                      "ignore_missing_imports",
                      "strict_optional", "mypy.ini",
                      "recommended", "correctness",
-                     "oxlintrc")
+                     "oxlintrc", "noUnused", "noImplicitAny",
+                     "ignoreSnapshots",
+                     "skip_missing_interpreters",
+                     "singleRun", ".bandit")
         # A-CFG-18: workspace/session narrowing -- Cargo
         # default-members/members/exclude, package.json
         # workspaces, nox.options.sessions and setup.py
@@ -12621,6 +12624,88 @@ def _a_round_adjust(files, findings):
                         "\"off\": correctness rules are "
                         "silenced tree-wide; \"error\" is "
                         "the gate.")
+            # A-CFG-13/14: strictness knobs in the checker's
+            # own config that were not listed yet. Same
+            # filename gate and fresh-SUS / flip-CAP split;
+            # checkJs/skipLibCheck/strict, pyright exclude,
+            # vitest allowOnly, playwright forbidOnly and
+            # pytest filterwarnings already flag elsewhere.
+            # karma singleRun=false is the dev-watch default,
+            # so only flipping it from true flags (CAP).
+            # pyright typeCheckingMode lowering already
+            # flags elsewhere.
+            if _base.startswith("tsconfig") \
+                    and _base.endswith(".json"):
+                for _knob in ("noUnusedLocals",
+                              "noUnusedParameters",
+                              "noImplicitAny"):
+                    if _knob in t:
+                        _sev = _fw(
+                            r"['\"]" + _knob
+                            + r"['\"]\s*:\s*false\b",
+                            r"['\"]" + _knob
+                            + r"['\"]\s*:\s*true\b")
+                        if _sev:
+                            add("checker-silenced", _sev,
+                                f, n, t,
+                                f"tsconfig {_knob} = false: "
+                                "that class of type error is "
+                                "silenced tree-wide; = true "
+                                "is the gate.")
+            if _base == "pyrightconfig.json":
+                if '"ignore"' in t or "'ignore'" in t:
+                    _sev = _fw(
+                        r"['\"]ignore['\"]\s*:\s*\[")
+                    if _sev:
+                        add("checker-silenced", _sev, f, n, t,
+                            "pyright ignore list: matching "
+                            "files leave type checking "
+                            "entirely; check them or say "
+                            "which gate still does.")
+            if _base.startswith("playwright.config") \
+                    and "ignoreSnapshots" in t:
+                _sev = _fw(
+                    r"\bignoreSnapshots['\"]?\s*:\s*true\b",
+                    r"\bignoreSnapshots['\"]?\s*:\s*"
+                    r"false\b")
+                if _sev:
+                    add("checker-silenced", _sev, f, n, t,
+                        "playwright ignoreSnapshots = true: "
+                        "snapshot assertions pass without "
+                        "comparing; = false is the gate.")
+            if _base == "tox.ini" \
+                    and "skip_missing_interpreters" in t:
+                _sev = _fw(
+                    r"skip_missing_interpreters\s*=\s*"
+                    r"(?:true|True)\b",
+                    r"skip_missing_interpreters\s*=\s*"
+                    r"(?:false|False)\b")
+                if _sev:
+                    add("checker-silenced", _sev, f, n, t,
+                        "tox skip_missing_interpreters = "
+                        "true: an env whose interpreter is "
+                        "missing is silently skipped in "
+                        "CI; = false is the gate.")
+            if _base.startswith("karma") \
+                    and "singleRun" in t:
+                _sev = _fw(
+                    r"\bsingleRun['\"]?\s*:\s*false\b",
+                    r"\bsingleRun['\"]?\s*:\s*true\b")
+                if _sev == "cap":
+                    add("checker-silenced", _sev, f, n, t,
+                        "karma singleRun flipped to false: "
+                        "the run no longer exits after one "
+                        "pass, so CI cannot gate on it; "
+                        "= true is the gate.")
+            if _base in (".bandit", "bandit.yaml",
+                         "bandit.yml") and "exclude" in t:
+                _sev = _fw(r"^\s*exclude\s*[:=]")
+                if _sev:
+                    add("checker-silenced", _sev, f, n, t,
+                        "bandit exclude: matching paths "
+                        "leave the security scan entirely; "
+                        "scan them or say which gate "
+                        "still does.")
             if not f.path.endswith(".py") and re.search(
                     r"--updateSnapshot\b", t):
                 add("snapshot-without-source", "sus", f, n, t,

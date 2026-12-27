@@ -2,6 +2,20 @@
 
 ## v0.4.0 — Unreleased
 
+- Unlisted strictness knobs now flag (A-CFG-13/14):
+  tsconfig `noUnusedLocals`/`noUnusedParameters`/
+  `noImplicitAny = false`, a pyrightconfig `ignore` list,
+  playwright `ignoreSnapshots: true`, tox
+  `skip_missing_interpreters = true`, and a bandit
+  `exclude`. Filename-gated; a fresh weak spelling is
+  SUS, flipping the strong spelling is CAP; karma
+  `singleRun: false` is the dev-watch default, so only
+  flipping it from `true` flags (CAP). The strong forms
+  and quoted fixtures/docs stay clean. checkJs/
+  skipLibCheck, pyright `exclude` and `typeCheckingMode`
+  lowering, vitest `allowOnly`, playwright `forbidOnly`,
+  and pytest `filterwarnings` already flagged.
+
 - Diagnostic-level downgrade now flags (A-CFG-20):
   pyrightconfig `report* = "none"`, mypy
   `ignore_missing_imports = true` / `strict_optional =
