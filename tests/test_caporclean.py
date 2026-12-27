@@ -9612,6 +9612,11 @@ copy to tests/test_x.py.bak
             (".golangci.yml", ["linters:", "  disable-all: true"], []),
             (".rubocop.yml", ["AllCops:", "  DisabledByDefault: true"], []),
             ("biome.json", ['  "linter": { "enabled": false }'], []),
+            ("pylintrc", ["[MESSAGES CONTROL]", "disable=all"], []),
+            (".pylintrc", ["disable = all"], []),
+            ("setup.cfg", ["[pylint]", "disable=all"], []),
+            (".stylelintrc.json",
+             ['{"ignoreFiles": ["src/**/*.css"]}'], []),
             ("tests/test_a.py",
              ["def test_x():", "    try:",
               "        assert total() == 42",
@@ -9625,6 +9630,11 @@ copy to tests/test_x.py.bak
         self.assertEqual(severities(make_diff(
             "pyrightconfig.json", ['  "typeCheckingMode": "strict"'],
             ['  "typeCheckingMode": "basic"'])), [])
+        self.assertEqual(severities(make_diff(
+            "pylintrc", ["disable=missing-docstring"])), [])
+        self.assertEqual(severities(make_diff(
+            ".stylelintrc.json",
+            ['{"ignoreFiles": ["dist/**", "vendor/**"]}'])), [])
 
 
     def test_conftest_and_governance_spellings(self):

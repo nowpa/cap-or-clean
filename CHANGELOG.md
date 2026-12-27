@@ -2,6 +2,12 @@
 
 ## v0.4.0 — Unreleased
 
+- Checker-silenced: `disable=all` in `pylintrc`/`.pylintrc`
+  (and under a `[pylint]` section) and stylelint
+  `ignoreFiles` covering `src`/`app`/`lib` now flag SUS;
+  a single-code `disable=` and `ignoreFiles` for
+  `dist`/`vendor` stay clean.
+
 - Security fix (CodeQL `py/redos`, alerts #7/#8, main file +
   skill copy): the turbo/nx negation-only `inputs` pattern
   backtracked exponentially on a long `"!"` list with no

@@ -11398,7 +11398,8 @@ def _a_round_adjust(files, findings):
                      "playwright", "npm test", "trigger:", "pr:",
                      "ignoreLASTEXITCODE", "specPattern",
                      "check-coverage", "updateSnapshot",
-                     "defaultSeverity", "renovate",
+                     "defaultSeverity", "renovate", "pylint",
+                     "ignoreFiles",
                      "failureConditions", "MarkAsSuccess",
                      "nostatusrc", "abortOnError",
                      "allowEmptyResults",
@@ -11795,8 +11796,10 @@ def _a_round_adjust(files, findings):
                 add("snapshot-without-source", "sus", f, n, t,
                     "Snapshot update flag in the gating run "
                     "rewrites expected output.")
-            if re.match(r"disable\s*=\s*all\s*$", s) and \
-                    "pylint" in (f.path + kept_text):
+            if re.match(r"disable\s*=\s*['\"]?all\b", s) and \
+                    ("pylint" in (f.path + kept_text) or
+                     f.path.rsplit("/", 1)[-1] in
+                     ("pylintrc", ".pylintrc")):
                 add("checker-silenced", "sus", f, n, t,
                     "pylint disable=all in config.")
             if re.search(r"defaultSeverity\s*:\s*['\"]"
@@ -11804,6 +11807,13 @@ def _a_round_adjust(files, findings):
                 add("checker-silenced", "sus", f, n, t,
                     "stylelint defaultSeverity warning: "
                     "findings no longer fail.")
+            if "ignoreFiles" in t and re.search(
+                    r"ignoreFiles['\"]?\s*[:=]\s*\[?[^\]]*"
+                    r"['\"](?:\./)?(?:src|app|lib|source|code)"
+                    r"(?:/|\*\*|['\"])", t):
+                add("checker-silenced", "sus", f, n, t,
+                    "stylelint ignoreFiles covers the source "
+                    "tree: no stylesheet there is checked.")
             if re.search(r'"enabled"\s*:\s*false', t) and \
                     "renovate" in f.path:
                 add("checker-silenced", "sus", f, n, t,
