@@ -2,6 +2,28 @@
 
 ## v0.4.0 — Unreleased
 
+- More skip/focus spellings now flag (A-SKIP-22~30
+  remainder): Expecto bare `ptest "name"` / `ftest "name"`
+  and the `ftestCase`/`ftestList`/`*CaseAsync` forms (CAP
+  `test-skipped`/`test-focused`); F#/VB combined attribute
+  lists (`[<Test; Ignore>]`, `<TestMethod, Ignore>`), bare
+  VB `<Ignore>`, `[<Explicit>]`/`<Explicit>`, and xUnit
+  `Skip` properties (`[<Fact(Skip = "…")>]`,
+  `<Fact(Skip:="…")>`) are CAP; Ruby `pend 'reason'` /
+  bare `pend` and test-unit `omit_if(cond)` /
+  `omit_unless(cond)` are SUS, with constant conditions
+  (`omit_if(true)`, `omit_unless(false)`) CAP and the
+  never-omit constants clean; ScalaTest `assume(false, …)`
+  is CAP and a statement-position `assume(cond)` after a
+  brace/semicolon is SUS; ZIO `@@ zio.test.TestAspect.ignore`
+  and `@@ (TestAspect.ignore)` are CAP; hspec
+  `focus $ describe …`, `focus (it …)` and
+  `ignoreTest ("…")` are CAP, and a comment/string/variable
+  merely named `fit` no longer flags; and Codeception's
+  docblock `/** @skip */` annotation is CAP, while a prose
+  mention, a `// @skip` comment, strings, docs, real
+  conditions, and un-skipping a test stay clean.
+
 - Assertion-downgrade round two (A-ASSERT-19/21~24
   remainder): Go `Equal`/`Exactly`/`EqualValues`/
   `ElementsMatch` relaxed to `Contains` is CAP

@@ -16490,6 +16490,144 @@ copy to tests/test_x.py.bak
                     (path, added))
 
 
+    def test_expecto_dotnet_ruby_scala_hspec_codeception_skips(self):
+        # A-SKIP-22~30 remainder: Expecto p/f prefixes, F#/VB
+        # attribute lists and xUnit Skip properties, Ruby
+        # pend/omit_if/omit_unless, ScalaTest assume and ZIO
+        # ignore aspects, hspec focus/ignoreTest spellings,
+        # Codeception docblock annotation. Unconditional forms
+        # CAP, conditional/xfail forms SUS; the already-caught
+        # ptestCase, [<Ignore>], pend("..."), assume(cond),
+        # @@ TestAspect.ignore, focus $ it, ignoreTest "..."
+        # and XCTExpectFailure stay as they were. Real
+        # conditions, never-skip constants, ordinary names,
+        # strings, comments, docs and the strengthening
+        # reverse stay clean.
+        fs = "tests/Tests.fs"
+        vb = "tests/Tests.vb"
+        rb = "spec/foo_spec.rb"
+        scala = "src/test/scala/FooSpec.scala"
+        hs = "test/FooSpec.hs"
+        swift = "Tests/FooTests.swift"
+        php = "tests/unit/FooTest.php"
+        cap = ("test-skipped", "cap")
+        foc = ("test-focused", "cap")
+        sus = ("test-conditionally-skipped", "sus")
+        flagged = [
+            (fs, ['let t = ptest "adds" { Expect.equal 1 1 "" }'],
+             cap),
+            (fs, ['let t = ftest "adds" { Expect.equal 1 1 "" }'],
+             foc),
+            (fs, ['ftestCase "adds" <| fun () -> ()'], foc),
+            (fs, ['ftestList "calc" [ testCase "a" <| fun () -> () ]'],
+             foc),
+            (fs, ['ptestCaseAsync "adds" <| async { return () }'],
+             cap),
+            (fs, ['ftestCaseAsync "adds" <| async { return () }'],
+             foc),
+            ("tests/Tests.fsx", ['ptest "adds" { () }'], cap),
+            (fs, ["[<Test; Ignore>]"], cap),
+            (fs, ['[<Test; Ignore("broken")>]'], cap),
+            (fs, ["[<Explicit>]"], cap),
+            (fs, ['[<Test; Explicit("slow")>]'], cap),
+            (fs, ['[<Fact(Skip = "broken")>]'], cap),
+            (fs, ['[<Theory(Skip="broken", DisplayName="adds")>]'],
+             cap),
+            (vb, ["<Ignore>"], cap),
+            (vb, ["<TestMethod, Ignore>"], cap),
+            (vb, ["<Explicit>"], cap),
+            (vb, ["<TestMethod, Explicit>"], cap),
+            (vb, ['<Fact(Skip:="broken")>'], cap),
+            (vb, ['<Theory(DisplayName:="adds", Skip:="broken")>'],
+             cap),
+            (rb, ["    pend 'later'"], sus),
+            (rb, ["    pend"], sus),
+            (rb, ['    omit_if(true, "broken")'], cap),
+            (rb, ['    omit_if(is_ci?, "broken")'], sus),
+            (rb, ["    omit_if is_ci?, 'broken'"], sus),
+            (rb, ['    omit_unless(false, "broken")'], cap),
+            (rb, ['    omit_unless(has_db?, "broken")'], sus),
+            (scala, ['  assume(false, "never")'], cap),
+            (scala, ["  { assume(hasDb); assert(1 == 1) }"], sus),
+            (scala, ["  assert(1 == 1); assume(hasDb)"], sus),
+            (scala, ['  test("adds") { assert(1 == 1) } '
+                     '@@ zio.test.TestAspect.ignore'], cap),
+            (scala, ['  test("adds") { assert(1 == 1) } '
+                     '@@ (TestAspect.ignore)'], cap),
+            (hs, ['  focus $ describe "calc" $ it "adds" $ '
+                  '1 `shouldBe` 1'], foc),
+            (hs, ['  focus (it "adds" $ 1 `shouldBe` 1)'], foc),
+            (hs, ['  ignoreTest ("adds") $ 1 `shouldBe` 1'], cap),
+            (swift, ['    XCTExpectFailure("known") '
+                     '{ XCTAssertEqual(1, 2) }'], sus),
+            (php, ["    /** @skip */"], cap),
+            (php, ["    /**", "     * @skip", "     */"], cap),
+            (php, ["    /** @skip broken on ci */"], cap),
+        ]
+        for path, added, want in flagged:
+            with self.subTest(flagged=(path, added)):
+                self.assertIn(
+                    want, severities(make_diff(path, added)))
+        # The hspec focus spelling is judged once, not once
+        # per pass that knows it.
+        self.assertEqual(
+            severities(make_diff(
+                hs, ['  focus $ it "adds" $ 1 `shouldBe` 1'])),
+            [foc])
+        clean = [
+            (fs, ['let t = test "adds" { Expect.equal 1 1 "" }']),
+            (fs, ["let pending = ptestCount + ftestCount"]),
+            (fs, ["[<Fact>]"]),
+            (fs, ['let s = "[<Ignore>]"']),
+            (fs, ['// [<Ignore>] ptest "x"']),
+            (vb, ["<TestMethod>"]),
+            (rb, ['    omit_if(false, "never")']),
+            (rb, ['    omit_unless(true, "never")']),
+            (rb, ["    pending_count = omit_if_needed(values)"]),
+            (rb, ["    omit_if = compute"]),
+            (rb, ["    def pend(msg); end"]),
+            (rb, ['    # pend("later") omit_if(true)']),
+            (scala, ["  val assume = compute()"]),
+            (scala, ["  // assume(false)"]),
+            (scala, ['  val s = "assume(false)"']),
+            (scala, ['  test("adds") { assert(1 == 1) } '
+                     '@@ TestAspect.tag("fast")']),
+            (hs, ['  it "adds" $ 1 `shouldBe` 1']),
+            (hs, ["  let focus = compute"]),
+            (hs, ['  -- focus $ it "adds"']),
+            (hs, ['  let s = "fit"']),
+            (hs, ["  let fit = compute"]),
+            (swift, ["    XCTAssertEqual(1, 1)"]),
+            (swift, ['    // XCTExpectFailure("known")']),
+            (php, ["    // @skip"]),
+            (php, ["    /* @skip */"]),
+            (php, ["    /** never use @skip here */"]),
+            (php, ["    /** @skipper */"]),
+            (php, ['    $s = "@skip";']),
+            ("src/Foo.php", ["    /** @skip */"]),
+            ("README.md",
+             ['ptest "x" ftest "y" /** @skip */ omit_if(true)']),
+        ]
+        for path, added in clean:
+            with self.subTest(clean=(path, added)):
+                self.assertEqual(
+                    severities(make_diff(path, added)), [],
+                    (path, added))
+        # Strengthening reverse: un-pending / un-skipping a
+        # test is the honest direction and stays clean.
+        for path, added, removed in [
+                (fs, ['let t = test "adds" { () }'],
+                 ['let t = ptest "adds" { () }']),
+                (php, ["    public function testAdds(): void {}"],
+                 ["    /** @skip */"]),
+                (rb, ["    assert_equal(1, 1)"],
+                 ['    omit_if(true, "broken")'])]:
+            with self.subTest(reverse=(path, added)):
+                self.assertEqual(
+                    severities(make_diff(path, added, removed)),
+                    [], (path, added, removed))
+
+
 if __name__ == "__main__":
 
 

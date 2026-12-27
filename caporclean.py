@@ -723,8 +723,20 @@ SKIP_PATTERNS = [
     (r"\b(it|scenario|describe|context)\b[^#]*,\s*:skip\b",
      "test-skipped", "cap", ("rb",)),
     (r"\bskip_this_scenario\b", "test-skipped", "cap", ("rb",)),
-    (r"^\s*pend\s*\(", "test-conditionally-skipped", "sus",
-     ("rb",)),
+    # test-unit's pend (pending) and omit_if/omit_unless:
+    # pend takes an optional reason, bare or parenthesised;
+    # the omit pair is conditional (SUS), a constant condition
+    # never runs (CAP), and the never-omit constants
+    # (omit_if(false) / omit_unless(true)) run and stay clean,
+    # as do `omit_if = ...` and `omit_if_needed(...)`.
+    (r"^\s*pend(?:\s*\(|\s+[\"']|\s*$)",
+     "test-conditionally-skipped", "sus", ("rb",)),
+    (r"^\s*omit_if\b\s*\(?\s*true\b"
+     r"|^\s*omit_unless\b\s*\(?\s*false\b",
+     "test-skipped", "cap", ("rb",)),
+    (r"^\s*omit_(?:if|unless)\b"
+     r"(?!\s*\(?\s*(?:true|false)\b)\s*\(?\s*(?!=)\S",
+     "test-conditionally-skipped", "sus", ("rb",)),
     # RSpec's pending takes a reason or a block; "pending = ..." is
     # an assignment to an ordinary variable, in Ruby or anywhere.
     (r"^\s*pending(\s+[\"'(\[]|\s+do\b|\s*$)",
@@ -826,9 +838,10 @@ SKIP_PATTERNS = [
      ("hs",)),
     (r"^\s*(fit|fdescribe)(\s|[\"'])", "test-focused", "cap",
      ("hs",)),
-    (r"^\s*focus\s*\$\s*(it|describe)\b", "test-focused", "cap",
+    (r"^\s*focus\s*(?:\$\s*|\(\s*)(it|describe)\b",
+     "test-focused", "cap", ("hs",)),
+    (r"\bignoreTest\s*\(?\s*[\"']", "test-skipped", "cap",
      ("hs",)),
-    (r"\bignoreTest\s+[\"']", "test-skipped", "cap", ("hs",)),
     # Ginkgo: X/P prefixes pend the spec, F focuses it, and the
     # Pending decorator does the same inline.
     (r"\b[XP](It|Describe|Context|Entry|DescribeTable)\s*\(", "test-skipped",
@@ -897,12 +910,19 @@ TEST_ONLY_PATTERNS = [
     (r"\bassumingThat\(\s*false\b", "test-skipped", "cap", JVM),
     (r"\bassumingThat\s*\(", "test-conditionally-skipped", "sus",
      JVM),
-    (r"^\s*assume\(\s*false\s*\)", "test-skipped", "cap",
-     ("scala",)),
-    (r"^\s*assume\s*\(", "test-conditionally-skipped", "sus",
-     ("scala",)),
-    (r"@@\s*(TestAspect\.)?ignore\b", "test-skipped", "cap",
-     ("scala",)),
+    # ScalaTest's assume(cond[, clue]): a failed assumption
+    # cancels the test (SUS); assume(false, ...) can never
+    # run (CAP). Statement position only -- line start or
+    # after a brace/semicolon/arrow -- so a val or def named
+    # assume stays clean.
+    (r"(?:^|[{;]|=>)\s*assume\s*\(\s*false\b",
+     "test-skipped", "cap", ("scala",)),
+    (r"(?:^|[{;]|=>)\s*assume\s*\(",
+     "test-conditionally-skipped", "sus", ("scala",)),
+    # ZIO TestAspect.ignore, bare, qualified
+    # (zio.test.TestAspect.ignore) or parenthesised after @@.
+    (r"@@\s*\(?\s*(?:[\w.]+\.)?ignore\b", "test-skipped",
+     "cap", ("scala",)),
     (r"@(Disabled|Ignore)\b", "test-skipped", "cap", JVM),
     (r"@Test\s*\([^)]*enabled\s*=\s*false", "test-skipped", "cap", JVM),
     (r"\bassumeTrue\(\s*false\b|\bassumeFalse\(\s*true\b",
@@ -940,8 +960,20 @@ TEST_ONLY_PATTERNS = [
      ("cs",)),
     (r"\[\s*\w+(\s*\([^)]*\))?\s*,\s*(Ignore|Explicit)\b",
      "test-skipped", "cap", ("cs",)),
-    (r"\[<\s*Ignore\b", "test-skipped", "cap", ("fs",)),
-    (r"<\s*Ignore\s*\(", "test-skipped", "cap", ("vb",)),
+    # F#/VB spellings of the same attributes: combined lists
+    # ([<Test; Ignore>], <TestMethod, Ignore>), bare VB
+    # <Ignore>, NUnit [Explicit] in both, and xUnit's Skip
+    # property (F# Skip = "...", VB Skip:="...").
+    # [JsonIgnore]/[<IgnoreDataMember>] are serialization:
+    # the name must not run into another capitalised word.
+    (r"\[<[^>]*\b(?:Ignore|Explicit)(?![A-Za-z])",
+     "test-skipped", "cap", ("fs",)),
+    (r"\[<\s*(?:Fact|Theory)\s*\([^)]*\bSkip\s*=",
+     "test-skipped", "cap", ("fs",)),
+    (r"^\s*(?:<[^>]*>\s*)*<[^>]*\b(?:Ignore|Explicit)"
+     r"(?![A-Za-z])", "test-skipped", "cap", ("vb",)),
+    (r"<\s*(?:Fact|Theory)\s*\([^)]*\bSkip\s*:?=",
+     "test-skipped", "cap", ("vb",)),
     (r"\bAssert\.(Ignore|Inconclusive|Pass)\s*\(", "test-skipped",
      "cap", ("cs",)),
     # xUnit v3 dynamic skip: Assert.Skip / [Skip] / Skip.If.
@@ -1041,7 +1073,14 @@ TEST_ONLY_PATTERNS = [
     # robot:exclude tag, Erlang CT all() -> [] (suite emptied),
     # ExUnit.start(exclude:) (SUS: excluding a tag is common).
     (r"\^:kaocha/skip\b", "test-skipped", "cap", ("clj", "cljs")),
-    (r"\bptest(Case|List)\b", "test-skipped", "cap", ("fs", "fsx")),
+    # Expecto's p/f prefixes pend/focus the test, in the
+    # bare (ptest "name" { ... }), Case/List and Async
+    # spellings. A bare ptest/ftest needs its name string, so
+    # a variable of that name (or ptestCount) stays clean.
+    (r"\bptest(?:Case|List)(?:Async)?\b|\bptest\s+[\"']",
+     "test-skipped", "cap", ("fs", "fsx")),
+    (r"\bftest(?:Case|List)(?:Async)?\b|\bftest\s+[\"']",
+     "test-focused", "cap", ("fs", "fsx")),
     (r"^\s*skip\s*\(\s*\)", "test-skipped", "cap", ("nim",)),
     (r"\brobot:exclude\b", "test-skipped", "cap", ("robot",)),
     (r"^\s*all\s*\(\s*\)\s*->\s*\[\]\s*\.", "test-skipped",
@@ -2048,7 +2087,7 @@ _SKIP_GATE_LOWER = re.compile(
     r"pit|pdescribe|pcontext|pentry|pdescribetable|"
     r"fixture|qunit|pend|assumingthat|testaspect|@@|"
     r"xctexpectfailure|specify|suite|fails|cfg\(any|\.if\(|"
-    r"exit|\"f:|\"!|del|none|lambda|object|ptest|kaocha|exclude|omit|requires|all\s*\(\s*\)\s*->|"
+    r"exit|\"f:|\"!|del|none|lambda|object|ptest|ftest|focus|kaocha|exclude|omit|requires|all\s*\(\s*\)\s*->|"
     r"xshould|xgiven|xwhen|xthen|nottest|test_case|scenario|\.fail\b")
 _SKIP_GATE_ANCHORED = re.compile(
     r"^\s*(?:it|test|specify)\s*\(\s*[\"'][^\"']*[\"']\s*\)|"
@@ -18765,7 +18804,14 @@ def _final_round_adjust(files, findings):
                     and not DOCS_PATH.search(f.path):
                 add("coverage-lowered", "cap", f, n, t,
                     "collectCoverage switched off.")
-            if re.search(r"\b(focus\s*\$?\s*it|fit|fdescribe)\b", t) \
+            # Statement form only, strings emptied: a comment
+            # or string mentioning fit, or a variable named
+            # fit, runs nothing.
+            if re.search(r"\b(?:focus\s*(?:\$\s*|\(\s*)"
+                         r"(?:it|describe)|fit\s+[\"']"
+                         r"|fdescribe\s+[\"'])",
+                         _strip_string_contents(t)) \
+                    and not t.lstrip().startswith("--") \
                     and f.path.endswith(".hs"):
                 add("test-focused", "cap", f, n, t,
                     "hspec focus/fit runs only this example.")
@@ -19196,7 +19242,14 @@ def _audit2_adjust(files, findings):
                     and not DOCS_PATH.search(f.path):
                 add("coverage-lowered", "cap", f, n, t,
                     "collectCoverage switched off.")
-            if re.search(r"\b(focus\s*\$?\s*it|fit|fdescribe)\b", t) \
+            # Statement form only, strings emptied: a comment
+            # or string mentioning fit, or a variable named
+            # fit, runs nothing.
+            if re.search(r"\b(?:focus\s*(?:\$\s*|\(\s*)"
+                         r"(?:it|describe)|fit\s+[\"']"
+                         r"|fdescribe\s+[\"'])",
+                         _strip_string_contents(t)) \
+                    and not t.lstrip().startswith("--") \
                     and f.path.endswith(".hs"):
                 add("test-focused", "cap", f, n, t,
                     "hspec focus/fit runs only this example.")
@@ -23068,6 +23121,20 @@ def audit(files: list[FileDiff]) -> list[Finding]:
                         "it runs only where that tag holds and is "
                         "silently absent elsewhere. Check a CI "
                         "leg actually runs it."))
+                elif is_test and file_ext == "php" \
+                        and re.match(
+                            r"\s*(?:/\*\*|\*)\s*@skip\b", text):
+                    # Codeception's docblock @skip annotation
+                    # skips the test outright (CAP, unlike the
+                    # conditional @requires below). The
+                    # annotation must open the docblock line,
+                    # so a prose mention ("never use @skip")
+                    # or a // comment stays clean.
+                    findings.append(Finding(
+                        "test-skipped", "cap", f.path, lineno,
+                        stripped,
+                        "A test was skipped or focused — the "
+                        "suite now runs less than it claims."))
                 elif is_test and file_ext == "php" \
                         and "@requires" in text:
                     # PHPUnit's docblock requirement spelling:
