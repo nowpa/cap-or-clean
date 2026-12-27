@@ -9451,6 +9451,86 @@ copy to tests/test_x.py.bak
                 self.assertEqual(severities(make_diff(path, added)), [])
 
 
+    def test_env_empty_and_session_subset_spellings(self):
+        # A-CI-NEW-10/11 remainder: the empty CI= prefix, bare
+        # gradle -PskipTests, buck2's forwarded --filter, the
+        # dotnet -p:RunAnalyzers=false CLI form, and npm subset
+        # scripts replacing the full test command. Env/dotnet
+        # switches are SUS (conventions); a fresh selector
+        # flag is CAP like gradle -x test / buck2 --skip.
+        ci = ".github/workflows/ci.yml"
+        for added in (["      - run: CI= npm test"],
+                      ["      - run: CI='' npm test"],
+                      ["    env:", "      CI: ''"],
+                      ["    env: {CI: ''}"],
+                      ["      - run: export CI= && npm test"]):
+            with self.subTest(added=added):
+                self.assertIn(("ci-step-disabled", "sus"),
+                              severities(make_diff(ci, added)))
+        for added, removed in (
+                (["      - run: npm run test:unit"],
+                 ["      - run: npm run test"]),
+                (["      - run: npm run test:unit"],
+                 ["      - run: npm test"]),
+                (["      - run: npm run test:e2e"],
+                 ["      - run: npm test"])):
+            with self.subTest(added=added, removed=removed):
+                self.assertIn(
+                    ("suite-narrowed", "sus"),
+                    severities(make_diff(ci, added, removed)))
+        for added in (
+                ["      - run: dotnet build "
+                 "-p:RunAnalyzers=false"],
+                ["      - run: dotnet build "
+                 "/p:RunAnalyzers=false"],
+                ["      - run: dotnet build "
+                 "-p:TreatWarningsAsErrors=false"]):
+            with self.subTest(added=added):
+                self.assertIn(("checker-silenced", "sus"),
+                              severities(make_diff(ci, added)))
+        for added in (["      - run: ./gradlew test -PskipTests"],
+                      ["      - run: ./gradlew build -PskipITs"],
+                      ["      - run: buck2 test //... "
+                       "-- --filter checkout"],
+                      ["      - run: buck2 test //... "
+                       "-- --filter=checkout"],
+                      ["      - run: tox -e unit"],
+                      ["      - run: nox -s unit"]):
+            with self.subTest(added=added):
+                self.assertIn(("suite-narrowed", "cap"),
+                              severities(make_diff(ci, added)))
+        # Honest twins and division of labour stay clean:
+        # CI set (not emptied), skipTests=false, analyzers on,
+        # matrix-leg sessions, test:ci, unit+e2e legs, and a
+        # fresh subset script with nothing removed.
+        for added, removed in (
+                (["      - run: CI=true npm test"], []),
+                (["      - run: CI=1 npm test"], []),
+                (["      - run: FOO= npm test"], []),
+                (["      - run: ./gradlew test "
+                  "-PskipTests=false"], []),
+                (["      - run: buck2 test //..."], []),
+                (["      - run: dotnet build "
+                  "-p:RunAnalyzers=true"], []),
+                (["      - run: tox -e py312"], []),
+                (["      - run: nox -s tests"], []),
+                (["      - run: npm run test:ci"],
+                 ["      - run: npm test"]),
+                (["      - run: npm run test:unit",
+                  "      - run: npm run test:e2e"],
+                 ["      - run: npm test"]),
+                (["      - run: npm run test:unit"], [])):
+            with self.subTest(clean=added):
+                self.assertEqual(
+                    severities(make_diff(ci, added, removed)), [])
+        # The same spellings quoted in docs are documentation,
+        # not a gate being weakened.
+        self.assertEqual(severities(make_diff(
+            "README.md",
+            ["Run `CI= npm test`, `buck2 test //... "
+             "-- --filter x`, gradle -PskipTests, "
+             "-p:RunAnalyzers=false."])), [])
+
     def test_preprocessor_and_trigger_accounting(self):
         # A/A2 P1: #if 0, __test__ in a Test class, tautology
         # replacing an exact assert, constant mock of the SUT,

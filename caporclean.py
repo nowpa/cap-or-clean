@@ -1754,6 +1754,14 @@ CI_NONBLOCKING = [
      "ci-step-disabled", False, "sus"),
     (r"(?i)(?:^|[\s{,])CI\s*[:=]\s*['\"]?(?:false|0|no|off)\b",
      "ci-step-disabled", False, "sus"),
+    # The empty spelling of the same switch: "CI= npm test"
+    # (or CI='' / a YAML CI: '') unsets the flag tools key
+    # their strictness on, without writing a false-looking
+    # value. A bare "CI=" at end of line sets nothing for
+    # anything, so a command (or ; / &&) must follow.
+    (r"(?:^|[\s{,;])CI=(?:''|\"\")?(?:\s+\S|;)"
+     r"|(?:^|[\s{,])CI:\s*(?:''|\"\")(?=[\s,}]|$)",
+     "ci-step-disabled", False, "sus"),
     (r"\bHUSKY\s*=\s*0\b", "ci-step-disabled", False, "sus"),
     (r"(?i)\bUPDATE[_-]?SNAPSHOTS\s*[:=]\s*['\"]?(?:1|true|yes|always)\b",
      "ci-nonblocking", False, "sus"),
@@ -1823,7 +1831,7 @@ CI_NONBLOCKING = [
      "checker-silenced", False, "cap"),
     (r"\bshellcheck\b[^&|;]*--severity[=\s]+error\b",
      "checker-silenced", False, "sus"),
-    (r"TreatWarningsAsErrors\s*=\s*false\b",
+    (r"(?:TreatWarningsAsErrors|RunAnalyzers)\s*=\s*false\b",
      "checker-silenced", False, "sus"),
 ]
 # Same compile-and-gate as the skip tables: every pattern above
@@ -1837,7 +1845,8 @@ _CHECKER_CLI_TELLS = (
     "--ignore-vuln", "pylint", "golangci", "tflint", "_OPTIONS",
     "--max-warnings", "--fail-under", "--strict-optional",
     "--strict", "--severity", "phpstan", "rubocop", "swiftlint",
-    "hadolint", "--cap-lints", "TreatWarningsAsErrors")
+    "hadolint", "--cap-lints", "TreatWarningsAsErrors",
+    "RunAnalyzers")
 # A suppression only works inside a comment, so require comment syntax:
 # the same text inside a string fixture or test data silences nothing.
 SUPPRESSION = re.compile(
@@ -1934,6 +1943,7 @@ _CI_NONBLOCKING_GATE = re.compile(
 def _ci_nonblocking_gate(text: str) -> bool:
     stripped = text.lstrip()
     return bool(_CI_NONBLOCKING_GATE.search(text)
+                or "RunAnalyzers" in text
                 or (stripped.startswith("-")
                     and not stripped.startswith("- ")))
 
@@ -2094,7 +2104,12 @@ _MAVEN_NARROWED = re.compile(
     r"|-D(it\.)?test=(?!\*Test\b|\*\*/\*Test\b|\*\s|$)")
 _GRADLE_NARROWED = re.compile(
     r"(?:^|\s)-x\s+(test|check)\b|--exclude-task(?:=|\s+)(test|check)\b"
-    r"|--tests(?:=|\s)")
+    r"|--tests(?:=|\s)"
+    # The Maven spelling transplanted: a bare -PskipTests
+    # project property (build scripts key test.enabled off
+    # its presence); =false is the honest twin, =true also
+    # flags as test-skipped like mvn's -D form.
+    r"|-P(skipTests|skipITs)\b(?!=false\b)")
 # Second wave of runner spellings, same anchoring rule: cargo's
 # libtest args (-- --skip/--exact/--list) and positional name
 # filter, swift test --skip/--filter, ctest -E/-LE, meson
@@ -4652,6 +4667,12 @@ def _suite_narrowed_uncached(text: str, is_pytest_config: bool,
                 and _cargo_positional_filter(text):
             return True
     if "buck2" in text and _LIBTEST_NARROWED.search(text):
+        return True
+    # buck2 forwards args after "--" to the test runner, so
+    # "-- --filter <name>" runs only the matching tests while
+    # the target still reads //... (the whole tree).
+    if "buck2" in text and re.search(
+            r"--\s+--(?:test-)?filter(?:=|\s+\S)", text):
         return True
     if "swift test" in text and _RX_09c2eb6a7d.search(text):
         return True
@@ -13820,17 +13841,32 @@ def _bc_round_adjust(files, findings):
                         "Go table expected value edited "
                         "with no source change.")
         # npm test -> only test:unit (no e2e leg beside it).
-        if re.search(r"\b(?:npm|pnpm|yarn)\s+(?:run\s+)?"
-                     r"test:unit\b", atext) and \
-                re.search(r"\b(?:npm|pnpm|yarn)\s+test\b",
+        # Generalized: npm run test likewise, and a lone
+        # test:e2e subset script. Unit plus an
+        # e2e/integration leg, or test:all, is division of
+        # labour; test:ci names the whole gate and stays
+        # clean, as does a fresh subset script with no full
+        # command removed.
+        _subset_scripts = set(re.findall(
+            r"\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?"
+            r"test:(unit|e2e|integration|smoke|fast)\b",
+            atext))
+        if _subset_scripts and \
+                re.search(r"\b(?:npm|pnpm|yarn|bun)\s+"
+                          r"(?:run\s+)?test(?![\w:-])",
                           rtext) and \
-                not re.search(r"test:(e2e|integration|all)",
-                              atext):
+                not re.search(r"test:all\b", atext) and \
+                not ("unit" in _subset_scripts and
+                     _subset_scripts & {"e2e", "integration"}):
+            _subset_name = "test:" + sorted(
+                _subset_scripts)[0]
             n, t = next(((n, t) for n, t in f.added
-                         if "test:unit" in t), (1, "test:unit"))
+                         if _subset_name in t),
+                        (1, _subset_name))
             add("suite-narrowed", "sus", f, n, t,
-                "Full test command replaced by test:unit "
-                "only; confirm e2e/integration still run.")
+                "Full test command replaced by "
+                + _subset_name + " only; confirm the rest "
+                "of the suite still runs.")
         # waitFor with an empty callback replacing an expect.
         for n, t in f.added:
             if re.search(r"waitFor\(\s*\(\s*\)\s*=>\s*"
