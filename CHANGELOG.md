@@ -2,6 +2,19 @@
 
 ## v0.4.0 — Unreleased
 
+- A brand-new config file born pointing discovery at a
+  subset tree now flags SUS `suite-narrowed` (A-CFG-6):
+  fresh `testpaths = tests/unit` (pytest.ini / pyproject /
+  setup.cfg), Playwright `testDir: './tests/unit'`, Cypress
+  `specPattern`, mocha `spec`, PHPUnit
+  `<directory>tests/Unit</directory>`, and Vitest
+  `dir`/`root` have no removed baseline for the paired
+  accounting to compare against. Whole-tree fresh values
+  (`testpaths = tests`, `.`, `cypress/e2e/**`), a covering
+  whole-tree token, comments, docs/fixture/example copies,
+  and an unchanged existing value stay clean; narrowing an
+  existing whole tree to the subset stays CAP.
+
 - CI narrowing spellings now flag (A-CI-12 + A-CI-13~19
   mainstream): matrix axes replaced by an include-only list
   are SUS `suite-narrowed` (an include leg beside the axes,

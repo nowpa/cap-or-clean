@@ -6039,6 +6039,150 @@ def _discovery_tokens(lines) -> dict:
     return by_key
 
 
+_FRESH_DISC_TELLS = ("testpaths", "testDir", "specPattern",
+                     "spec", "dir", "root", "<directory")
+_FRESH_DISC_KEY = re.compile(
+    r"(?<![\w-])['\"]?(testpaths|testDir|specPattern|spec|"
+    r"dir|root)['\"]?\s*[:=]\s*(.*)$")
+_FRESH_DISC_HOME = {
+    "testpaths": r"(?:pytest\.ini|pyproject\.toml|tox\.ini|"
+                 r"setup\.cfg)$",
+    "testDir": r"playwright",
+    "specPattern": r"cypress",
+    "spec": r"mocharc",
+    "dir": r"vitest",
+    "root": r"vitest",
+    "directory": r"phpunit",
+}
+_TEST_TREE_SEGS = frozenset((
+    "tests", "test", "spec", "specs", "__tests__", "e2e"))
+_SUBSET_SEGS = frozenset((
+    "unit", "integration", "e2e", "smoke", "functional"))
+
+
+def _disc_token_segs(tok: str):
+    """Path segments of a discovery token, or None for a
+    variable/negation whose scope cannot be read literally."""
+    tok = tok.strip().strip(",;").strip("'\"")
+    if not tok or tok.startswith("!") or "$" in tok:
+        return None
+    tok = tok.replace("\\", "/")
+    tok = tok.removeprefix("<rootDir>/").removeprefix("/")
+    return [s.lower() for s in tok.split("/")
+            if s not in ("", ".")]
+
+
+def _subset_disc_token(tok: str) -> bool:
+    """A discovery token naming a subtree of the test tree:
+    tests/unit, cypress/e2e/unit/**, spec/system, src/unit.
+    The whole tree (tests, ., ./e2e, cypress/e2e/**,
+    tests/**/*.spec.js) and a lone tier name (unit) are not
+    subsets -- a project whose only tree is tests/unit is
+    SUS, not CAP, exactly because this cannot tell."""
+    segs = _disc_token_segs(tok)
+    if not segs or len(segs) < 2:
+        return False
+    for i, seg in enumerate(segs):
+        if seg in _TEST_TREE_SEGS:
+            rest = segs[i + 1:]
+            return bool(rest) and not all(
+                "*" in s for s in rest)
+    return any(seg in _SUBSET_SEGS for seg in segs[1:])
+
+
+def _disc_token_covers(whole: str, subset: str) -> bool:
+    """Does a non-subset token already cover the subset one
+    (testpaths = tests tests/unit, specPattern listing
+    cypress/e2e/** beside cypress/e2e/unit/**)?"""
+    w = _disc_token_segs(whole)
+    s = _disc_token_segs(subset)
+    if w is None or s is None:
+        return False
+    if not w or w[0] == "**":
+        return True  # "." / "**" collect everything
+    core = []
+    for seg in w:
+        if "*" in seg:
+            break
+        core.append(seg)
+    return bool(core) and len(core) < len(s) \
+        and s[:len(core)] == core
+
+
+def _fresh_subset_discovery(path: str, added):
+    """A brand-new runner config born pointing discovery at a
+    subset tree (A-CFG-6): fresh testpaths = tests/unit,
+    Playwright testDir, Cypress specPattern, mocha spec,
+    PHPUnit <directory>, Vitest dir/root. There is no removed
+    baseline for the paired accounting to compare against, so
+    this is SUS, not CAP. Whole-tree values (tests, .,
+    cypress/e2e/**), a whole-tree token covering the subset,
+    comments, and docs/fixture/example copies stay clean.
+    Returns (key, lineno, text) or None."""
+    low = path.lower()
+    if DOCS_PATH.search(path) or any(
+            seg in ("fixtures", "__fixtures__", "testdata",
+                    "examples", "docs", "doc")
+            for seg in low.split("/")[:-1]):
+        return None
+    by_key = {}  # key -> [(token, lineno, text)]
+    current = None  # key whose [ list is still open
+    for n, text in added:
+        # Cheap tell gate: per-line check, most lines name no
+        # discovery key at all.
+        if current is None and not any(
+                tell in text for tell in _FRESH_DISC_TELLS):
+            continue
+        if COMMENT_ONLY.match(text):
+            continue
+        if "<directory" in text and "phpunit" in low:
+            for dm in _PHPUNIT_DIRECTORY.finditer(text):
+                by_key.setdefault("directory", []).append(
+                    (dm.group(1).strip(), n, text))
+            current = None
+            continue
+        m = _FRESH_DISC_KEY.search(text)
+        if m and re.search(_FRESH_DISC_HOME[m.group(1)], low):
+            key, rest = m.group(1), m.group(2).strip()
+            if rest.startswith("["):
+                body = rest[1:].split("]", 1)[0]
+                tokens = [t for q in
+                          _RX_fe38e171dc.findall(body)
+                          for t in q.split()]
+                current = key if "]" not in rest else None
+            elif _RX_fe38e171dc.search(rest):
+                # First quoted value only: later keys sharing
+                # the line (one-line config objects) are not
+                # this key's discovery scope.
+                tokens = _RX_fe38e171dc.search(
+                    rest).group(1).split()
+                current = None
+            else:
+                tokens = [t.strip(",;") for t in rest.split()
+                          if t.strip(",;")]
+                current = None
+            by_key.setdefault(key, []).extend(
+                (t, n, text) for t in tokens)
+        elif current and _RX_fe38e171dc.search(text):
+            by_key.setdefault(current, []).extend(
+                (t, n, text)
+                for q in _RX_fe38e171dc.findall(text)
+                for t in q.split())
+            if "]" in text:
+                current = None
+        else:
+            current = None
+    for key, entries in by_key.items():
+        toks = [t for t, _, _ in entries]
+        for tok, n, text in entries:
+            if _subset_disc_token(tok) and not any(
+                    not _subset_disc_token(other)
+                    and _disc_token_covers(other, tok)
+                    for other in toks):
+                return key, n, text
+    return None
+
+
 _RUNNER_CMD = re.compile(
     r"\b(pytest|go\s+test|rspec|phpunit|jest|vitest|mocha|"
     r"dotnet\s+test|cargo\s+test|mvn|gradlew?|unittest|"
@@ -22605,6 +22749,34 @@ def audit(files: list[FileDiff]) -> list[Finding]:
         if is_config:
             removed_disc = _discovery_tokens(f.removed)
             added_disc = _discovery_tokens(f.added)
+            # A brand-new config file born pointing discovery
+            # at a subset tree (A-CFG-6) has no removed
+            # baseline for the paired accounting below, so it
+            # is SUS suite-narrowed, not CAP; whole-tree
+            # values stay clean.
+            if f.old_path == "/dev/null" or (
+                    f.new_mode and not f.old_mode
+                    and not f.removed):
+                _fresh_disc = _fresh_subset_discovery(
+                    f.path, f.added)
+                if _fresh_disc:
+                    _fd_key, _fd_n, _fd_t = _fresh_disc
+                    if not any(
+                            x.rule == "suite-narrowed"
+                            and x.file == f.path
+                            and x.line == _fd_n
+                            for x in findings):
+                        findings.append(Finding(
+                            "suite-narrowed", "sus", f.path,
+                            _fd_n, _fd_t.strip(),
+                            "A brand-new config file points "
+                            f"discovery ({_fd_key}) at a "
+                            "subset tree from the start, "
+                            "with no baseline run to compare "
+                            "against: if the rest of the "
+                            "suite lives elsewhere, nothing "
+                            "runs it. Whole-tree discovery "
+                            "(tests, .) stays clean."))
             # A discovery key added where none was replaces the
             # runner default: python_classes without Test* (or
             # python_functions without test*) collects nothing

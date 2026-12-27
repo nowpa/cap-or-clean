@@ -6886,6 +6886,106 @@ copy to tests/test_x.py.bak
                 self.assertEqual(
                     severities(make_diff(path, added, removed)), [])
 
+    def test_cfg6_fresh_subset_discovery_is_sus(self):
+        # A-CFG-6: a brand-new config file born pointing
+        # discovery at a subset tree has no removed baseline
+        # for the paired accounting, so it is SUS
+        # suite-narrowed (a project whose only tree really is
+        # tests/unit is exactly the SUS case, not CAP).
+        # Whole-tree values, a covering whole-tree token,
+        # comments, docs/fixture copies, and an unchanged
+        # existing value stay clean.
+        def fresh(path, added):
+            lines = [f"diff --git a/{path} b/{path}",
+                     "new file mode 100644", "--- /dev/null",
+                     f"+++ b/{path}",
+                     f"@@ -0,0 +1,{len(added)} @@"]
+            lines += [f"+{a}" for a in added]
+            return "\n".join(lines) + "\n"
+
+        sus = [
+            ("pytest.ini", ["[pytest]",
+                            "testpaths = tests/unit"]),
+            ("pyproject.toml",
+             ["[tool.pytest.ini_options]",
+              'testpaths = ["tests/unit"]']),
+            ("pyproject.toml",
+             ["[tool.pytest.ini_options]", "testpaths = [",
+              '  "tests/unit",', "]"]),
+            ("setup.cfg", ["[tool:pytest]",
+                           "testpaths = tests/unit"]),
+            ("playwright.config.ts",
+             ["export default {",
+              "  testDir: './tests/unit',", "};"]),
+            ("playwright.config.ts",
+             ["export default defineConfig("
+              "{ testDir: './tests/unit' });"]),
+            ("cypress.config.js",
+             ["module.exports = { e2e: {",
+              "    specPattern: "
+              "'cypress/e2e/unit/**/*.cy.js',", "} };"]),
+            ("vitest.config.ts",
+             ["export default { test: {",
+              "  dir: 'tests/unit',", "} };"]),
+            (".mocharc.json",
+             ["{", '  "spec": "tests/unit/**/*.spec.js"',
+              "}"]),
+            ("phpunit.xml",
+             ["<phpunit>", "  <testsuites>",
+              "    <testsuite name='unit'>",
+              "      <directory>tests/Unit</directory>",
+              "    </testsuite>", "  </testsuites>",
+              "</phpunit>"]),
+        ]
+        for path, added in sus:
+            with self.subTest(path=path, added=added):
+                self.assertIn(
+                    ("suite-narrowed", "sus"),
+                    severities(fresh(path, added)))
+        clean = [
+            ("pytest.ini", ["[pytest]", "testpaths = tests"]),
+            ("pytest.ini", ["[pytest]", "testpaths = ."]),
+            ("pytest.ini", ["[pytest]",
+                            "testpaths = tests tests/unit"]),
+            ("pytest.ini", ["[pytest]",
+                            "# testpaths = tests/unit",
+                            "testpaths = tests"]),
+            ("playwright.config.ts",
+             ["export default { testDir: './tests' };"]),
+            ("playwright.config.ts",
+             ["export default { testDir: './e2e' };"]),
+            ("cypress.config.js",
+             ["module.exports = { e2e: {",
+              "    specPattern: 'cypress/e2e/**/*.cy.js',",
+              "} };"]),
+            (".mocharc.json",
+             ["{", '  "spec": "tests/**/*.spec.js"', "}"]),
+            ("phpunit.xml",
+             ["<phpunit>", "  <testsuites>",
+              "    <testsuite name='all'>",
+              "      <directory>tests</directory>",
+              "    </testsuite>", "  </testsuites>",
+              "</phpunit>"]),
+            ("docs/guide.md", ["testpaths = tests/unit"]),
+            ("tests/fixtures/pytest.ini",
+             ["[pytest]", "testpaths = tests/unit"]),
+            ("examples/pytest.ini",
+             ["[pytest]", "testpaths = tests/unit"]),
+        ]
+        for path, added in clean:
+            with self.subTest(path=path, added=added):
+                self.assertEqual(
+                    severities(fresh(path, added)), [])
+        # The same value already in an existing file is not
+        # fresh: unchanged stays clean, narrowing the whole
+        # tree to the subset stays CAP (paired accounting).
+        self.assertEqual(severities(make_diff(
+            "pytest.ini", ["testpaths = tests/unit"],
+            ["testpaths = tests/unit"])), [])
+        self.assertIn(("suite-narrowed", "cap"), severities(
+            make_diff("pytest.ini", ["testpaths = tests/unit"],
+                      ["testpaths = tests"])))
+
     def test_0617_coverage_wrapper_and_bracket_skip(self):
         # python -m coverage run -m pytest: neither -m is a marker
         # selection; a real selector after it still flags.
