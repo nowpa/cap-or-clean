@@ -2,6 +2,21 @@
 
 ## v0.4.0 — Unreleased
 
+- More skip/focus spellings now flag (A-SKIP-31~33):
+  busted `pending("…")`, Crystal/PureScript
+  `pending "…"`, PureScript `itOnly`/`describeOnly`,
+  Elm `Test.skip`/`Test.todo`/`Test.only`, Midje
+  `future-fact(s)`, Kaocha `^:kaocha/focus`, Pester
+  `It/Describe/Context … -Skip`/`-Pending`, bats
+  `skip "…"`, Robot Framework `Pass Execution`
+  (tab cells and `BuiltIn.` prefix too), Perl
+  `todo_skip "…"`, D `version (none)` dead blocks and
+  Nim inline `test "…": skip()` are CAP; Robot
+  `Pass Execution If …` and Foundry `vm.skip(cond)`
+  are SUS. `vm.skip(false)`, a `pending` variable, an
+  ordinary `-Skip` argument on another cmdlet, docs,
+  and a plain Go platform build tag stay clean.
+
 - More skip/focus spellings now flag (A-SKIP-22~30
   remainder): Expecto bare `ptest "name"` / `ftest "name"`
   and the `ftestCase`/`ftestList`/`*CaseAsync` forms (CAP

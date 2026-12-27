@@ -1152,6 +1152,47 @@ TEST_ONLY_PATTERNS = [
     # mutable state can mask order dependence): SUS.
     (r"@pytest\.fixture\([^)]*scope\s*=\s*['\"]session['\"]",
      "test-conditionally-skipped", "sus", ("py",)),
+    # Script/functional small frameworks (A-SKIP-31~33):
+    # busted/Crystal/PureScript pending, Midje future-fact,
+    # Elm Test.skip/todo/only, Kaocha focus metadata, Pester
+    # -Skip/-Pending switches, bats skip, Robot Pass
+    # Execution, Perl todo_skip, D version(none) dead block,
+    # Nim inline skip(). Conditional twins stay SUS
+    # (Pass Execution If, Foundry vm.skip(cond)); the honest
+    # forms (vm.skip(false), a pending variable, an ordinary
+    # -Skip argument on another cmdlet) stay clean. A plain
+    # Go platform build tag stays clean by calibration
+    # (conditional compilation), like ignore || linux SUS.
+    (r"^\s*pending\s*\(\s*[\"']", "test-skipped", "cap",
+     ("lua",)),
+    (r"^\s*pending\s+[\"']", "test-skipped", "cap",
+     ("cr", "purs")),
+    (r"\b(itOnly|describeOnly)\s+[\"']", "test-focused", "cap",
+     ("purs",)),
+    (r"\bTest\.(?:skip|todo)\b", "test-skipped", "cap",
+     ("elm",)),
+    (r"\bTest\.only\b", "test-focused", "cap", ("elm",)),
+    (r"\b(?:future|pending)-facts?\b", "test-skipped", "cap",
+     ("clj", "cljs")),
+    (r"\^:kaocha/focus\b", "test-focused", "cap",
+     ("clj", "cljs")),
+    (r"^\s*(?:Describe|Context|It)\b.*-(?:Skip|Pending)\b",
+     "test-skipped", "cap", ("ps1", "psm1")),
+    (r"^\s*skip(?:\s+[\"']|\s*$)", "test-skipped", "cap",
+     ("bats",)),
+    (r"^(?:\s{2,}|\t+)(?:BuiltIn\.)?Pass Execution If"
+     r"(?:\s{2,}|\t)", "test-conditionally-skipped", "sus",
+     ("robot",)),
+    (r"^(?:\s{2,}|\t+)(?:BuiltIn\.)?Pass Execution"
+     r"(?:\s{2,}|\t|\s*$)", "test-skipped", "cap", ("robot",)),
+    (r"\btodo_skip\s+[\"']", "test-skipped", "cap",
+     ("t", "pl", "pm")),
+    (r"\bversion\s*\(\s*none\s*\)", "test-skipped", "cap",
+     ("d",)),
+    (r"(?:^|[:;{]\s*)skip\s*\(\s*\)", "test-skipped", "cap",
+     ("nim",)),
+    (r"\bvm\.skip\s*\(\s*(?!true\b|false\b)[^)\s]",
+     "test-conditionally-skipped", "sus", ("sol",)),
 ]
 # Compiled once, and gated. On a 100k-line diff, re.search(pattern_str)
 # per line per pattern (33 cache lookups + searches) was most of the
@@ -2088,7 +2129,8 @@ _SKIP_GATE_LOWER = re.compile(
     r"fixture|qunit|pend|assumingthat|testaspect|@@|"
     r"xctexpectfailure|specify|suite|fails|cfg\(any|\.if\(|"
     r"exit|\"f:|\"!|del|none|lambda|object|ptest|ftest|focus|kaocha|exclude|omit|requires|all\s*\(\s*\)\s*->|"
-    r"xshould|xgiven|xwhen|xthen|nottest|test_case|scenario|\.fail\b")
+    r"xshould|xgiven|xwhen|xthen|nottest|test_case|scenario|\.fail\b|"
+    r"future|pass execution|version")
 _SKIP_GATE_ANCHORED = re.compile(
     r"^\s*(?:it|test|specify)\s*\(\s*[\"'][^\"']*[\"']\s*\)|"
     r"^\s*(?:it|specify|example)\s+[\"'][^\"']*[\"']\s*$")

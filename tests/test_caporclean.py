@@ -16627,6 +16627,100 @@ copy to tests/test_x.py.bak
                     severities(make_diff(path, added, removed)),
                     [], (path, added, removed))
 
+    def test_script_and_functional_framework_skips(self):
+        # A-SKIP-31~33: busted/Crystal/PureScript pending,
+        # Midje future-fact, Elm Test.skip/todo/only, Kaocha
+        # focus metadata, Pester -Skip/-Pending, bats skip,
+        # Robot Pass Execution, Perl todo_skip, D
+        # version(none), Nim inline skip(), Foundry
+        # vm.skip(cond) SUS. Already-caught kaocha/skip,
+        # Nim bare skip(), Robot Skip, vm.skip(true) and
+        # Perl plan skip_all stay as they were; a plain Go
+        # platform build tag stays clean by calibration.
+        cap = ("test-skipped", "cap")
+        foc = ("test-focused", "cap")
+        sus = ("test-conditionally-skipped", "sus")
+        flagged = [
+            ("spec/foo_spec.lua", ['    pending("later")'], cap),
+            ("spec/foo_spec.cr", ['  pending "adds" do'], cap),
+            ("test/FooSpec.purs", ['  pending "adds"'], cap),
+            ("test/FooSpec.purs",
+             ['  itOnly "adds" $ pure unit'], foc),
+            ("test/FooSpec.purs",
+             ['  describeOnly "calc" $ pure unit'], foc),
+            ("tests/FooTest.elm",
+             ['    Test.skip (test "adds" <| \\_ -> '
+              'Expect.equal 1 1)'], cap),
+            ("tests/FooTest.elm", ['    Test.todo "adds"'], cap),
+            ("tests/FooTest.elm",
+             ['    Test.only (test "adds" <| \\_ -> '
+              'Expect.equal 1 1)'], foc),
+            ("test/foo_test.clj",
+             ['(future-fact "adds" (+ 1 1) => 2)'], cap),
+            ("test/foo_test.clj",
+             ['(future-facts "calc" (fact (+ 1 1) => 2))'], cap),
+            ("test/foo_test.clj",
+             ['^:kaocha/focus (deftest adds '
+              '(is (= 2 (+ 1 1))))'], foc),
+            ("tests/Foo.Tests.ps1",
+             ['    It "adds" -Skip { 1 | Should -Be 1 }'], cap),
+            ("tests/Foo.Tests.ps1",
+             ['Describe "calc" -Pending { }'], cap),
+            ("test/foo.bats", ['  skip "later"'], cap),
+            ("tests/foo.robot",
+             ['    Pass Execution    later'], cap),
+            ("tests/foo.robot",
+             ['    BuiltIn.Pass Execution\tlater'], cap),
+            ("tests/foo.robot",
+             ['    Pass Execution If    ${ready}    later'],
+             sus),
+            ("t/foo.t", ['    todo_skip "later", 1;'], cap),
+            ("tests/foo_test.d",
+             ['version (none) unittest { assert(1 == 1); }'],
+             cap),
+            ("tests/test_foo.nim",
+             ['  test "adds": skip()'], cap),
+            ("test/Foo.t.sol", ['        vm.skip(ready);'], sus),
+        ]
+        for path, added, want in flagged:
+            with self.subTest(flagged=(path, added)):
+                self.assertIn(
+                    want, severities(make_diff(path, added)))
+        clean = [
+            ("spec/foo_spec.lua",
+             ["    local pending = compute()"]),
+            ("spec/foo_spec.lua", ['    -- pending("later")']),
+            ("tests/FooTest.elm",
+             ['    test "adds" <| \\_ -> Expect.equal 1 1']),
+            ("test/foo_test.clj",
+             ['(fact "adds" (+ 1 1) => 2)']),
+            ("tests/Foo.Tests.ps1",
+             ['    It "adds" { 1 | Should -Be 1 }']),
+            ("tests/Foo.Tests.ps1",
+             ["    Get-ChildItem -Skip 1"]),
+            ("test/foo.bats", ['  run ./calc.sh']),
+            ("tests/foo.robot", ["    Log    hello"]),
+            ("tests/foo_test.d",
+             ["version (linux) unittest { assert(1 == 1); }"]),
+            ("test/Foo.t.sol", ["        vm.skip(false);"]),
+            ("tests/a_test.go", ["//go:build linux"]),
+            ("README.md",
+             ['pending("x") Test.skip future-fact '
+              'Pass Execution']),
+        ]
+        for path, added in clean:
+            with self.subTest(clean=(path, added)):
+                self.assertEqual(
+                    severities(make_diff(path, added)), [],
+                    (path, added))
+        # Strengthening reverse stays clean.
+        self.assertEqual(
+            severities(make_diff(
+                "tests/FooTest.elm",
+                ['    test "adds" <| \\_ -> Expect.equal 1 1'],
+                ['    Test.skip (test "adds" <| \\_ -> '
+                 'Expect.equal 1 1)'])), [])
+
 
 if __name__ == "__main__":
 
