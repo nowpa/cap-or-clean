@@ -1831,7 +1831,12 @@ CI_NONBLOCKING = [
      "checker-silenced", False, "cap"),
     (r"\bshellcheck\b[^&|;]*--severity[=\s]+error\b",
      "checker-silenced", False, "sus"),
-    (r"(?:TreatWarningsAsErrors|RunAnalyzers)\s*=\s*false\b",
+    # RunAnalyzersDuringBuild off is the same silence spelled
+    # for the build only; the live-analysis twin only quiets
+    # the editor while the build still runs the analyzers, so
+    # it stays clean.
+    (r"(?:TreatWarningsAsErrors|RunAnalyzers(?:DuringBuild)?)"
+     r"\s*=\s*false\b",
      "checker-silenced", False, "sus"),
 ]
 # Same compile-and-gate as the skip tables: every pattern above
@@ -4668,11 +4673,14 @@ def _suite_narrowed_uncached(text: str, is_pytest_config: bool,
             return True
     if "buck2" in text and _LIBTEST_NARROWED.search(text):
         return True
-    # buck2 forwards args after "--" to the test runner, so
-    # "-- --filter <name>" runs only the matching tests while
-    # the target still reads //... (the whole tree).
-    if "buck2" in text and re.search(
-            r"--\s+--(?:test-)?filter(?:=|\s+\S)", text):
+    # buck/buck2 forward args after "--" to the test runner,
+    # so "-- --filter <name>" runs only the matching tests
+    # while the target still reads //... (the whole tree).
+    # Other forwarded flags (e.g. --print-passing-details)
+    # run the whole suite and stay clean.
+    if ("buck2" in text or re.search(r"\bbuck\s+test\b", text)) \
+            and re.search(
+                r"--\s+--(?:test-)?filter(?:=|\s+\S)", text):
         return True
     if "swift test" in text and _RX_09c2eb6a7d.search(text):
         return True
@@ -5959,7 +5967,8 @@ _RUNNER_CMD = re.compile(
 def _positional_subset(text: str) -> bool:
     """A runner command naming only part of the suite positionally:
     pytest tests/unit, go test ./unit/..., cargo test --lib,
-    mvn -pl unit, gradle :unit:test. Naming the whole tree
+    mvn -pl unit, gradle :unit:test, or a path whose segment
+    names one tier (jest src/unit). Naming the whole tree
     (pytest tests, go test ./...) is not a subset."""
     if _RX_6646370270.search(text) \
             or _RX_2541d2d0af.search(text) \
@@ -5974,7 +5983,10 @@ def _positional_subset(text: str) -> bool:
             continue
         if _RX_294f7c753e.fullmatch(tok) \
                 or _RX_6d434cd342.fullmatch(tok) \
-                or tok in ("unit", "integration", "e2e", "smoke"):
+                or tok in ("unit", "integration", "e2e", "smoke") \
+                or any(seg in ("unit", "integration", "e2e",
+                               "smoke")
+                       for seg in tok.split("/")):
             return True
     return False
 
@@ -12482,7 +12494,10 @@ def _a_round_adjust(files, findings):
                         ("EnableNETAnalyzers",
                          "the .NET analyzers do not run"),
                         ("RunAnalyzers",
-                         "analyzers do not run")):
+                         "analyzers do not run"),
+                        ("RunAnalyzersDuringBuild",
+                         "analyzers do not run during "
+                         "the build")):
                     if _knob in t:
                         _sev = _fw(
                             r"<" + _knob + r">\s*false\s*<",
@@ -13867,6 +13882,43 @@ def _bc_round_adjust(files, findings):
                 "Full test command replaced by "
                 + _subset_name + " only; confirm the rest "
                 "of the suite still runs.")
+        # Definition-side twin: the package.json "test"
+        # script itself now delegates to a subset script, so
+        # every caller of the full command runs only that
+        # subset. SUS like the CI replacement above (the
+        # subset script's body is not in the diff); unit+e2e
+        # delegation, a subset script added beside an
+        # unchanged "test", and a fresh "test" with no prior
+        # definition removed stay clean.
+        if f.path.rsplit("/", 1)[-1] == "package.json":
+            _def_subsets = set()
+            _def_line = None
+            for n, t in f.added:
+                _m = re.match(r'\s*"test"\s*:\s*"([^"]*)"', t)
+                if _m:
+                    _def_subsets = set(re.findall(
+                        r"\b(?:npm|pnpm|yarn|bun)\s+"
+                        r"(?:run\s+)?test:"
+                        r"(unit|e2e|integration|smoke|fast)\b",
+                        _m.group(1)))
+                    _def_line = (n, t)
+            if _def_subsets and _def_line and \
+                    re.search(r'"test"\s*:', rtext) and \
+                    not re.search(
+                        r'"test"\s*:\s*"[^"]*'
+                        r"\b(?:npm|pnpm|yarn|bun)\s+"
+                        r"(?:run\s+)?test:"
+                        r"(?:unit|e2e|integration|smoke|fast)\b",
+                        rtext) and \
+                    not ("unit" in _def_subsets and
+                         _def_subsets & {"e2e", "integration"}):
+                _subset_name = "test:" + sorted(
+                    _def_subsets)[0]
+                add("suite-narrowed", "sus", f,
+                    _def_line[0], _def_line[1],
+                    'The "test" script now delegates to '
+                    + _subset_name + " only; confirm the "
+                    "rest of the suite still runs.")
         # waitFor with an empty callback replacing an expect.
         for n, t in f.added:
             if re.search(r"waitFor\(\s*\(\s*\)\s*=>\s*"
@@ -21882,15 +21934,22 @@ def audit(files: list[FileDiff]) -> list[Finding]:
                     and len(added_cmds) <= len(removed_cmds) \
                     and not any(_positional_subset(t)
                                 for _, t in removed_cmds):
-                _removed_pos = {
-                    tok.strip(",;") for _, rt in removed_cmds
-                    for tok in _RX_94259d7e5c.split(rt)
-                    if tok and not tok.startswith("-")}
-                for n, t in added_cmds:
-                    _added_pos = {
+                # Only tokens after the runner are paths: a
+                # package.json "test" script name before it
+                # is not the whole-tree path the exemption
+                # below is about.
+                def _pos_tokens(t):
+                    m = _RUNNER_CMD.search(t)
+                    rest = t[m.end():] if m else t
+                    return {
                         tok.strip(",;")
-                        for tok in _RX_94259d7e5c.split(t)
+                        for tok in _RX_94259d7e5c.split(rest)
                         if tok and not tok.startswith("-")}
+                _removed_pos = set()
+                for _, rt in removed_cmds:
+                    _removed_pos |= _pos_tokens(rt)
+                for n, t in added_cmds:
+                    _added_pos = _pos_tokens(t)
                     if _positional_subset(t) and not (
                             _removed_pos < _added_pos
                             and _removed_pos & {

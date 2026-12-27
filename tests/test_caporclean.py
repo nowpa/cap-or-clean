@@ -13613,6 +13613,98 @@ copy to tests/test_x.py.bak
                 severities(make_diff(path, added, removed)),
                 [], (path, added, removed))
 
+    def test_during_build_buck_v1_and_script_definition(self):
+        # A-CI-NEW-11 remainder: analyzers off for the build
+        # only (XML and CLI spellings), buck v1's forwarded
+        # --filter, and the package.json "test" definition
+        # itself narrowed to a subset. DuringBuild off is
+        # SUS like RunAnalyzers off (CAP when flipped from
+        # on); the live-analysis twin only quiets the editor
+        # and stays clean. A forwarded buck filter is CAP
+        # like buck2's; other forwarded flags stay clean.
+        # Delegating "test" to a subset script is SUS like
+        # the CI replacement (the script body is not in the
+        # diff); a positional subset path in the definition
+        # is CAP like other positional narrowing.
+        ci = ".github/workflows/ci.yml"
+        flagged = [
+            ("Directory.Build.props",
+             ["<RunAnalyzersDuringBuild>false"
+              "</RunAnalyzersDuringBuild>"], (),
+             ("checker-silenced", "sus")),
+            ("Directory.Build.props",
+             ["<RunAnalyzersDuringBuild>false"
+              "</RunAnalyzersDuringBuild>"],
+             ["<RunAnalyzersDuringBuild>true"
+              "</RunAnalyzersDuringBuild>"],
+             ("checker-silenced", "cap")),
+            ("Directory.Build.props",
+             ["<RunAnalyzers>false</RunAnalyzers>"], (),
+             ("checker-silenced", "sus")),
+            (ci, ["      - run: dotnet build "
+                  "-p:RunAnalyzersDuringBuild=false"], (),
+             ("checker-silenced", "sus")),
+            (ci, ["      - run: dotnet build "
+                  "/p:RunAnalyzersDuringBuild=false"], (),
+             ("checker-silenced", "sus")),
+            (ci, ["      - run: buck test //... "
+                  "-- --filter FooTest"], (),
+             ("suite-narrowed", "cap")),
+            (ci, ["      - run: buck test //... "
+                  "-- --filter=FooTest"], (),
+             ("suite-narrowed", "cap")),
+            ("package.json",
+             ['    "test": "npm run test:unit"'],
+             ['    "test": "jest"'],
+             ("suite-narrowed", "sus")),
+            ("package.json",
+             ['    "test": "jest src/unit"'],
+             ['    "test": "jest"'],
+             ("suite-narrowed", "cap")),
+        ]
+        for path, added, removed, want in flagged:
+            with self.subTest(path=path, added=added):
+                self.assertIn(
+                    want,
+                    severities(make_diff(path, added, removed)))
+        clean = [
+            ("Directory.Build.props",
+             ["<RunAnalyzersDuringBuild>true"
+              "</RunAnalyzersDuringBuild>"], ()),
+            ("Directory.Build.props",
+             ["<RunAnalyzersDuringLiveAnalysis>false"
+              "</RunAnalyzersDuringLiveAnalysis>"], ()),
+            (ci, ["      - run: dotnet build "
+                  "-p:RunAnalyzersDuringBuild=true"], ()),
+            (ci, ["      - run: dotnet build "
+                  "-p:RunAnalyzersDuringLiveAnalysis=false"],
+             ()),
+            (ci, ["      - run: buck test //... "
+                  "-- --print-passing-details"], ()),
+            (ci, ["      - run: buck test //..."], ()),
+            ("package.json", ['    "test": "jest"'], ()),
+            ("package.json",
+             ['    "test:unit": "jest src/unit"'], ()),
+            ("package.json",
+             ['    "test": "jest",',
+              '    "test:unit": "jest src/unit"'],
+             ['    "test": "jest"']),
+            ("package.json", ['    "test": "jest src"'],
+             ['    "test": "jest"']),
+            ("package.json",
+             ['    "test": "npm run test:unit && '
+              'npm run test:e2e"'],
+             ['    "test": "jest"']),
+            ("package.json",
+             ['    "test": "npm run test:unit",'],
+             ['    "test": "npm run test:unit"']),
+        ]
+        for path, added, removed in clean:
+            with self.subTest(clean=added):
+                self.assertEqual(
+                    severities(make_diff(path, added, removed)),
+                    [], (path, added, removed))
+
 if __name__ == "__main__":
 
 
