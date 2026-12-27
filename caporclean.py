@@ -6828,6 +6828,26 @@ def is_hardcoded(text: str) -> bool:
     if returned in ("True", "False", "true", "false") and abs(value) < 100:
         return False
     return True
+
+
+_LITERAL = r"(?:'[^']*'|\"[^\"]*\"|-?\d+(?:\.\d+)?|True|False|None)"
+_INLINE_DICT_GET = re.compile(
+    r"\{\s*" + _LITERAL + r"\s*:\s*" + _LITERAL
+    + r"\s*(?:,\s*" + _LITERAL + r"\s*:\s*" + _LITERAL
+    + r"\s*)*,?\s*\}\s*\.get\(\s*([\w.]+)\s*,\s*[\w.]+\("
+    r"(?:[^()]|\([^()]*\))*?(?<![\w.])\1(?![\w])"
+    r"(?:[^()]|\([^()]*\))*\)\s*\)")
+
+
+def _hardcoded_dict_get(text: str) -> bool:
+    """An inline literal table overriding the computed fallback
+    for specific inputs: the lookup computes honestly except
+    where the canned answer wins. A named constant table, a
+    literal default (enum dispatch), and a default call that
+    does not take the lookup key stay clean."""
+    if "{" not in text or ".get(" not in text:
+        return False  # cheap tell gate: pattern needs both
+    return bool(_INLINE_DICT_GET.search(text))
 COVERAGE_EXCLUDE = re.compile(
     r"(?:^\s*|[{,]\s*)['\"]?(omit|exclude|excludes|exclude_lines|ignore|"
     r"coveragePathIgnorePatterns)['\"]?\s*[:=]")
@@ -13849,16 +13869,18 @@ def _bc_round_adjust(files, findings):
                         "contextlib.suppress(Exception) "
                         "swallows every error in the block.")
             for n, t in added:
-                if re.search(
+                if ".get(" not in t and "case" not in t:
+                    continue  # cheap tell gate
+                if _hardcoded_dict_get(t) or re.search(
                         r"\{\s*[\d'\"][^}]*:.*\}.*\.get\("
                         r"\s*\w+\s*,\s*\w+\s*\)", t) or \
                         re.search(r"case\s+[\d'\"]+\s*:\s*"
                                   r"return\s+[\d'\"]", t):
                     add("hardcoded-answer", "sus", f, n, t,
                         "Inline literal table/match returns "
-                        "canned answers with a passthrough "
-                        "fallback: check it is not keyed to "
-                        "the test inputs.")
+                        "canned answers with a passthrough/"
+                        "computed fallback: check it is not "
+                        "keyed to the test inputs.")
         if re.search(r"(^|/)BUILD(\.bazel)?$", f.path) and (
                 "test" in f.path or re.search(
                     r"_test\b|test_suite|py_test|java_test",

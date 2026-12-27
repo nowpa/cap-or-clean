@@ -2,6 +2,15 @@
 
 ## v0.4.0 — Unreleased
 
+- Inline dict-lookup hardcoding now flags SUS
+  `hardcoded-answer` (A12): a literal table overriding the
+  computed fallback for specific inputs, spelled with a
+  call fallback taking the lookup key, joins the existing
+  passthrough-variable form. A named module-level constant
+  table, literal-default dispatch over several real
+  mappings, and a default call that does not take the key
+  stay clean.
+
 - A7 remainder mainstream now flags: a fresh
   `.husky/pre-commit`/`pre-push` hook born echo-only and a
   fresh `check`/`lint`/`ci` script (package.json or

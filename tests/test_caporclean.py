@@ -249,6 +249,53 @@ rename to tests/checkout.test.js.bak
         self.assertIn("hardcoded-answer", found)
         self.assertIn("exception-swallowed", found)
 
+    def test_inline_dict_get_overriding_compute_is_sus(self):
+        # A12: an inline literal table whose fallback is the
+        # honest computation computes for every input except
+        # the canned ones. A named constant table, literal
+        # default dispatch, and a default call that does not
+        # take the lookup key are the honest shapes.
+        self.assertIn(
+            ("hardcoded-answer", "sus"),
+            severities(make_diff(
+                "src/app.py",
+                ["    return {2: 42}.get(x, compute(x))"],
+                ["    return compute(x)"])))
+        for line in (
+                "    return {2: 42}.get(x, compute(x))",
+                "    return {'case-7': 42}.get(name, "
+                "compute(name))",
+                "    return {2: 42, 3: 99}.get(x, "
+                "self.compute(x, scale))",
+                "    return {2: 42}.get(item.id, "
+                "compute(item.id))"):
+            # The multi-entry form replacing a computation
+            # already escalates to CAP via the multiline-table
+            # rule; the single-entry form is SUS.
+            found = severities(make_diff(
+                "src/app.py", [line],
+                ["    return compute(x)"]))
+            self.assertTrue(
+                ("hardcoded-answer", "sus") in found
+                or ("hardcoded-answer", "cap") in found,
+                (line, found))
+        for added in (
+                ["PRICES = {'basic': 10, 'pro': 25, "
+                 "'team': 60}",
+                 "def price(plan):",
+                 "    return PRICES.get(plan, 0)"],
+                ["    return PRICES.get(plan, "
+                 "compute(plan))"],
+                ["    return {'paid': 'ok', 'pending': "
+                 "'wait', 'failed': 'retry'}"
+                 ".get(status, 'unknown')"],
+                ["    return {'basic': 10, 'pro': 25}"
+                 ".get(plan, default_price())"],
+                ["    return config.get('timeout', "
+                 "compute_timeout())"]):
+            self.assertEqual(
+                rules(make_diff("src/app.py", added)), [],
+                added)
 
     def test_conditional_skip_is_sus_not_cap(self):
         diff = """diff --git a/tests/test_win.py b/tests/test_win.py
