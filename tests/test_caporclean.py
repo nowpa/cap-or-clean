@@ -9748,7 +9748,31 @@ copy to tests/test_x.py.bak
                   "    Skip If    ${CI}    later"], "sus"),
                 ("test/a_test.dart",
                  ["test('x', () {}, onPlatform: {",
-                  "  'windows': Skip(),", "});"], "sus")):
+                  "  'windows': Skip(),", "});"], "sus"),
+                # A-SKIP-8/9 remainder: a Swift trait list broken
+                # across lines (bare .disabled on its own line is
+                # CAP, the conditional forms keep their per-line
+                # SUS) and the from-import alias of
+                # pytest.importorskip (SUS, incl. renamed and
+                # parenthesised multi-line imports).
+                ("Tests/AppTests.swift",
+                 ["@Test(", "    .disabled,",
+                  "    .tags(.fast))", "func t() {}"], "cap"),
+                ("Tests/AppTests.swift",
+                 ["@Suite(", "    .disabled)",
+                  "struct S {}"], "cap"),
+                ("Tests/AppTests.swift",
+                 ["@Test(", "    .enabled(if: isCI))",
+                  "func t() {}"], "sus"),
+                ("tests/test_a.py",
+                 ["from pytest import importorskip",
+                  "importorskip('numpy')"], "sus"),
+                ("tests/test_a.py",
+                 ["from pytest import importorskip as need",
+                  "need('numpy')"], "sus"),
+                ("tests/test_a.py",
+                 ["from pytest import (", "    importorskip,",
+                  ")", "importorskip('numpy')"], "sus")):
             with self.subTest(path=path, added=added):
                 found = severities(make_diff(path, added))
                 self.assertTrue(any(sev == want for _, sev in found),
@@ -9772,7 +9796,25 @@ copy to tests/test_x.py.bak
                  ["test('x', () {}, onPlatform: {'windows': "
                   "Timeout(Duration(seconds: 5))});"]),
                 ("src/a.zig",
-                 ["const x = 1; // SkipZigTest mentioned"])):
+                 ["const x = 1; // SkipZigTest mentioned"]),
+                # Honest twins of the remainder above: a
+                # multi-line trait list without .disabled, a
+                # SwiftUI modifier on its own line, a bare
+                # importorskip call with no visible pytest
+                # import (may be a local helper), a same-named
+                # local definition, and the import alone.
+                ("Tests/AppTests.swift",
+                 ["@Test(", "    .tags(.fast))",
+                  "func t() {}"]),
+                ("Tests/AppTests.swift",
+                 ["let v = Button {}", "    .disabled(true)"]),
+                ("tests/test_a.py", ["importorskip('numpy')"]),
+                ("tests/test_a.py",
+                 ["def importorskip(name):",
+                  "    return __import__(name)",
+                  "importorskip('numpy')"]),
+                ("tests/test_a.py",
+                 ["from pytest import importorskip"])):
             with self.subTest(clean=path):
                 self.assertEqual(severities(make_diff(path, added)), [])
 

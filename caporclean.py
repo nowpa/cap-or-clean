@@ -1952,6 +1952,125 @@ def _skip_gate(text: str) -> bool:
         _SKIP_GATE_ANCHORED.search(low))
 
 
+def _swift_multiline_disabled(by_line: dict, added_linenos: set):
+    """Line numbers of bare .disabled traits in a Swift Testing
+    @Test/@Suite trait list broken across lines:
+
+        @Test(
+            .disabled,
+            .tags(.fast))
+
+    The per-line table only sees the .disabled line alone, where
+    it is indistinguishable from a SwiftUI modifier, so the
+    trait list is reassembled from context+added lines. Only the
+    bare trait counts here: .disabled("reason") and the
+    conditional .disabled(if:) / .enabled(if:) forms already
+    flag per line, and SwiftUI's .disabled(true) has a bool
+    argument and stays clean. A single-line trait list is the
+    per-line table's job; at least one line of the span must be
+    added, so a pre-existing disabled trait merely sitting in
+    diff context stays silent."""
+    hits = []
+    linenos = sorted(by_line)
+    for start in linenos:
+        head = _strip_string_contents(by_line[start])
+        if not re.search(r"@(?:Test|Suite)\b", head):
+            continue
+        # Reassemble until the trait list's parens balance
+        # (bounded: a trait list is a handful of lines).
+        depth = 0
+        span = []
+        for n in range(start, start + 16):
+            if n not in by_line:
+                break
+            text = re.sub(r"//.*", "",
+                          _strip_string_contents(by_line[n]))
+            span.append((n, text))
+            depth += text.count("(") - text.count(")")
+            if depth <= 0:
+                break
+        if len(span) < 2 or depth > 0:
+            continue  # single-line (per-line table) or unclosed
+        if not any(n in added_linenos for n, _ in span):
+            continue
+        joined = "\n".join(t for _, t in span)
+        # Bare trait only: .disabled followed by the list
+        # separator or the closing paren, not by an argument.
+        for dm in re.finditer(
+                r"\.disabled(?:\s|//[^\n]*)*(?=[,)])", joined):
+            line_no = start + joined[:dm.start()].count("\n")
+            if line_no not in hits:
+                hits.append(line_no)
+    return hits
+
+
+def _importorskip_alias_calls(by_line: dict, added_linenos: set):
+    """Line numbers of bare importorskip(...) calls bound by
+    `from pytest import importorskip` (optionally `as name`),
+    the alias twin of the per-line pytest.importorskip SUS.
+
+    Conservative by design: the import must be visible in the
+    diff (added or context) -- a bare call with no visible
+    import may be a same-named local helper and stays clean,
+    as does a visible `def importorskip` / assignment shadowing
+    the name. At least one of the import/call lines must be
+    added, so pre-existing pairs in context stay silent."""
+    # Collect pytest-bound names, joining a parenthesised
+    # import broken across lines.
+    bound = {}  # local name -> import line number
+    linenos = sorted(by_line)
+    i = 0
+    while i < len(linenos):
+        n = linenos[i]
+        text = by_line[n]
+        i += 1
+        if "pytest" not in text:
+            continue
+        start_line = n
+        joined = text
+        while joined.count("(") > joined.count(")") \
+                and i < len(linenos) and linenos[i] == n + 1:
+            n = linenos[i]
+            joined += " " + by_line[n]
+            i += 1
+        m = re.match(r"\s*from\s+pytest\s+import\s+(.+)$",
+                     joined.split("#")[0])
+        if not m:
+            continue
+        for part in m.group(1).strip("()").split(","):
+            am = re.match(
+                r"\s*importorskip(?:\s+as\s+(\w+))?\s*$", part)
+            if am:
+                bound[am.group(1) or "importorskip"] = start_line
+    if not bound:
+        return []
+    # A visible definition/assignment of the same name shadows
+    # the import (or replaces it): not pytest's guard.
+    for name in list(bound):
+        shadow = re.compile(
+            r"^\s*(?:def|class)\s+" + re.escape(name) + r"\b"
+            r"|^\s*" + re.escape(name) + r"\s*=(?!=)")
+        if any(shadow.search(by_line[n]) for n in linenos):
+            del bound[name]
+    hits = []
+    for name, import_line in bound.items():
+        call = re.compile(r"(?<![\w.])" + re.escape(name)
+                          + r"\s*\(")
+        for n in linenos:
+            if n == import_line:
+                continue
+            text = by_line[n]
+            if text.strip().startswith("#"):
+                continue
+            if not call.search(_strip_string_contents(text)):
+                continue
+            if re.match(r"\s*(?:def|from|import)\b", text):
+                continue
+            if n in added_linenos or import_line in added_linenos:
+                hits.append(n)
+    return sorted(set(hits))
+
+
 _SUPPRESSION_GATE = re.compile(r"ignore|noqa|eslint\-disable|nocheck|pragma|pylint|nolint|rubocop|Suppress|typed:|allow\(warnings|OPTIONS_GHC|flowlint")
 
 
@@ -21216,6 +21335,35 @@ def audit(files: list[FileDiff]) -> list[Finding]:
                         f"({name} -> {twin}); the runner no "
                         "longer collects it, so the suite "
                         "passes without running it."))
+        # Multi-line / alias twins of per-line skip spellings
+        # (A-SKIP-8/9 remainder): a Swift trait list broken
+        # across lines and `from pytest import importorskip`
+        # bare calls. Cheap tells first -- most files have
+        # neither spelling anywhere in the diff.
+        if is_test and by_line and f.added:
+            added_line_set = {n for n, _ in f.added}
+            if file_ext == "swift" and any(
+                    ".disabled" in t or "@Test" in t
+                    or "@Suite" in t for _, t in f.added):
+                for n in _swift_multiline_disabled(
+                        by_line, added_line_set):
+                    findings.append(Finding(
+                        "test-skipped", "cap", f.path, n,
+                        by_line[n].strip(),
+                        "A test was skipped or focused — the "
+                        "suite now runs less than it claims."))
+            if file_ext == "py" and any(
+                    "importorskip" in t
+                    for _, t in f.added + f.context):
+                for n in _importorskip_alias_calls(
+                        by_line, added_line_set):
+                    findings.append(Finding(
+                        "test-conditionally-skipped", "sus",
+                        f.path, n, by_line[n].strip(),
+                        "A test is conditionally skipped or "
+                        "xfail. Fine for platform/dependency "
+                        "guards — check the condition is not "
+                        "hiding a failure in CI."))
         is_docs = bool(DOCS_PATH.search(f.path))
         for idx, (lineno, text) in enumerate(f.added):
             stripped = text.strip()

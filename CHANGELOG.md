@@ -21,6 +21,17 @@
   same-line Dart `onPlatform: … Skip()` SUS, and
   `pytest.importorskip(…)` SUS.)
 
+- A-SKIP-8/9 remainder now flags: a Swift Testing trait list
+  broken across lines (`@Test(` / `.disabled,` / `.tags(…)`,
+  `@Suite(` / `.disabled)`) is CAP (multi-line `.tags(…)`-only
+  lists and SwiftUI `.disabled(true)` stay clean, conditional
+  `.disabled(if:)` / `.enabled(if:)` keep their SUS), and bare
+  `importorskip(…)` bound by `from pytest import importorskip`
+  (including `as name` and parenthesised multi-line imports) is
+  SUS like `pytest.importorskip(…)`; a bare call with no
+  visible pytest import, or shadowed by a local definition,
+  stays clean.
+
 - Config narrowing spellings now flag (A-CFG-7~11
   mainstream): pytest `addopts` `--override-ini`/`-o`
   discovery keys (`testpaths=tests/unit`,
