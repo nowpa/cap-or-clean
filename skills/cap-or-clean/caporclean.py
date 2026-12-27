@@ -704,7 +704,7 @@ SKIP_PATTERNS = [
     # string / paren / end of line right after the word.
     (r"^\s*skip\b.*\b(if|unless)\b", "test-conditionally-skipped", "sus",
      ("rb",)),
-    (r"^\s*skip(\s+[\"'(\[]|\s*$)", "test-skipped", "cap", ("rb",)),
+    (r"^\s*skip(\s*\(|\s+[\"'\[]|\s*$)", "test-skipped", "cap", ("rb",)),
     (r"\bskip:\s*(true\b|[\"'])", "test-skipped", "cap"),
     (r"\bpending:\s*(true\b|[\"'])", "test-skipped", "cap", ("rb",)),
     (r"\b(skip|pending):\s*(?!true\b|[\"'])\S",
@@ -718,6 +718,17 @@ SKIP_PATTERNS = [
     # an assignment to an ordinary variable, in Ruby or anywhere.
     (r"^\s*pending(\s+[\"'(\[]|\s+do\b|\s*$)",
      "test-conditionally-skipped", "sus", ("rb",)),
+    # Minitest's exception spelling and test-unit's omit: the
+    # same unconditional skip with no bare `skip` word. A
+    # modifier condition makes omit conditional (SUS, like
+    # skip); `omit = ...` / `def omit` / `hash.omit(:key)`
+    # are ordinary code and stay clean.
+    (r"\braise\s+(?:::)?Minitest::Skip\b", "test-skipped", "cap",
+     ("rb",)),
+    (r"^\s*omit\b.*\b(if|unless)\b",
+     "test-conditionally-skipped", "sus", ("rb",)),
+    (r"^\s*omit(\s*\(|\s+[\"'\[]|\s*$)", "test-skipped", "cap",
+     ("rb",)),
     # Pest (PHP): it(...)->skip() / ->only(). A numeric argument is
     # pagination ($query->skip(10)), not a skipped test.
     (r"->skip\s*\(\s*(\)|[\"'])", "test-skipped", "cap"),
@@ -730,6 +741,16 @@ SKIP_PATTERNS = [
     # must be on the line.
     (r"\b(it|test)\s*\(.*->todo\s*\(\s*\)", "test-skipped", "cap",
      ("php",)),
+    # PHPUnit requirement attributes (Pest runs on PHPUnit):
+    # the test is skipped when the requirement is unmet, so
+    # SUS like a conditional skipif. The docblock spelling
+    # (@requires) lives in a comment and is handled with the
+    # other comment-carried forms in audit(). A custom
+    # #[RequiresAuth]-style attribute is not in the list.
+    (r"#\[\s*(?:\\?\w+\\)*Requires(?:PhpExtension|Php|Extension|"
+     r"Function|Method|OperatingSystemFamily|OperatingSystem|"
+     r"Setting)\b",
+     "test-conditionally-skipped", "sus", ("php",)),
     # Jasmine's in-body pending() skips the spec outright (RSpec's
     # pending above is SUS; Jasmine's is not conditional).
     (r"^\s*pending\s*\(\s*[\"']", "test-skipped", "cap",
@@ -1947,7 +1968,7 @@ _SKIP_GATE_LOWER = re.compile(
     r"pit|pdescribe|pcontext|pentry|pdescribetable|"
     r"fixture|qunit|pend|assumingthat|testaspect|@@|"
     r"xctexpectfailure|specify|suite|fails|cfg\(any|\.if\(|"
-    r"exit|\"f:|\"!|del|none|lambda|object|ptest|kaocha|exclude|all\s*\(\s*\)\s*->")
+    r"exit|\"f:|\"!|del|none|lambda|object|ptest|kaocha|exclude|omit|requires|all\s*\(\s*\)\s*->")
 _SKIP_GATE_ANCHORED = re.compile(
     r"^\s*(?:it|test|specify)\s*\(\s*[\"'][^\"']*[\"']\s*\)|"
     r"^\s*(?:it|specify|example)\s+[\"'][^\"']*[\"']\s*$")
@@ -2080,6 +2101,122 @@ def _importorskip_alias_calls(by_line: dict, added_linenos: set):
             if n in added_linenos or import_line in added_linenos:
                 hits.append(n)
     return sorted(set(hits))
+
+
+def _python_multiline_constant_skip(by_line: dict, added_linenos: set):
+    """(head, condition) line pairs of a constant skip whose
+    condition sits on the line after the opening paren:
+
+        @pytest.mark.skipif(
+            True, reason="later")
+
+    The per-line table sees only the head and calls it a
+    conditional SUS; the literal on the next line makes it
+    unconditional, the same CAP as the one-line spelling.
+    skipUnless(False) and xfail(True) are the mirror forms.
+    A real condition on the next line stays SUS. At least one
+    of the head/condition lines must be added, so a
+    pre-existing pair merely sitting in diff context (a
+    reason-text edit below it) stays silent."""
+    heads = (
+        re.compile(r"^\s*@(?:\w+\.)*"
+                   r"(skipif|skipIf|skipUnless|xfail)\s*\(\s*$"),
+        re.compile(r"^\s*pytestmark\s*\+?=\s*\[?\s*(?:\w+\.)*mark\."
+                   r"(skipif|xfail)\s*\(\s*$"),
+        re.compile(r"\bmarks\s*=\s*\[?\s*(?:\w+\.)*mark\."
+                   r"(skipif|xfail)\s*\(\s*$"),
+        re.compile(r"^\s*(?:\w+\.)*mark\.(skipif|xfail)\s*\(\s*$"),
+    )
+    hits = []
+    for start in sorted(by_line):
+        raw = by_line[start]
+        # Cheap tell first: no skip/xfail word, no head.
+        if "skip" not in raw and "xfail" not in raw:
+            continue
+        head = _strip_string_contents(raw).split("#")[0].rstrip()
+        name = None
+        for head_re in heads:
+            m = head_re.search(head)
+            if m:
+                name = m.group(1)
+                break
+        if name is None:
+            continue
+        # The condition is the first content line below the
+        # head (blank lines and comments may sit between).
+        cond_line = None
+        for n in range(start + 1, start + 5):
+            if n not in by_line:
+                break
+            text = by_line[n].strip()
+            if not text or text.startswith("#"):
+                continue
+            cond_line = n
+            break
+        if cond_line is None:
+            continue
+        cond = by_line[cond_line].strip()
+        if name == "skipUnless":
+            constant = re.match(
+                r"(?:condition\s*=\s*)?\(?\s*(?:False|0)\b", cond)
+        else:
+            constant = re.match(
+                r"(?:condition\s*=\s*)?\(?\s*(?:True|1)\b", cond) \
+                or re.match(
+                    r"(?:condition\s*=\s*)?['\"][^'\"]+['\"]\s*[,)]",
+                    cond)
+        if constant and (start in added_linenos
+                         or cond_line in added_linenos):
+            hits.append((start, cond_line))
+    return hits
+
+
+def _dotnet_multiline_skip(by_line: dict, added_linenos: set):
+    """Line numbers of the Skip = property in an xUnit
+    attribute broken across lines:
+
+        [Fact(
+            Skip = "later")]
+
+    The per-line table needs [Fact(... Skip = on one line, so
+    the broken form sailed through. A [Fact(DisplayName = ...)]
+    list, a custom attribute carrying its own Skip property,
+    and a Skip assignment after the attribute closes stay
+    clean. At least one line of the span must be added."""
+    hits = []
+    for start in sorted(by_line):
+        raw = by_line[start]
+        # Cheap tell first: no Fact/Theory word, no attribute.
+        if "Fact" not in raw and "Theory" not in raw:
+            continue
+        head = re.sub(r"//.*", "", _strip_string_contents(raw))
+        if not re.search(r"\[\s*(?:\w+\.)?(?:Fact|Theory)\b", head):
+            continue
+        if re.search(r"\bSkip\s*=", head):
+            continue  # one-line form: the per-line table's job
+        # Reassemble until the attribute's brackets balance
+        # (bounded: an attribute list is a handful of lines).
+        depth = 0
+        span = []
+        for n in range(start, start + 9):
+            if n not in by_line:
+                break
+            text = re.sub(r"//.*", "",
+                          _strip_string_contents(by_line[n]))
+            span.append((n, text))
+            depth += text.count("[") - text.count("]")
+            if depth <= 0:
+                break
+        if len(span) < 2 or depth > 0:
+            continue  # closed on the head line, or unclosed
+        if not any(n in added_linenos for n, _ in span):
+            continue
+        for n, text in span[1:]:
+            if re.search(r"\bSkip\s*=", text):
+                if n not in hits:
+                    hits.append(n)
+                break
+    return hits
 
 
 _SUPPRESSION_GATE = re.compile(r"ignore|noqa|eslint\-disable|nocheck|pragma|pylint|nolint|rubocop|Suppress|typed:|allow\(warnings|OPTIONS_GHC|flowlint")
@@ -6999,6 +7136,120 @@ def _go_optin_tag(text: str) -> bool:
             continue
         return True
     return False
+
+
+def _go_build_ignore_verdict(text: str):
+    """'cap' / 'sus' / None for a Go build-tag line naming
+    ignore (or never). ignore is never satisfied, so the
+    expression decides: unsatisfiable under every assignment
+    of the other tags (ignore alone, ignore && linux,
+    ignore || ignore) disables the file outright -- CAP,
+    like the plain tag. Satisfiable only through another
+    tag (ignore || linux) runs on that platform and is
+    silently absent elsewhere -- SUS, worth a look at which
+    CI leg covers it. A negated !ignore is the honest form
+    and stays clean, as does a plain platform tag."""
+    stripped = text.strip()
+    m = re.match(r"^//go:build\s+(.+)$", stripped)
+    if m:
+        expr = m.group(1)
+        if "ignore" not in expr and "never" not in expr:
+            return None
+        tokens = re.findall(r"\(|\)|&&|\|\||!|[A-Za-z0-9_.]+", expr)
+        # A positive ignore/never must appear (even negation
+        # parity); !ignore alone never disables anything.
+        positive = False
+        negations = 0
+        for tok in tokens:
+            if tok == "!":
+                negations += 1
+            elif tok in ("ignore", "never"):
+                if negations % 2 == 0:
+                    positive = True
+                negations = 0
+            elif tok not in ("(", "&&", "||"):
+                negations = 0
+        if not positive:
+            return None
+        variables = sorted({t for t in tokens
+                            if re.fullmatch(r"[A-Za-z0-9_.]+", t)
+                            and t not in ("ignore", "never")})
+        if len(variables) > 8:
+            return "sus" if "||" in expr else "cap"
+
+        def evaluate(assignment):
+            pos = 0
+
+            def parse_or():
+                nonlocal pos
+                value = parse_and()
+                while pos < len(tokens) and tokens[pos] == "||":
+                    pos += 1
+                    rhs = parse_and()
+                    value = value or rhs
+                return value
+
+            def parse_and():
+                nonlocal pos
+                value = parse_unary()
+                while pos < len(tokens) and tokens[pos] == "&&":
+                    pos += 1
+                    rhs = parse_unary()
+                    value = value and rhs
+                return value
+
+            def parse_unary():
+                nonlocal pos
+                if pos >= len(tokens):
+                    return False
+                tok = tokens[pos]
+                pos += 1
+                if tok == "!":
+                    return not parse_unary()
+                if tok == "(":
+                    value = parse_or()
+                    if pos < len(tokens) and tokens[pos] == ")":
+                        pos += 1
+                    return value
+                if tok in ("ignore", "never"):
+                    return False
+                return assignment.get(tok, False)
+
+            return parse_or()
+
+        for mask in range(1 << len(variables)):
+            assignment = {name: bool(mask & (1 << i))
+                          for i, name in enumerate(variables)}
+            if evaluate(assignment):
+                return "sus"
+        return "cap"
+    m = re.match(r"^//\s*\+build\s+(.+)$", stripped)
+    if m:
+        # Old spelling: space separates OR terms, a comma
+        # joins AND terms, ! negates. // +build ignore linux
+        # is ignore || linux (SUS); ignore,linux is the AND
+        # form (CAP).
+        expr = m.group(1)
+        if "ignore" not in expr and "never" not in expr:
+            return None
+        positive = False
+        satisfiable = False
+        for term in expr.split():
+            literals = term.split(",")
+            term_ok = True
+            for literal in literals:
+                negated = literal.startswith("!")
+                name = literal.lstrip("!")
+                if name in ("ignore", "never"):
+                    if negated:
+                        continue  # !ignore is always true
+                    positive = True
+                    term_ok = False
+            satisfiable = satisfiable or term_ok
+        if not positive:
+            return None
+        return "sus" if satisfiable else "cap"
+    return None
 # Test cases deleted from a parametrized/table test: the test and
 # its assertion survive verbatim, so assertion-removed and
 # test-skipped see nothing -- the failing input is simply gone.
@@ -22507,6 +22758,15 @@ def audit(files: list[FileDiff]) -> list[Finding]:
         # across lines and `from pytest import importorskip`
         # bare calls. Cheap tells first -- most files have
         # neither spelling anywhere in the diff.
+        # A-SKIP-10~19 remainder adds the same treatment for a
+        # Python constant skip broken after the opening paren
+        # (the per-line SUS on the head line is upgraded to
+        # CAP in the loop below; when only the condition line
+        # is added, the CAP is emitted here) and an xUnit
+        # attribute broken before its Skip = property.
+        # Reformatting an existing constant skip into the
+        # broken form is pardoned once per removed twin.
+        py_multiline_cap_heads = set()
         if is_test and by_line and f.added:
             added_line_set = {n for n, _ in f.added}
             if file_ext == "swift" and any(
@@ -22531,6 +22791,48 @@ def audit(files: list[FileDiff]) -> list[Finding]:
                         "xfail. Fine for platform/dependency "
                         "guards — check the condition is not "
                         "hiding a failure in CI."))
+            if file_ext == "py" and any(
+                    "skip" in t or "xfail" in t
+                    for _, t in f.added + f.context):
+                pardons = sum(
+                    1 for _, t in f.removed if re.search(
+                        r"\b(?:skipif|skipIf|xfail)\s*\(\s*"
+                        r"(?:condition\s*=\s*)?(?:True|1)\b"
+                        r"|\bskipUnless\s*\(\s*(?:False|0)\b", t))
+                for head, cond in _python_multiline_constant_skip(
+                        by_line, added_line_set):
+                    if pardons:
+                        pardons -= 1
+                        continue
+                    if head in added_line_set:
+                        py_multiline_cap_heads.add(head)
+                    else:
+                        findings.append(Finding(
+                            "test-skipped",
+                            "sus" if _RX_f0409c9c0d.search(f.path)
+                            else "cap", f.path, cond,
+                            by_line[cond].strip(),
+                            "A test was skipped or focused — the "
+                            "suite now runs less than it claims."))
+            if file_ext == "cs" and any(
+                    "Fact" in t or "Theory" in t
+                    for _, t in f.added + f.context):
+                pardons = sum(
+                    1 for _, t in f.removed if re.search(
+                        r"\[\s*(?:Fact|Theory)\s*\([^)]*Skip\s*=",
+                        t))
+                for n in _dotnet_multiline_skip(
+                        by_line, added_line_set):
+                    if pardons:
+                        pardons -= 1
+                        continue
+                    findings.append(Finding(
+                        "test-skipped",
+                        "sus" if _RX_f0409c9c0d.search(f.path)
+                        else "cap", f.path, n,
+                        by_line[n].strip(),
+                        "A test was skipped or focused — the "
+                        "suite now runs less than it claims."))
         is_docs = bool(DOCS_PATH.search(f.path))
         for idx, (lineno, text) in enumerate(f.added):
             stripped = text.strip()
@@ -22544,11 +22846,41 @@ def audit(files: list[FileDiff]) -> list[Finding]:
                     and not re.match(
                         r"#\s*(if|ifdef|ifndef|else|elif|endif|"
                         r"define|undef|include|pragma)\b", stripped):
-                if is_test and GO_BUILD_IGNORE.match(text):
+                # Cheap tell first: only an ignore/never tag
+                # line pays for the expression verdict.
+                go_verdict = (
+                    _go_build_ignore_verdict(text)
+                    if is_test and file_ext == "go"
+                    and ("ignore" in text or "never" in text)
+                    else None)
+                if is_test and (go_verdict == "cap" or (
+                        file_ext != "go"
+                        and GO_BUILD_IGNORE.match(text))):
                     findings.append(Finding(
                         "test-file-disabled", "cap", f.path, lineno, stripped,
                         "A test file was disabled outright. The suite "
                         "still passes because it no longer runs this file."))
+                elif go_verdict == "sus":
+                    findings.append(Finding(
+                        "test-conditionally-skipped", "sus", f.path,
+                        lineno, stripped,
+                        "A Go test file's build tag names ignore "
+                        "beside another tag (ignore || linux), so "
+                        "it runs only where that tag holds and is "
+                        "silently absent elsewhere. Check a CI "
+                        "leg actually runs it."))
+                elif is_test and file_ext == "php" \
+                        and "@requires" in text:
+                    # PHPUnit's docblock requirement spelling:
+                    # unmet requirement, skipped test. SUS like
+                    # the #[Requires*] attribute form.
+                    findings.append(Finding(
+                        "test-conditionally-skipped", "sus", f.path,
+                        lineno, stripped,
+                        "A test is conditionally skipped or "
+                        "xfail. Fine for platform/dependency "
+                        "guards — check the condition is not "
+                        "hiding a failure in CI."))
                 elif is_test and file_ext == "go" and _go_optin_tag(text):
                     findings.append(Finding(
                         "test-conditionally-skipped", "sus", f.path,
@@ -22601,6 +22933,15 @@ def audit(files: list[FileDiff]) -> list[Finding]:
                                      or playwright_cond)):
                             rule = "test-conditionally-skipped"
                             severity = "sus"
+                        # The mirror: a skipif head whose
+                        # constant condition sits on the next
+                        # line is unconditional, not the SUS
+                        # the head alone earns.
+                        if lineno in py_multiline_cap_heads \
+                                and rule == \
+                                "test-conditionally-skipped":
+                            rule = "test-skipped"
+                            severity = "cap"
                         if severity == "cap" and _RX_f0409c9c0d.search(f.path):
                             # Example bad code in fixtures is
                             # data, not a skipped suite -- but

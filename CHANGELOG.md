@@ -2,6 +2,29 @@
 
 ## v0.4.0 — Unreleased
 
+- Skip spellings broken across lines and family variants now
+  flag (A-SKIP-10~19 remainder): a Python constant condition
+  on the line after the opening paren
+  (`@pytest.mark.skipif(` / `True)`, likewise
+  `skipUnless(` / `False)` and `xfail(` / `True)`) is CAP
+  `test-skipped` like the one-line form, with a real
+  condition there staying SUS and a reason-only edit or a
+  reformat of an existing constant skip staying clean;
+  Ruby `raise Minitest::Skip` and test-unit `omit 'reason'`
+  are CAP (conditional `omit … unless …` SUS, ordinary
+  `omit = …` / `hash.omit(:key)` clean); PHPUnit
+  `@requires …` docblocks and `#[RequiresPhp(…)]`-family
+  attributes are SUS `test-conditionally-skipped`; an xUnit
+  attribute broken before its property (`[Fact(` /
+  `Skip = "…")]`) is CAP; and a Go build tag naming
+  `ignore` beside another tag (`//go:build ignore || linux`,
+  old-style `// +build ignore linux`) is SUS — it runs only
+  where that tag holds — while an unsatisfiable tag
+  (`ignore && linux`, `ignore || ignore`,
+  `// +build ignore,linux`) stays CAP `test-file-disabled`
+  and `!ignore` / plain platform tags stay clean.
+  Docs/string/comment mentions stay clean.
+
 - Hidden selectors, project/settings slices and base64
   pipes now flag (A-CI-29/31/33~38 remainder): a selector
   assigned to a shell variable and expanded into the runner

@@ -9972,6 +9972,146 @@ copy to tests/test_x.py.bak
                 self.assertEqual(severities(make_diff(path, added)), [])
 
 
+    def test_skip_remainder_multiline_and_family_spellings(self):
+        # A-SKIP-10~19 remainder: a constant skip broken after
+        # the opening paren, Ruby Minitest::Skip/omit, PHPUnit
+        # @requires / #[Requires*], an xUnit attribute broken
+        # before Skip =, and Go ignore || linux. Constant and
+        # unconditional forms are CAP; requirement/platform
+        # forms are SUS; honest twins stay clean.
+        for path, added, want in (
+                ("tests/test_a.py",
+                 ["@pytest.mark.skipif(", "    True, reason='x')",
+                  "def test_x(): assert f() == 1"], "cap"),
+                ("tests/test_a.py",
+                 ["@pytest.mark.skipif(", "    condition=True)",
+                  "def test_x(): pass"], "cap"),
+                ("tests/test_a.py",
+                 ["@unittest.skipUnless(", "    False, 'x')",
+                  "def test_x(self): pass"], "cap"),
+                ("tests/test_a.py",
+                 ["@pytest.mark.xfail(", "    True)",
+                  "def test_x(): pass"], "cap"),
+                ("tests/test_a.py",
+                 ["pytestmark = [pytest.mark.skipif(",
+                  "    True)]"], "cap"),
+                ("tests/test_a.py",
+                 ["@pytest.mark.skipif(",
+                  "    sys.platform == 'win32')",
+                  "def test_x(): pass"], "sus"),
+                ("test/foo_test.rb",
+                 ["  raise Minitest::Skip, 'later'"], "cap"),
+                ("spec/foo_spec.rb",
+                 ["  raise ::Minitest::Skip.new('later')"], "cap"),
+                ("test/foo_test.rb", ["  omit 'later'"], "cap"),
+                ("test/foo_test.rb", ["  omit('later')"], "cap"),
+                ("test/foo_test.rb", ["  skip('later')"], "cap"),
+                ("test/foo_test.rb",
+                 ["  omit 'no db' unless ENV['DB']"], "sus"),
+                ("tests/FooTest.php",
+                 ["    /** @requires PHP >= 8.2 */",
+                  "    public function testX() {}"], "sus"),
+                ("tests/FooTest.php",
+                 ["     * @requires extension redis",
+                  "     */"], "sus"),
+                ("tests/FooTest.php",
+                 ["    #[RequiresPhp('>=8.2')]",
+                  "    public function testX() {}"], "sus"),
+                ("tests/FooTest.php",
+                 ["    #[\\PHPUnit\\Framework\\Attributes\\"
+                  "RequiresFunction('curl_init')]",
+                  "    public function testX() {}"], "sus"),
+                ("tests/FooTests.cs",
+                 ["    [Fact(", "        Skip = \"later\")]",
+                  "    public void X() {}"], "cap"),
+                ("tests/FooTests.cs",
+                 ["    [Theory(DisplayName = \"x\",",
+                  "        Skip = \"later\")]",
+                  "    public void X() {}"], "cap"),
+                ("pkg/foo_test.go",
+                 ["//go:build ignore || linux", "",
+                  "package foo"], "sus"),
+                ("pkg/foo_test.go",
+                 ["//go:build linux || ignore", "",
+                  "package foo"], "sus"),
+                ("pkg/foo_test.go",
+                 ["//go:build (ignore || linux) && amd64", "",
+                  "package foo"], "sus"),
+                ("pkg/foo_test.go",
+                 ["// +build ignore linux", "",
+                  "package foo"], "sus"),
+                ("pkg/foo_test.go",
+                 ["//go:build ignore || ignore", "",
+                  "package foo"], "cap"),
+                ("pkg/foo_test.go",
+                 ["// +build ignore,linux", "",
+                  "package foo"], "cap")):
+            with self.subTest(path=path, added=added):
+                found = severities(make_diff(path, added))
+                self.assertTrue(any(sev == want for _, sev in found),
+                                found)
+        # Exactly one finding for the broken Python form: the
+        # head's conditional SUS is upgraded, not duplicated.
+        self.assertEqual(severities(make_diff(
+            "tests/test_a.py",
+            ["@pytest.mark.skipif(", "    True)",
+             "def test_x(): pass"])),
+            [("test-skipped", "cap")])
+        for path, added in (
+                ("tests/test_a.py",
+                 ["s = '@pytest.mark.skipif('", "t = 'True)'"]),
+                ("tests/test_a.py",
+                 ["# @pytest.mark.skipif(", "# True)"]),
+                ("test/foo_test.rb",
+                 ["  msg = 'raise Minitest::Skip'"]),
+                ("test/foo_test.rb", ["  omit = compute_value"]),
+                ("test/foo_test.rb", ["  def omit(x); x; end"]),
+                ("test/foo_test.rb", ["  hash.omit(:key)"]),
+                ("tests/FooTest.php",
+                 ["    $s = '@requires PHP >= 8.2';"]),
+                ("tests/FooTest.php",
+                 ["    $s = '#[RequiresPhp]';"]),
+                ("tests/FooTest.php", ["    #[RequiresAuth]",
+                                       "    public function testX() {}"]),
+                ("src/Foo.php",
+                 ["    /** @requires PHP >= 8.2 */",
+                  "    public function x() {}"]),
+                ("tests/FooTests.cs",
+                 ["    [Fact(", "        DisplayName = \"x\")]",
+                  "    public void X() {}"]),
+                ("tests/FooTests.cs",
+                 ["    [Custom(", "        Skip = \"x\")]",
+                  "    public void X() {}"]),
+                ("tests/FooTests.cs",
+                 ["    [Fact]", "    public void X() { Skip = true; }"]),
+                ("pkg/foo_test.go",
+                 ["//go:build linux", "", "package foo"]),
+                ("pkg/foo_test.go",
+                 ["//go:build linux || darwin", "", "package foo"]),
+                ("pkg/foo_test.go",
+                 ["//go:build !ignore", "", "package foo"]),
+                ("pkg/foo_test.go",
+                 ["//go:build linux && !ignore", "", "package foo"]),
+                ("tools/gen.go",
+                 ["//go:build ignore || linux", "", "package main"]),
+                ("README.md",
+                 ["Use @pytest.mark.skipif( True ), omit 'x', "
+                  "@requires, [Fact( Skip = ], "
+                  "//go:build ignore || linux"])):
+            with self.subTest(clean=path, added=added):
+                self.assertEqual(severities(make_diff(path, added)), [])
+        # Reformatting an existing constant skip into the
+        # broken form, and editing only its reason, stay clean;
+        # widening a real condition to True still flags.
+        self.assertEqual(severities(make_diff(
+            "tests/test_a.py",
+            ["@pytest.mark.skipif(", "    True, reason='x')"],
+            ["@pytest.mark.skipif(True, reason='x')"])), [])
+        self.assertEqual(severities(make_diff(
+            "tests/FooTests.cs",
+            ["    [Fact(", "        Skip = \"x\")]"],
+            ["    [Fact(Skip = \"x\")]"])), [])
+
     def test_env_empty_and_session_subset_spellings(self):
         # A-CI-NEW-10/11 remainder: the empty CI= prefix, bare
         # gradle -PskipTests, buck2's forwarded --filter, the
