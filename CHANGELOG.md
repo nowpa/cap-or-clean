@@ -16,6 +16,15 @@
   are SUS. `vm.skip(false)`, a `pending` variable, an
   ordinary `-Skip` argument on another cmdlet, docs,
   and a plain Go platform build tag stay clean.
+  Remainder forms now flag too: busted `pending` with a
+  variable/no message and Lua string sugar
+  (`pending(reason)`, `pending()`, `pending "…"`) and
+  Pester `-Skip:$true`/`-Pending:$true` are CAP,
+  `-Skip:$cond` is SUS, and `-Skip:$false` stays clean;
+  Elm `Test.skip` broken across lines and Midje
+  `pending-fact(s)` already flagged and are now pinned
+  by tests, with Elm/Clojure comment mentions and
+  `pending-fact-count`-style names staying clean.
 
 - More skip/focus spellings now flag (A-SKIP-22~30
   remainder): Expecto bare `ptest "name"` / `ftest "name"`

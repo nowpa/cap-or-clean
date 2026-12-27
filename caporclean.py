@@ -1158,13 +1158,19 @@ TEST_ONLY_PATTERNS = [
     # -Skip/-Pending switches, bats skip, Robot Pass
     # Execution, Perl todo_skip, D version(none) dead block,
     # Nim inline skip(). Conditional twins stay SUS
-    # (Pass Execution If, Foundry vm.skip(cond)); the honest
-    # forms (vm.skip(false), a pending variable, an ordinary
-    # -Skip argument on another cmdlet) stay clean. A plain
-    # Go platform build tag stays clean by calibration
+    # (Pass Execution If, Foundry vm.skip(cond), Pester
+    # -Skip:$cond); the honest forms (vm.skip(false),
+    # -Skip:$false, a pending variable, an ordinary -Skip
+    # argument on another cmdlet) stay clean. A plain Go
+    # platform build tag stays clean by calibration
     # (conditional compilation), like ignore || linux SUS.
-    (r"^\s*pending\s*\(\s*[\"']", "test-skipped", "cap",
-     ("lua",)),
+    # busted's pending takes an optional message, so every
+    # call spelling counts: pending(), pending(reason_var)
+    # and Lua's paren-free pending "…"/pending[[…]] sugar.
+    # A bare "pending some_var" is not valid Lua and a
+    # pending variable/assignment stays clean.
+    (r"^\s*pending\s*(?:\(|[\"']|\[\[|\{)", "test-skipped",
+     "cap", ("lua",)),
     (r"^\s*pending\s+[\"']", "test-skipped", "cap",
      ("cr", "purs")),
     (r"\b(itOnly|describeOnly)\s+[\"']", "test-focused", "cap",
@@ -1172,12 +1178,24 @@ TEST_ONLY_PATTERNS = [
     (r"\bTest\.(?:skip|todo)\b", "test-skipped", "cap",
      ("elm",)),
     (r"\bTest\.only\b", "test-focused", "cap", ("elm",)),
-    (r"\b(?:future|pending)-facts?\b", "test-skipped", "cap",
-     ("clj", "cljs")),
+    # Midje's future-fact/pending-fact(s) park the fact; a
+    # hyphenated ordinary name (pending-fact-count) is a
+    # different symbol and stays clean.
+    (r"\b(?:future|pending)-facts?(?![-\w])", "test-skipped",
+     "cap", ("clj", "cljs")),
     (r"\^:kaocha/focus\b", "test-focused", "cap",
      ("clj", "cljs")),
-    (r"^\s*(?:Describe|Context|It)\b.*-(?:Skip|Pending)\b",
+    # Pester's -Skip/-Pending are switch parameters: bare or
+    # -Skip:$true never runs (CAP), -Skip:$false runs and
+    # stays clean, and -Skip:$cond is the conditional twin
+    # (SUS, like vm.skip(cond)). PowerShell booleans are
+    # case-insensitive ($True/$FALSE count too).
+    (r"^\s*(?:Describe|Context|It)\b.*-(?:Skip|Pending)"
+     r"(?:\b(?!\s*:)|\s*:\s*\(?\s*(?:\$(?i:true)\b|1\b))",
      "test-skipped", "cap", ("ps1", "psm1")),
+    (r"^\s*(?:Describe|Context|It)\b.*-(?:Skip|Pending)"
+     r"\s*:\s*\(?\s*\$(?!(?i:true|false|null)\b)[A-Za-z_]",
+     "test-conditionally-skipped", "sus", ("ps1", "psm1")),
     (r"^\s*skip(?:\s+[\"']|\s*$)", "test-skipped", "cap",
      ("bats",)),
     (r"^(?:\s{2,}|\t+)(?:BuiltIn\.)?Pass Execution If"
@@ -23135,11 +23153,21 @@ def audit(files: list[FileDiff]) -> list[Finding]:
             # directives are the exception — they live in comments.
             if is_docs:
                 continue
-            if stripped[:1] in ("#", "/", "*", "<") \
-                    and COMMENT_ONLY.match(text) \
+            # Comment syntax is language-specific: -- and {-
+            # open comments in Elm, -- in Lua and ; in
+            # Clojure, where those same characters are
+            # operators elsewhere, so gate on the extension.
+            if (stripped[:1] in ("#", "/", "*", "<")
+                    and COMMENT_ONLY.match(text)
                     and not re.match(
                         r"#\s*(if|ifdef|ifndef|else|elif|endif|"
-                        r"define|undef|include|pragma)\b", stripped):
+                        r"define|undef|include|pragma)\b", stripped)) \
+                    or (file_ext == "elm"
+                        and stripped.startswith(("--", "{-"))) \
+                    or (file_ext == "lua"
+                        and stripped.startswith("--")) \
+                    or (file_ext in ("clj", "cljs", "cljc")
+                        and stripped.startswith(";")):
                 # Cheap tell first: only an ignore/never tag
                 # line pays for the expression verdict.
                 go_verdict = (

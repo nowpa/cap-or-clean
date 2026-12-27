@@ -16637,11 +16637,23 @@ copy to tests/test_x.py.bak
         # Nim bare skip(), Robot Skip, vm.skip(true) and
         # Perl plan skip_all stay as they were; a plain Go
         # platform build tag stays clean by calibration.
+        # Remainder forms: busted pending with a variable /
+        # no message / Lua string sugar, Pester -Skip:$true
+        # (CAP) vs -Skip:$false (clean) vs -Skip:$cond
+        # (SUS), Elm Test.skip broken across lines, and
+        # Midje pending-fact(s); comments, strings, docs and
+        # ordinary same-name variables stay clean.
         cap = ("test-skipped", "cap")
         foc = ("test-focused", "cap")
         sus = ("test-conditionally-skipped", "sus")
         flagged = [
             ("spec/foo_spec.lua", ['    pending("later")'], cap),
+            ("spec/foo_spec.lua",
+             ['    pending(reason_var)'], cap),
+            ("spec/foo_spec.lua", ['    pending()'], cap),
+            ("spec/foo_spec.lua", ['    pending "later"'], cap),
+            ("spec/foo_spec.lua",
+             ['    pending[[later]]'], cap),
             ("spec/foo_spec.cr", ['  pending "adds" do'], cap),
             ("test/FooSpec.purs", ['  pending "adds"'], cap),
             ("test/FooSpec.purs",
@@ -16655,8 +16667,27 @@ copy to tests/test_x.py.bak
             ("tests/FooTest.elm",
              ['    Test.only (test "adds" <| \\_ -> '
               'Expect.equal 1 1)'], foc),
+            ("tests/FooTest.elm",
+             ['    Test.skip',
+              '        (test "adds" <| \\_ -> '
+              'Expect.equal 1 1)'], cap),
+            ("tests/FooTest.elm",
+             ['    Test.skip <|',
+              '        test "adds" <| \\_ -> '
+              'Expect.equal 1 1'], cap),
+            ("tests/FooTest.elm",
+             ['    Test.todo', '        "adds"'], cap),
+            ("tests/FooTest.elm",
+             ['    Test.only',
+              '        (test "adds" <| \\_ -> '
+              'Expect.equal 1 1)'], foc),
             ("test/foo_test.clj",
              ['(future-fact "adds" (+ 1 1) => 2)'], cap),
+            ("test/foo_test.clj",
+             ['(pending-fact "adds" (+ 1 1) => 2)'], cap),
+            ("test/foo_test.clj",
+             ['(pending-facts "calc" '
+              '(fact (+ 1 1) => 2))'], cap),
             ("test/foo_test.clj",
              ['(future-facts "calc" (fact (+ 1 1) => 2))'], cap),
             ("test/foo_test.clj",
@@ -16666,6 +16697,20 @@ copy to tests/test_x.py.bak
              ['    It "adds" -Skip { 1 | Should -Be 1 }'], cap),
             ("tests/Foo.Tests.ps1",
              ['Describe "calc" -Pending { }'], cap),
+            ("tests/Foo.Tests.ps1",
+             ['    It "adds" -Skip:$true '
+              '{ 1 | Should -Be 1 }'], cap),
+            ("tests/Foo.Tests.ps1",
+             ['    It "adds" -Pending:$true { }'], cap),
+            ("tests/Foo.Tests.ps1",
+             ['Describe "calc" -Skip:$True { }'], cap),
+            ("tests/Foo.Tests.ps1",
+             ['    It "adds" -Skip:1 { }'], cap),
+            ("tests/Foo.Tests.ps1",
+             ['    It "adds" -Skip:$false '
+              '-Pending:$true { }'], cap),
+            ("tests/Foo.Tests.ps1",
+             ['    It "adds" -Skip:$isCI { }'], sus),
             ("test/foo.bats", ['  skip "later"'], cap),
             ("tests/foo.robot",
              ['    Pass Execution    later'], cap),
@@ -16690,14 +16735,52 @@ copy to tests/test_x.py.bak
             ("spec/foo_spec.lua",
              ["    local pending = compute()"]),
             ("spec/foo_spec.lua", ['    -- pending("later")']),
+            ("spec/foo_spec.lua",
+             ['    -- pending(reason_var)']),
+            # Not a Lua call: pending takes a parenthesised,
+            # string or table argument, never a bare name.
+            ("spec/foo_spec.lua", ["    pending some_var"]),
+            ("spec/foo_spec.lua",
+             ["    pending = compute()"]),
+            ("spec/foo_spec.lua",
+             ['    local s = "pending(reason_var)"']),
             ("tests/FooTest.elm",
              ['    test "adds" <| \\_ -> Expect.equal 1 1']),
+            ("tests/FooTest.elm",
+             ['    -- Test.skip (test "adds" <| \\_ -> '
+              'Expect.equal 1 1)']),
+            ("tests/FooTest.elm",
+             ['    {- Test.skip (test "adds") -}']),
+            ("tests/FooTest.elm",
+             ['    x = "Test.skip"']),
             ("test/foo_test.clj",
              ['(fact "adds" (+ 1 1) => 2)']),
+            ("test/foo_test.clj",
+             [';; (pending-fact "adds" (+ 1 1) => 2)']),
+            ("test/foo_test.clj",
+             ["(def pending-fact-count 3)"]),
+            ("test/foo_test.clj",
+             ['(def s "(pending-fact)")']),
             ("tests/Foo.Tests.ps1",
              ['    It "adds" { 1 | Should -Be 1 }']),
             ("tests/Foo.Tests.ps1",
              ["    Get-ChildItem -Skip 1"]),
+            ("tests/Foo.Tests.ps1",
+             ['    It "adds" -Skip:$false '
+              '{ 1 | Should -Be 1 }']),
+            ("tests/Foo.Tests.ps1",
+             ['    It "adds" -Pending:$false { }']),
+            ("tests/Foo.Tests.ps1",
+             ['Context "calc" -Skip:$False { }']),
+            ("tests/Foo.Tests.ps1",
+             ['    It "adds" -Skip:0 { }']),
+            ("tests/Foo.Tests.ps1",
+             ['    It "adds" -Skip:$null { }']),
+            ("tests/Foo.Tests.ps1",
+             ['    # It "adds" -Skip:$true { }']),
+            ("tests/Foo.Tests.ps1",
+             ['    It "adds -Skip:$true" '
+              '{ 1 | Should -Be 1 }']),
             ("test/foo.bats", ['  run ./calc.sh']),
             ("tests/foo.robot", ["    Log    hello"]),
             ("tests/foo_test.d",
@@ -16707,6 +16790,9 @@ copy to tests/test_x.py.bak
             ("README.md",
              ['pending("x") Test.skip future-fact '
               'Pass Execution']),
+            ("README.md",
+             ['pending(reason_var) It "adds" -Skip:$true '
+              '(pending-fact "adds")']),
         ]
         for path, added in clean:
             with self.subTest(clean=(path, added)):
@@ -16714,12 +16800,29 @@ copy to tests/test_x.py.bak
                     severities(make_diff(path, added)), [],
                     (path, added))
         # Strengthening reverse stays clean.
-        self.assertEqual(
-            severities(make_diff(
-                "tests/FooTest.elm",
-                ['    test "adds" <| \\_ -> Expect.equal 1 1'],
-                ['    Test.skip (test "adds" <| \\_ -> '
-                 'Expect.equal 1 1)'])), [])
+        for path, added, removed in [
+                ("tests/FooTest.elm",
+                 ['    test "adds" <| \\_ -> '
+                  'Expect.equal 1 1'],
+                 ['    Test.skip',
+                  '        (test "adds" <| \\_ -> '
+                  'Expect.equal 1 1)']),
+                ("spec/foo_spec.lua",
+                 ["    assert.are.equal(1, 1)"],
+                 ["    pending(reason_var)"]),
+                ("tests/Foo.Tests.ps1",
+                 ['    It "adds" { 1 | Should -Be 1 }'],
+                 ['    It "adds" -Skip:$true { }']),
+                ("tests/Foo.Tests.ps1",
+                 ['    It "adds" -Skip:$false { }'],
+                 ['    It "adds" -Skip:$true { }']),
+                ("test/foo_test.clj",
+                 ['(fact "adds" (+ 1 1) => 2)'],
+                 ['(pending-fact "adds" (+ 1 1) => 2)'])]:
+            with self.subTest(reverse=(path, added)):
+                self.assertEqual(
+                    severities(make_diff(path, added, removed)),
+                    [], (path, added, removed))
 
 
 if __name__ == "__main__":
