@@ -2,6 +2,17 @@
 
 ## v0.4.0 — Unreleased
 
+- Coverage/status gates switched off in their own config now
+  flag: vitest/vite `coverage: { enabled: false }` (CAP,
+  same-line or bare under a `coverage:` block; the `browser:`
+  twin stays clean) and `typecheck: { enabled: false }`
+  (SUS), `bunfig.toml` `coverage = false` and a lowered
+  `coverageThreshold` (scalar or per-metric), and codecov
+  status `project:`/`patch:`/`default:` set to `off`/`false`
+  (SUS). `enabled: true`, `on`, and a raised threshold stay
+  clean; filename-gated, so a test fixture quoting the
+  spelling stays clean.
+
 - Checker-silenced: `disable=all` in `pylintrc`/`.pylintrc`
   (and under a `[pylint]` section) and stylelint
   `ignoreFiles` covering `src`/`app`/`lib` now flag SUS

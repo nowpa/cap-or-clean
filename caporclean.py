@@ -11409,7 +11409,8 @@ def _a_round_adjust(files, findings):
                      "frozen", "immutable", "GIT_LFS",
                      "ignore-scripts", "cancel-in-progress",
                      "enableAssertions", "zend.assertions",
-                     "Ounchecked", "npm install")
+                     "Ounchecked", "npm install", "vite.config",
+                     "bunfig", "codecov", "typecheck")
         _added_lines = f.added if any(
             x in added_text or x in f.path
             for x in _triggers) else []
@@ -11791,6 +11792,85 @@ def _a_round_adjust(files, findings):
                          r"checkCoverage\s*:\s*false", t):
                 add("coverage-lowered", "cap", f, n, t,
                     "Coverage check disabled.")
+            # Coverage/status gates switched off in their own
+            # config: vitest/vite coverage/typecheck
+            # enabled:false, bunfig coverage off /
+            # coverageThreshold lowered, codecov status
+            # project/patch off. Filename-gated, so a test
+            # fixture quoting the spelling stays clean;
+            # enabled:true, on, and a raised threshold too.
+            _base = f.path.rsplit("/", 1)[-1].lower()
+            if re.match(r"(?:vitest|vite)\.(?:config|workspace)\.",
+                        _base):
+                m = re.search(
+                    r"\b(coverage|typecheck)['\"]?\s*:\s*\{[^}]*"
+                    r"\benabled['\"]?\s*:\s*false\b", t)
+                _gate = m.group(1) if m else None
+                if _gate is None and re.match(
+                        r"['\"]?enabled['\"]?\s*:\s*false\b", s):
+                    # Bare enabled:false: the nearest block
+                    # opener above it in this hunk names the
+                    # gate (browser: { enabled: false } is a
+                    # different switch and stays clean).
+                    for _ln, _lt in sorted(
+                            f.context + f.added, reverse=True):
+                        if _ln >= n:
+                            continue
+                        if _ln < n - 25:
+                            break
+                        _om = re.match(
+                            r"\s*['\"]?(\w+)['\"]?\s*:\s*\{",
+                            _lt)
+                        if _om:
+                            if _om.group(1) in ("coverage",
+                                                "typecheck"):
+                                _gate = _om.group(1)
+                            break
+                if _gate == "coverage":
+                    add("coverage-lowered", "cap", f, n, t,
+                        "Vitest coverage enabled:false: the "
+                        "coverage gate no longer runs.")
+                elif _gate == "typecheck":
+                    add("checker-silenced", "sus", f, n, t,
+                        "Vitest typecheck enabled:false: type "
+                        "errors in tests no longer fail.")
+            if _base == "bunfig.toml":
+                if re.match(r"coverage\s*=\s*false\b", s):
+                    add("coverage-lowered", "cap", f, n, t,
+                        "bunfig coverage = false: the coverage "
+                        "gate no longer runs.")
+                if "coverageThreshold" in t:
+                    def _bun_thr(x):
+                        d = {k: float(v) for k, v in re.findall(
+                            r"\b(line|function|statement)s?\s*="
+                            r"\s*(\d+(?:\.\d+)?)", x)}
+                        if d:
+                            return d
+                        m = re.search(
+                            r"coverageThreshold\s*=\s*"
+                            r"(\d+(?:\.\d+)?)", x)
+                        return {"": float(m.group(1))} if m else {}
+                    _new_thr = _bun_thr(t)
+                    _old_thr = {}
+                    for _, _rt in f.removed:
+                        _old_thr.update(_bun_thr(_rt))
+                    if any(k in _old_thr and v < _old_thr[k]
+                           for k, v in _new_thr.items()):
+                        add("coverage-lowered", "cap", f, n, t,
+                            "bunfig coverageThreshold lowered: "
+                            "the coverage bar dropped.")
+            if _base in ("codecov.yml", "codecov.yaml",
+                         ".codecov.yml", ".codecov.yaml"):
+                if re.search(r"\b(project|patch)\s*:\s*"
+                             r"['\"]?(?:off|false)\b", t) or (
+                        re.match(r"default\s*:\s*['\"]?"
+                                 r"(?:off|false)\b", s)
+                        and re.search(r"status|project|patch",
+                                      kept_text)):
+                    add("coverage-lowered", "sus", f, n, t,
+                        "Codecov status check switched off: "
+                        "coverage can drop without a failing "
+                        "status.")
             if not f.path.endswith(".py") and re.search(
                     r"--updateSnapshot\b", t):
                 add("snapshot-without-source", "sus", f, n, t,

@@ -9645,6 +9645,93 @@ copy to tests/test_x.py.bak
             [])
 
 
+    def test_coverage_status_gate_switched_off(self):
+        # A-CFG-21 mainstream subset: the gate switched off in
+        # its own config. Sonar qualitygate.wait=false and
+        # Lighthouse error->warn / minScore already flag.
+        flagged = [
+            ("vitest.config.ts",
+             ["    coverage: { enabled: false },"],
+             ["    coverage: { enabled: true },"],
+             ("coverage-lowered", "cap")),
+            ("vite.config.ts",
+             ["    coverage: { enabled: false, provider: 'v8' },"],
+             [], ("coverage-lowered", "cap")),
+            ("vitest.config.ts",
+             ["    coverage: {", "      enabled: false,"],
+             ["      enabled: true,"],
+             ("coverage-lowered", "cap")),
+            ("vitest.config.ts",
+             ["    typecheck: { enabled: false },"],
+             ["    typecheck: { enabled: true },"],
+             ("checker-silenced", "sus")),
+            ("bunfig.toml", ["coverage = false"],
+             ["coverage = true"], ("coverage-lowered", "cap")),
+            ("bunfig.toml", ["coverageThreshold = 0.5"],
+             ["coverageThreshold = 0.9"],
+             ("coverage-lowered", "cap")),
+            ("bunfig.toml",
+             ["coverageThreshold = { line = 0.5, function = 0.9 }"],
+             ["coverageThreshold = { line = 0.9, function = 0.9 }"],
+             ("coverage-lowered", "cap")),
+            ("codecov.yml", ["      project: off"],
+             ["      project: on"], ("coverage-lowered", "sus")),
+            ("codecov.yml", ["      patch: off"],
+             ["      patch: on"], ("coverage-lowered", "sus")),
+            (".codecov.yml", ["      patch: false"], [],
+             ("coverage-lowered", "sus")),
+        ]
+        for path, added, removed, want in flagged:
+            with self.subTest(flagged=added):
+                self.assertIn(want, severities(
+                    make_diff(path, added, removed)))
+        # Bare enabled:false under a coverage: block (context
+        # names the gate); the browser: twin stays clean.
+        bare = ("diff --git a/vitest.config.ts b/vitest.config.ts\n"
+                "--- a/vitest.config.ts\n+++ b/vitest.config.ts\n"
+                "@@ -1,5 +1,5 @@\n   test: {\n     %s: {\n"
+                "-      enabled: true,\n+      enabled: false,\n"
+                "       provider: 'v8',\n")
+        self.assertIn(("coverage-lowered", "cap"),
+                      severities(bare % "coverage"))
+        self.assertEqual(severities(bare % "browser"), [])
+        # Codecov default: off under status/project.
+        codecov = ("diff --git a/codecov.yml b/codecov.yml\n"
+                   "--- a/codecov.yml\n+++ b/codecov.yml\n"
+                   "@@ -1,4 +1,4 @@\n coverage:\n   status:\n"
+                   "     project:\n-      default: %s\n"
+                   "+      default: %s\n")
+        self.assertIn(("coverage-lowered", "sus"),
+                      severities(codecov % ("on", "off")))
+        self.assertEqual(severities(codecov % ("off", "on")), [])
+        clean = [
+            ("vitest.config.ts",
+             ["    coverage: { enabled: true },"],
+             ["    coverage: { enabled: false },"]),
+            ("vitest.config.ts",
+             ["    typecheck: { enabled: true },"], []),
+            ("bunfig.toml", ["coverage = true"],
+             ["coverage = false"]),
+            ("bunfig.toml", ["coverageThreshold = 0.9"],
+             ["coverageThreshold = 0.5"]),
+            ("bunfig.toml", ["coverageThreshold = 0.9"],
+             ["coverageThreshold = 0.9"]),
+            ("codecov.yml", ["      project: on"],
+             ["      project: off"]),
+            ("codecov.yml", ["      patch: on"], []),
+            # A test fixture quoting the spellings is not a
+            # config: only the named config files flag.
+            ("tests/test_caporclean.py",
+             ['    x = "coverage: { enabled: false }"'], []),
+            ("tests/test_caporclean.py",
+             ["    y = 'project: off'"], []),
+        ]
+        for path, added, removed in clean:
+            with self.subTest(clean=added):
+                self.assertEqual(severities(
+                    make_diff(path, added, removed)), [])
+
+
     def test_conftest_and_governance_spellings(self):
         ci = ".github/workflows/ci.yml"
         for path, added, removed in (
