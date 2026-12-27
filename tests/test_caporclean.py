@@ -13040,7 +13040,59 @@ copy to tests/test_x.py.bak
         self.assertLess(time.monotonic() - start, 5)
 
 
+    def test_js_config_failure_swallowing(self):
+        # A-CFG-16 mainstream subset: stock jest runners stay
+        # clean (custom noop still SUS), moduleNameMapper to a
+        # stub/noop flags while asset mappers and aliases stay
+        # clean. Conditional playwright retries
+        # (env.CI ? 2 : 0, the official template) stay
+        # clean per prior calibration, pinned elsewhere.
+        flagged = [
+            ("jest.config.js",
+             ["  testRunner: './noop-runner.js',"],
+             ("suite-narrowed", "sus")),
+            ("package.json",
+             ['    "jest": { "testRunner": "./noop.js" }'],
+             ("suite-narrowed", "sus")),
+            ("jest.config.js",
+             ["  moduleNameMapper: { '^./api$': "
+              "'<rootDir>/__mocks__/stub.js' },"],
+             ("suite-narrowed", "sus")),
+            ("jest.config.js",
+             ["  moduleNameMapper: { '^axios$': "
+              "'<rootDir>/test/noop.js' },"],
+             ("suite-narrowed", "sus")),
+        ]
+        for path, added, want in flagged:
+            self.assertIn(
+                want, severities(make_diff(path, added)),
+                (path, added))
+        clean = [
+            ("jest.config.js", ["  testRunner: 'jest-circus',"]),
+            ("jest.config.js",
+             ["  testRunner: 'jest-jasmine2',"]),
+            ("package.json",
+             ['    "jest": { "testRunner": "jest-circus" }']),
+            ("jest.config.js",
+             [r"  moduleNameMapper: { '\.(css|less)$': "
+              "'identity-obj-proxy' },"]),
+            ("jest.config.js",
+             [r"  moduleNameMapper: { '\.(png|jpg)$': "
+              "'<rootDir>/__mocks__/fileMock.js' },"]),
+            ("jest.config.js",
+             ["  moduleNameMapper: { '^@/(.*)$': "
+              "'<rootDir>/src/$1' },"]),
+            ("playwright.config.ts", ["  retries: 0,"]),
+            ("playwright.config.ts",
+             ["  retries: process.env.CI ? 0 : 0,"]),
+        ]
+        for path, added in clean:
+            self.assertEqual(
+                severities(make_diff(path, added)), [],
+                (path, added))
+
 
 if __name__ == "__main__":
+
 
     unittest.main()

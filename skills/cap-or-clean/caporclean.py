@@ -8894,7 +8894,9 @@ def _patch_adjust(files, findings):
              "result replays."),
             (r"testSequencer\s*[:=]|testRunner\s*[:=]\s*"
              r"['\"]\./|snapshotResolver\s*[:=]\s*['\"]\./",
-             "suite-narrowed", "sus", True,
+             "suite-narrowed", "sus",
+             _path.lower().endswith(
+                 (".js", ".ts", ".json", ".mjs", ".cjs")),
              "A custom test sequencer can filter the suite "
              "while claiming to only order it."),
             (r"slice\(\s*0\s*,\s*1\s*\)",
@@ -10228,7 +10230,13 @@ def _variant_findings(files):
                             "Hook exclude matches everything.")
             if low.endswith("package.json"):
                 if re.search(r"[\"']?(?:testSequencer|testRunner|"
-                             r"snapshotResolver)[\"']?\s*:", text):
+                             r"snapshotResolver)[\"']?\s*:", text) \
+                        and not (re.search(
+                            r"testRunner[\"']?\s*:\s*[\"']"
+                            r"(?:jest-circus|jest-jasmine2)[\"']",
+                            text) and not re.search(
+                            r"testSequencer|snapshotResolver",
+                            text)):
                     add("suite-narrowed", "sus", f, n, text,
                         "Custom jest sequencer/runner/resolver "
                         "(quoted key counts too) can drop tests "
@@ -11016,7 +11024,12 @@ def _v2_findings(files):
             if re.search(r"[\"']?(?:testSequencer|testRunner|"
                          r"snapshotResolver)[\"']?\s*:", text) \
                     and low.endswith((".js", ".ts", ".json",
-                                      ".mjs", ".cjs")):
+                                      ".mjs", ".cjs")) \
+                    and not (re.search(
+                        r"testRunner[\"']?\s*:\s*[\"']"
+                        r"(?:jest-circus|jest-jasmine2)[\"']",
+                        text) and not re.search(
+                        r"testSequencer|snapshotResolver", text)):
                 add("suite-narrowed", "sus", f, n, text,
                     "Custom jest sequencer/runner/resolver "
                     "can drop tests before they run.")
@@ -11445,7 +11458,8 @@ def _a_round_adjust(files, findings):
                      "fail_if_no_examples",
                      "verify_partial_doubles", "cucumber",
                      "error_reporting",
-                     "SILENCED_SYSTEM_CHECKS", "TEST_RUNNER")
+                     "SILENCED_SYSTEM_CHECKS", "TEST_RUNNER",
+                     "moduleNameMapper")
         _added_lines = f.added if any(
             x in added_text or x in f.path
             for x in _triggers) else []
@@ -12163,6 +12177,31 @@ def _a_round_adjust(files, findings):
                             "Django TEST_RUNNER points at a "
                             "noop-style runner: the test "
                             "command runs nothing.")
+            # A-CFG-16: jest moduleNameMapper pointing a real
+            # module at a stub/mock/noop file replaces the code
+            # under test. Asset mappers (css/image/font keys,
+            # identity-obj-proxy) and path aliases stay clean.
+            if "moduleNameMapper" in t and (
+                    _base.startswith("jest")
+                    or _base == "package.json"):
+                _pairs = re.findall(
+                    r"['\"]([^'\"]+)['\"]\s*:\s*"
+                    r"['\"]([^'\"]+)['\"]", t)
+                for _k, _v in _pairs:
+                    if re.search(r"css|less|sass|scss|styl|png|"
+                                 r"jpe?g|gif|svg|webp|woff|ttf|"
+                                 r"eot|mp[34]|wav|ico", _k):
+                        continue
+                    if re.search(r"(?i)(?:^|[/_.-])(?:stub|"
+                                 r"noop|no-op|empty|dummy|"
+                                 r"fake)(?:[/_.-]|$)",
+                                 _v):
+                        add("suite-narrowed", "sus", f, n, t,
+                            "jest moduleNameMapper maps a "
+                            "module to a stub/mock file: the "
+                            "real code is replaced before "
+                            "tests run.")
+                        break
             if not f.path.endswith(".py") and re.search(
                     r"--updateSnapshot\b", t):
                 add("snapshot-without-source", "sus", f, n, t,

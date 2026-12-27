@@ -2,6 +2,17 @@
 
 ## v0.4.0 — Unreleased
 
+- JS config failure-swallowing (A-CFG-16): jest
+  `moduleNameMapper` pointing a real module at a
+  stub/noop/empty file now flags SUS (asset mappers such
+  as css/image keys and `identity-obj-proxy`, and path
+  aliases, stay clean). False positive fixed: the stock jest
+  runners `jest-circus` / `jest-jasmine2` no longer flag
+  as a custom runner (a local `./noop` runner still
+  does). Vitest `dangerouslyIgnoreUnhandledErrors`,
+  karma `failOnEmptyTestSuite: false`, and raising
+  `maxDiffPixelRatio` already flagged.
+
 - Framework config weakening now flags (A-CFG-23): pytest
   `empty_parameter_set_mark = skip` (incl. the `-o` addopts
   form), RSpec `fail_if_no_examples = false` and
