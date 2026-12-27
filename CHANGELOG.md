@@ -2,6 +2,27 @@
 
 ## v0.4.0 — Unreleased
 
+- pwsh/cmd tail resets and language wrappers that discard a
+  check's exit status now flag (A-CI-PARDON-NEW4-3/4
+  mainstream): a single-line `pytest; $LASTEXITCODE = 0` /
+  `pytest & ver > nul` / `pytest & cd .` is CAP, the same
+  reset tail in a run block or a `scripts/test.ps1`-style
+  check script is SUS like the existing pwsh/cmd no-op tail,
+  and Go `exec.Command("pytest").Run()`, Rust
+  `Command::new("pytest").status().unwrap()`, Java
+  `ProcessBuilder(...).start().waitFor()`, C#
+  `Process.Start("pytest").WaitForExit()`, Elixir
+  `System.cmd("pytest", [])` and PHP `proc_close($p)` (the
+  process opened on a check) are CAP when the status is
+  dropped; propagating it (`exit $LASTEXITCODE`,
+  `os.Exit(1)` on the error, `System.exit(code)`,
+  `Environment.Exit(p.ExitCode)`, `System.halt(status)`,
+  `exit(proc_close($p))`), checking it, and
+  string/comment/docs/fixture mentions stay clean. (Already
+  caught before this round: the multi-line pwsh/cmd no-op
+  tail under an explicit `shell: pwsh`/`cmd`, and the
+  node/perl/php wrapper spellings.)
+
 - Tautology and mock/isinstance downgrade checks now cover
   their respellings without flagging honest twins
   (A-ASSERT-11~13 remainder): parenthesised, respaced,

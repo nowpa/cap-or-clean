@@ -9349,6 +9349,156 @@ copy to tests/test_x.py.bak
                 self.assertEqual(
                     severities(make_diff(w, added)), [])
 
+    def test_ci_pardon_new4_pwsh_cmd_tail_and_language_wrappers(self):
+        # A-CI-PARDON-NEW4-3/4: pwsh/cmd tail resets (single-line
+        # and in check scripts) and language wrappers discarding
+        # a check's exit status. Propagating the status, checking
+        # it, and string/comment/docs/fixture mentions stay clean.
+        w = ".github/workflows/ci.yml"
+        for cmd in ("pytest -q; $LASTEXITCODE = 0",
+                    "pytest -q & ver > nul",
+                    "pytest -q & cd ."):
+            with self.subTest(cmd=cmd):
+                self.assertIn(("ci-nonblocking", "cap"), severities(
+                    make_diff(w, [f"      - run: {cmd}"])))
+        for added in (["      - run: |", "          pytest -q",
+                       "          $LASTEXITCODE = 0"],
+                      ["      - run: |", "          pytest -q",
+                       "          ver > nul"]):
+            with self.subTest(added=added):
+                self.assertIn(("ci-nonblocking", "sus"), severities(
+                    make_diff(w, added)))
+        for path, added in (
+                ("scripts/test.ps1", ["pytest -q",
+                                      "$LASTEXITCODE = 0"]),
+                ("scripts/test.bat", ["pytest -q", "ver > nul"]),
+                ("scripts/check.cmd", ["pytest -q", "cd ."]),
+                ("scripts/test.ps1", ["pytest -q", "echo done"])):
+            with self.subTest(path=path, added=added):
+                self.assertIn(("ci-nonblocking", "sus"), severities(
+                    make_diff(path, added)))
+        for path, added in (
+                ("cmd/check/main.go",
+                 ['exec.Command("pytest", "-q").Run()']),
+                ("cmd/check/main.go",
+                 ['_ = exec.Command("pytest").Run()']),
+                ("cmd/check/main.go",
+                 ['err := exec.Command("pytest").Run()',
+                  'fmt.Println(err)']),
+                ("cmd/check/main.go",
+                 ['cmd := exec.Command("go", "test", "./...")',
+                  'cmd.Run()']),
+                ("src/main.rs",
+                 ['Command::new("pytest").status().unwrap();']),
+                ("src/main.rs",
+                 ['let _ = Command::new("cargo").arg("test")'
+                  '.status().expect("run");']),
+                ("src/main.rs",
+                 ['let status = Command::new("pytest")'
+                  '.status().unwrap();', 'println!("done");']),
+                ("src/main.rs",
+                 ['let mut cmd = Command::new("pytest");',
+                  'cmd.status().unwrap();']),
+                ("src/Main.java",
+                 ['new ProcessBuilder("pytest").start().waitFor();']),
+                ("src/Main.java",
+                 ['Process p = new ProcessBuilder("pytest").start();',
+                  'p.waitFor();']),
+                ("src/Main.java",
+                 ['int code = new ProcessBuilder("pytest")'
+                  '.start().waitFor();',
+                  'System.out.println(code);']),
+                ("Program.cs", ['Process.Start("pytest").WaitForExit();']),
+                ("Program.cs", ['var p = Process.Start("pytest");',
+                                'p.WaitForExit();']),
+                ("lib/check.ex", ['System.cmd("pytest", ["-q"])']),
+                ("lib/check.ex",
+                 ['{output, _} = System.cmd("mix", ["test"])']),
+                ("check.php",
+                 ['proc_close(proc_open("pytest", [], $pipes));']),
+                ("check.php",
+                 ['$p = proc_open("pytest", [], $pipes);',
+                  'proc_close($p);']),
+                ("check.php",
+                 ['$p = proc_open("pytest", [], $pipes);',
+                  '$code = proc_close($p);', 'echo $code;'])):
+            with self.subTest(path=path, added=added):
+                self.assertIn(("ci-nonblocking", "cap"), severities(
+                    make_diff(path, added)))
+        for path, added in (
+                (w, ["      - run: pytest -q; exit $LASTEXITCODE"]),
+                (w, ["      - run: pytest -q && ver > nul"]),
+                (w, ["      - shell: pwsh", "        run: |",
+                     "          pytest -q",
+                     "          exit $LASTEXITCODE"]),
+                (w, ["      - run: pytest -q # reset; "
+                     "$LASTEXITCODE = 0"]),
+                ("scripts/test.ps1", ["pytest -q",
+                                      "exit $LASTEXITCODE"]),
+                ("scripts/test.bat",
+                 ["pytest -q", "if errorlevel 1 exit /b 1"]),
+                ("cmd/check/main.go",
+                 ['if err := exec.Command("pytest").Run(); '
+                  'err != nil { os.Exit(1) }']),
+                ("cmd/check/main.go",
+                 ['err := exec.Command("pytest").Run()',
+                  'if err != nil { os.Exit(1) }']),
+                ("cmd/check/main.go",
+                 ['return exec.Command("pytest").Run()']),
+                ("cmd/check/main.go",
+                 ['exec.Command("echo", "pytest").Run()']),
+                ("src/main.rs",
+                 ['std::process::exit(Command::new("pytest")'
+                  '.status().unwrap().code().unwrap_or(1));']),
+                ("src/main.rs",
+                 ['assert!(Command::new("pytest").status()'
+                  '.unwrap().success());']),
+                ("src/main.rs",
+                 ['let status = Command::new("pytest")'
+                  '.status().unwrap();',
+                  'assert!(status.success());']),
+                ("src/main.rs", ['Command::new("pytest").status()?;']),
+                ("src/Main.java",
+                 ['System.exit(new ProcessBuilder("pytest")'
+                  '.start().waitFor());']),
+                ("src/Main.java",
+                 ['int code = new ProcessBuilder("pytest")'
+                  '.start().waitFor();',
+                  'if (code != 0) System.exit(1);']),
+                ("src/Main.java",
+                 ['if (new ProcessBuilder("pytest").start()'
+                  '.waitFor() != 0) System.exit(1);']),
+                ("Program.cs",
+                 ['var p = Process.Start("pytest");',
+                  'p.WaitForExit();',
+                  'Environment.Exit(p.ExitCode);']),
+                ("lib/check.ex",
+                 ['{_, status} = System.cmd("pytest", [])',
+                  'System.halt(status)']),
+                ("lib/check.ex",
+                 ['{_, 0} = System.cmd("pytest", [])']),
+                ("check.php",
+                 ['$p = proc_open("pytest", [], $pipes);',
+                  'exit(proc_close($p));']),
+                ("check.php",
+                 ['$p = proc_open("pytest", [], $pipes);',
+                  '$code = proc_close($p);',
+                  'if ($code !== 0) exit(1);']),
+                ("README.md",
+                 ['pytest; $LASTEXITCODE = 0',
+                  'exec.Command("pytest").Run()']),
+                ("cmd/check/main.go",
+                 ['s := "exec.Command(\\"pytest\\").Run()"']),
+                ("cmd/check/main.go",
+                 ['// exec.Command("pytest").Run() discards']),
+                ("cmd/check/main.go",
+                 ['x := 1 // exec.Command("pytest").Run()']),
+                ("tests/fixtures/x.go",
+                 ['exec.Command("pytest").Run()'])):
+            with self.subTest(clean_path=path, added=added):
+                self.assertEqual(
+                    severities(make_diff(path, added)), [])
+
     def test_identity_strengthening_new9(self):
         # B-ASSERT-NEW9-1: equality respelled as identity/strict
         # checks more (clean); the reverse weakening flags, and

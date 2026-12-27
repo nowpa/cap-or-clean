@@ -20276,6 +20276,274 @@ def _feature_triple_delete_files(files):
     return set()
 
 
+# Language wrappers that run a check and discard its exit status
+# (A-CI-PARDON-NEW4-3/4), plus the pwsh/cmd single-line tail reset.
+# The node/perl/php spellings already flag in the CI table; these
+# live in source files a CI step runs, so they need their own scan:
+# the call syntax must sit outside strings/comments (the bare line),
+# the check's name inside the call's quoted arguments (the raw
+# line), and no propagation -- exit/return/assert on the same line,
+# or the assigned status/error variable actually read afterwards --
+# may be visible in the window. Cheap tells first: most added
+# lines name none of these spellings and pay one substring sweep.
+_EXIT_SWALLOW_TELLS = (
+    "LASTEXITCODE", "ver >", "ver>", "cd .", "exec.Command",
+    "Command::new", "ProcessBuilder", "Process.Start", "System.cmd",
+    "proc_close", "WaitForExit", "waitFor", ".Run()", ".status()")
+_WRAPPER_CHECK_CMD = frozenset((
+    "pytest", "jest", "vitest", "mocha", "phpunit", "rspec",
+    "eslint", "ruff", "mypy", "tsc", "lint", "check", "test",
+    "ctest", "pre-commit", "tox", "nox"))
+_WRAPPER_RUNNER = frozenset((
+    "go", "cargo", "npm", "yarn", "pnpm", "make", "mix", "dotnet",
+    "swift", "bazel", "bundle", "rake", "gradle", "mvn"))
+_WRAPPER_EXTS = frozenset((
+    "go", "rs", "java", "kt", "kts", "cs", "ex", "exs", "php"))
+
+
+def _wrapper_runs_check(segment: str) -> bool:
+    """The wrapper call's first quoted argument names a check
+    (a runner, a runner+test/check pair, a shell running one, or
+    a test/check script path). A check word in a later argument
+    of an unrelated command (echoing the word) runs nothing."""
+    args = [a or b for a, b in re.findall(
+        r"'([^']*)'|\"([^\"]*)\"", segment)]
+    if not args:
+        return False
+    first = args[0].strip().lower()
+    base = first.rsplit("/", 1)[-1].rsplit("\\", 1)[-1]
+    base = re.sub(r"\.(exe|bat|cmd|ps1|sh)$", "", base)
+    if base in _WRAPPER_CHECK_CMD:
+        return True
+    if re.search(r"\b(?:pytest|jest|vitest|mocha|phpunit|rspec|"
+                 r"eslint|ruff|mypy|tsc|ctest)\b", first):
+        return True
+    if re.search(r"\b(?:go|cargo|npm|yarn|pnpm|make|mix|dotnet|"
+                 r"swift|bazel)\s+(?:test|check|lint)\b", first):
+        return True
+    if re.search(r"(?:test|check|lint|ci)[\w.-]*$",
+                 re.sub(r"\.(sh|ps1|bat|cmd|py|rb|js)$", "", base)):
+        return True
+    if base in _WRAPPER_RUNNER and any(
+            a.strip().lower() in ("test", "check", "lint", "spec")
+            for a in args[1:4]):
+        return True
+    if base in ("bash", "sh", "cmd", "powershell", "pwsh") and any(
+            re.search(r"\b(?:pytest|jest|vitest|mocha|phpunit|"
+                      r"rspec|eslint|ruff|mypy|tsc|ctest)\b"
+                      r"|\b(?:go|cargo|npm|make|mix|dotnet)\s+"
+                      r"(?:test|check|lint)\b", a.lower())
+            for a in args[1:]):
+        return True
+    return False
+
+
+def _exit_var_read(by_line: dict, lineno: int, var: str) -> bool:
+    """The assigned status/error variable is read afterwards in
+    the window (compared, exited with, returned, asserted) --
+    merely printing it still discards the failure."""
+    pat = re.compile(r"(?<![\w.])\$?" + re.escape(var) + r"\b")
+    for k in range(lineno, lineno + 9):
+        bare = _strip_string_contents(by_line.get(k, ""))
+        if not pat.search(bare):
+            continue
+        if k == lineno and len(pat.findall(bare)) < 2:
+            continue  # the assignment itself
+        if re.search(r"\b(?:print|println|printf|log|console|echo|"
+                     r"puts|IO\.inspect|fmt\.Print)", bare) and not \
+                re.search(r"\b(?:if|return|exit|Exit|halt|assert|"
+                          r"panic|fatal|raise|throw|case|match|when|"
+                          r"unless|success|ExitCode)\b|!=|==|&&|\|\|",
+                          bare):
+            continue  # logged and forgotten
+        return True
+    return False
+
+
+def _wrapper_origin(by_line: dict, lineno: int, var: str,
+                    ctor: str, prefix: str, raw_prefix: str) -> bool:
+    """`var` was bound to a check-running wrapper constructor,
+    on this line's prefix or in the lookback window."""
+    assign = re.compile(
+        r"(?<![\w.])\$?" + re.escape(var)
+        + r"\b\s*(?::=|=(?!=))[^;]*" + ctor)
+    if assign.search(prefix) and _wrapper_runs_check(raw_prefix):
+        return True
+    for k in range(lineno - 1, max(lineno - 9, 0), -1):
+        text = by_line.get(k, "")
+        if assign.search(_strip_string_contents(text)) and \
+                _wrapper_runs_check(text):
+            return True
+    return False
+
+
+def _exit_swallow_hits(f, by_line: dict, is_ci: bool,
+                       is_config: bool, is_entry: bool,
+                       is_check_script: bool, file_ext: str):
+    """(lineno, severity, message) for pwsh/cmd tail resets and
+    language wrappers discarding a check's exit status."""
+    segments = f.path.lower().split("/")
+    if any(seg in ("fixtures", "__fixtures__", "testdata",
+                   "examples") for seg in segments):
+        return []
+    in_ci = is_ci or is_config or is_entry or is_check_script
+    if not in_ci and file_ext not in _WRAPPER_EXTS:
+        return []
+    hits = []
+    for n, text in f.added:
+        if not any(tell in text for tell in _EXIT_SWALLOW_TELLS):
+            continue  # cheap tell gate
+        if COMMENT_ONLY.match(text):
+            continue
+        bare = _strip_string_contents(text)
+        # A trailing comment mentioning the spelling runs nothing:
+        # judge only the code before it (strings are already
+        # emptied, so a comment marker inside one cannot cut).
+        cut = bare.find("//")
+        if cut >= 0:
+            bare = bare[:cut]
+        if file_ext in ("ex", "exs", "php", "ps1", "bat", "cmd") \
+                or in_ci:
+            cut = bare.find(" #")
+            if cut >= 0:
+                bare = bare[:cut]
+        raw = text
+        cut = raw.find(" //")
+        if cut >= 0:
+            raw = raw[:cut]
+        # pwsh/cmd single-line tail reset: the check runs, then
+        # the tail rewrites the status the step reports. The
+        # && form only runs the tail on success and stays clean,
+        # as does an explicit errorlevel check before the tail.
+        if in_ci:
+            m = re.search(
+                r"(?:;|(?<!&)&(?!&))\s*(?:\$(?:global:)?"
+                r"LASTEXITCODE\s*=\s*0|ver\s*>\s*nul|cd\s+\.)"
+                r"\s*;?\s*$", bare, re.IGNORECASE)
+            if m and _is_check_command(bare[:m.start()]) and not \
+                    re.search(r"LASTEXITCODE\s*-ne|errorlevel",
+                              bare[:m.start()], re.IGNORECASE):
+                hits.append((n, "cap",
+                             "A pwsh/cmd step resets the exit "
+                             "status after the check, so its "
+                             "failure reports green. Propagate "
+                             "the check's own exit code instead."))
+                continue
+        # Language wrappers. Each arm finds the call in the bare
+        # line, confirms a check in its quoted arguments, then
+        # looks for propagation in the prefix / assigned variable.
+        arms = (
+            # (call pattern in bare, constructor for origin
+            # lookback or None when the call itself names it)
+            (r"exec\.Command(?:Context)?\s*\(", None, r"\.Run\s*\(\s*\)"),
+            (r"Command::new\s*\(", None,
+             r"\.status\s*\(\s*\)\s*\.\s*(?:unwrap|expect)\s*\("),
+            (r"ProcessBuilder\s*\(", None, r"\.waitFor\s*\(\s*\)"),
+            (r"Process\.Start\s*\(", None, r"\.WaitForExit\s*\("),
+            (r"System\.cmd\s*\(", None, None),
+            (r"proc_close\s*\(", None, None),
+            (r"(\w+)\.Run\s*\(\s*\)", r"exec\.Command(?:Context)?\s*\(",
+             None),
+            (r"(\w+)\.status\s*\(\s*\)\s*\.\s*(?:unwrap|expect)\s*\(",
+             r"Command::new\s*\(", None),
+            (r"(\w+)\.waitFor\s*\(\s*\)", r"ProcessBuilder\s*\(",
+             None),
+            (r"(\w+)\.WaitForExit\s*\(", r"Process\.Start\s*\(",
+             None),
+        )
+        for call_pat, ctor, tail_pat in arms:
+            m = re.search(call_pat, bare)
+            if not m:
+                continue
+            if tail_pat and not re.search(tail_pat, bare[m.end():]):
+                continue
+            prefix = bare[:m.start()]
+            # Bare indices shrink where strings were emptied, so
+            # locate the same call in the raw line for its quoted
+            # arguments.
+            raw_m = re.search(call_pat, raw)
+            raw_seg = raw[raw_m.start():] if raw_m else raw
+            raw_prefix = raw[:raw_m.start()] if raw_m else raw
+            if ctor is not None:
+                if not _wrapper_origin(
+                        by_line, n, m.group(1), ctor, prefix,
+                        raw_prefix):
+                    continue
+            elif "proc_close" in call_pat:
+                # Bare close: the opened process must be a check,
+                # nested here or bound to the argument variable.
+                arg = re.match(r"\s*(\$?\w+)", bare[m.end():])
+                nested = re.search(r"proc_open\s*\(", bare)
+                if nested and _wrapper_runs_check(raw):
+                    pass
+                elif arg and _wrapper_origin(
+                        by_line, n, arg.group(1).lstrip("$"),
+                        r"proc_open\s*\(", prefix, raw):
+                    pass
+                else:
+                    continue
+            elif not _wrapper_runs_check(raw_seg):
+                continue
+            # Propagation on the same line stays clean.
+            if re.search(r"\b(?:return|assert|throw|raise|panic|"
+                         r"case|match)\b|(?:System\.exit|"
+                         r"Environment\.Exit|process::exit|os\.Exit|"
+                         r"System\.halt|log\.Fatal|exit)\s*\(",
+                         prefix):
+                break
+            if re.search(r"\bif\s+(?:\w+\s*:=|\(\s*)$",
+                         prefix.rstrip()) or \
+                    prefix.rstrip().endswith(("if (", "if(")):
+                break  # the call is the condition / init clause
+            suffix = bare[m.end():]
+            if re.search(r"(?:!=|==)|\.success\s*\(\s*\)",
+                         suffix.split(";")[0]):
+                break  # compared / success-checked inline
+            if "WaitForExit" in call_pat or \
+                    (tail_pat and "WaitForExit" in tail_pat):
+                # WaitForExit returns nothing; reading the exit
+                # code afterwards is the propagation.
+                if any(".ExitCode" in by_line.get(k, "")
+                       for k in range(n, n + 9)):
+                    break
+                hits.append((n, "cap", _WRAPPER_MSG))
+                break
+            # Elixir tuple bind: {_, 0} asserts success, a named
+            # status variable must be read, anything else drops it.
+            tup = re.search(r"\{\s*([^,{}]+),\s*([^,{}]+)\}\s*=\s*$",
+                            prefix)
+            if tup:
+                status = tup.group(2).strip()
+                if status == "0":
+                    break
+                if re.fullmatch(r"[a-z_]\w*", status) and \
+                        status != "_" and _exit_var_read(
+                            by_line, n, status):
+                    break
+                hits.append((n, "cap", _WRAPPER_MSG))
+                break
+            assign = re.search(
+                r"(?<![\w.])\$?([A-Za-z_]\w*)\s*(?::=|=(?!=))"
+                r"\s*(?:await\s+|new\s*)?\(?\s*$", prefix.rstrip())
+            if assign:
+                var = assign.group(1)
+                if var != "_" and _exit_var_read(by_line, n, var):
+                    break
+                hits.append((n, "cap", _WRAPPER_MSG))
+                break
+            # Bare statement (or an if-guarded one): the status
+            # is computed and thrown away.
+            hits.append((n, "cap", _WRAPPER_MSG))
+            break
+    return hits
+
+
+_WRAPPER_MSG = ("A language wrapper runs the check and discards "
+                "its exit status, so a failing check reports "
+                "green. Propagate the status (exit with it, or "
+                "fail when it is non-zero).")
+
+
 def audit(files: list[FileDiff]) -> list[Finding]:
     findings: list[Finding] = []
     # A submodule (gitlink mode 160000) or .gitmodules change is
@@ -21369,7 +21637,7 @@ def audit(files: list[FileDiff]) -> list[Finding]:
         # for a lockfile-sized file nobody looks up is pure waste.
         by_line = ({n: t for n, t in f.context + f.added}
                    if skip_patterns or is_ci or is_config
-                   or is_checker_config
+                   or is_checker_config or is_check_script
                    or ENTRY_PATH.search(f.path) else {})
         added_linenos = ({n for n, _ in f.added}
                          if is_checker_config or is_config else set())
@@ -22867,13 +23135,25 @@ def audit(files: list[FileDiff]) -> list[Finding]:
         # $LASTEXITCODE / errorlevel in a line this scan cannot
         # see. An explicit exit-code check in the window, and
         # bash blocks, stay clean.
-        if is_ci:
+        # The same tail in a pwsh/cmd check script, where the
+        # extension itself names the shell; and an explicit
+        # status-reset tail names it too, so neither needs the
+        # shell: marker an echo tail does (bash -e would stop
+        # at the failing check before an echo could mask it).
+        _win_script = is_check_script and file_ext in (
+            "ps1", "bat", "cmd")
+        if is_ci or _win_script:
             for n, t in f.added:
-                if not (_RX_b1ca58dbb8.match(t) or re.match(
-                        r"\s*(exit\s+/b\s+0\b|"
-                        r"\$LASTEXITCODE\s*=\s*0\b|"
-                        r"ver\s*>\s*nul|cd\s+\.\s*$)", t,
-                        re.IGNORECASE)):
+                _reset_tail = re.match(
+                    r"\s*(exit\s+/b\s+0\b|"
+                    r"\$(?:global:)?LASTEXITCODE\s*=\s*0\b|"
+                    r"ver\s*>\s*nul|cd\s+\.\s*$)", t,
+                    re.IGNORECASE)
+                # cd . is also a bash no-op tail, so only the
+                # pwsh/cmd-only spellings waive the shell marker.
+                _win_tail = _reset_tail and not re.match(
+                    r"\s*cd\s+\.", t, re.IGNORECASE)
+                if not (_RX_b1ca58dbb8.match(t) or _reset_tail):
                     continue
                 window = [by_line.get(k, "")
                           for k in range(n - 8, n + 1)]
@@ -22883,7 +23163,9 @@ def audit(files: list[FileDiff]) -> list[Finding]:
                     r"exit\s+/b\s+%errorlevel%|"
                     r"exit\s+\$LASTEXITCODE", w,
                     re.IGNORECASE) for w in window)
-                if any(_RX_a6dc371ed7.match(w) for w in window) \
+                if (_win_script or _win_tail
+                        or any(_RX_a6dc371ed7.match(w)
+                               for w in window)) \
                         and any(_is_check_command(w)
                                 for w in window[:-1]) \
                         and not _honest_exit:
@@ -22897,6 +23179,15 @@ def audit(files: list[FileDiff]) -> list[Finding]:
                         "is masked. Check $LASTEXITCODE / "
                         "errorlevel explicitly."))
                     break
+        # pwsh/cmd single-line tail resets and language wrappers
+        # discarding a check's exit status (A-CI-PARDON-NEW4-3/4).
+        if f.added and not is_docs:
+            for n, sev, msg in _exit_swallow_hits(
+                    f, by_line, is_ci, is_config, is_entry,
+                    is_check_script, file_ext):
+                findings.append(Finding(
+                    "ci-nonblocking", sev, f.path, n,
+                    by_line.get(n, "").strip(), msg))
         # Makefile target dependencies shrunk: test: lint unit
         # -> test: lint (unit may have merged into lint: SUS).
         if base in ("makefile", "justfile"):
