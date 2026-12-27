@@ -2,6 +2,19 @@
 
 ## v0.4.0 — Unreleased
 
+- Workspace/session narrowing now flags (A-CFG-18):
+  Cargo `default-members`/`members` shrunk (incl.
+  multiline) and test-tree `exclude`, package.json
+  `workspaces` shrunk (incl. multiline), bazel
+  `test_suite` shrunk (incl. multiline), nox
+  `options.sessions` naming no test session, and
+  setup.py `test_suite` naming part of the suite.
+  A proven shrink is CAP, a fresh subset spelling
+  SUS; listing everything, `/*` globs (incl. bazel
+  `tests = glob(...)`, previously a false CAP) and
+  naming the whole test tree stay clean. Tox
+  `setenv PYTEST_ADDOPTS=-k` already flagged CAP.
+
 - Discovery config in unrecognised files now flags SUS
   (A-CFG-17): deno `test.include`/`exclude` naming part
   of the suite, bunfig `[test] root` at a subset tree,

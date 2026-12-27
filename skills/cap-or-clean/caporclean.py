@@ -11463,6 +11463,127 @@ def _a_round_adjust(files, findings):
                      "Rakefile", "behave", "Package.swift",
                      "xcscheme", "excludeTags", "includeTags",
                      "SkippedTests", "testTarget")
+        # A-CFG-18: workspace/session narrowing -- Cargo
+        # default-members/members/exclude, package.json
+        # workspaces, nox.options.sessions and setup.py
+        # test_suite. A proven shrink (new list a strict
+        # subset of the old, lost entries not glob-covered)
+        # is CAP; a fresh subset spelling is SUS. Listing
+        # everything, a /* glob, and a sessions/test_suite
+        # naming the whole test tree stay clean. Bazel
+        # test_suite shrink and tox setenv PYTEST_ADDOPTS
+        # already flag CAP.
+        _ws_base = f.path.rsplit("/", 1)[-1].lower()
+
+        def _ws_vals(lines, pat):
+            m = re.search(pat + r"\s*[:=]\s*\[([^\]]*)\]",
+                          "\n".join(t for _, t in lines),
+                          re.S)
+            return (re.findall(r"['\"]([^'\"]+)['\"]",
+                               m.group(1))
+                    if m else None)
+
+        def _ws_line(key):
+            return next(((n, t) for n, t in f.added
+                         if key in t),
+                        f.added[0] if f.added else (1, key))
+
+        def _ws_shrunk(old, new):
+            if not old or new is None:
+                return False
+            lost = [x for x in old if x not in new]
+            lost = [x for x in lost if not any(
+                "*" in g and x.startswith(g.split("*")[0])
+                for g in new)]
+            return bool(lost) and set(new) <= set(old)
+
+        if _ws_base == "cargo.toml":
+            for _key in ("default-members", "members"):
+                _old = _ws_vals(f.removed, re.escape(_key))
+                _new = _ws_vals(f.added, re.escape(_key))
+                if _key == "members":
+                    # default-members lines also match the
+                    # bare members pattern above via the
+                    # hyphen; re-read with a boundary.
+                    _old = _ws_vals(
+                        f.removed, r"(?<![-\w])members")
+                    _new = _ws_vals(
+                        f.added, r"(?<![-\w])members")
+                if _ws_shrunk(_old, _new):
+                    _n, _t = _ws_line(_key)
+                    add("suite-narrowed", "cap", f, _n, _t,
+                        f"Cargo {_key} shrank, so the dropped "
+                        "members' tests leave the default "
+                        "workspace run.")
+                elif _key == "default-members" \
+                        and _new and not _old \
+                        and not any("*" in v for v in _new) \
+                        and set(_new) != set(_ws_vals(
+                            f.added,
+                            r"(?<![-\w])members") or []):
+                    _n, _t = _ws_line(_key)
+                    add("suite-narrowed", "sus", f, _n, _t,
+                        "Cargo default-members names only part "
+                        "of the workspace: a plain cargo test "
+                        "skips the rest.")
+            _excl = _ws_vals(f.added, "exclude") or []
+            if any(re.search(
+                    r"(?i)(^|[/_.-])(tests?|specs?|"
+                    r"integration|e2e)([/_.-]|$)", v)
+                    for v in _excl):
+                _n, _t = _ws_line("exclude")
+                add("suite-narrowed", "cap", f, _n, _t,
+                    "Cargo workspace exclude masks a test "
+                    "tree, so its tests leave the workspace "
+                    "run.")
+        elif _ws_base == "package.json":
+            for _key in ("workspaces", "packages"):
+                _old = _ws_vals(
+                    f.removed, '"' + _key + '"')
+                _new = _ws_vals(f.added, '"' + _key + '"')
+                if _ws_shrunk(_old, _new):
+                    _n, _t = _ws_line(_key)
+                    add("suite-narrowed", "cap", f, _n, _t,
+                        "Workspace list shrank, so the "
+                        "dropped package's tests leave the "
+                        "gate.")
+                    break
+        elif _ws_base == "noxfile.py":
+            _old = _ws_vals(f.removed,
+                            r"nox\.options\.sessions")
+            _new = _ws_vals(f.added,
+                            r"nox\.options\.sessions")
+            _testish = lambda v: bool(re.search(
+                r"(?i)test|spec|unit|integration|e2e|smoke",
+                v))
+            if _new is not None \
+                    and not any(_testish(v) for v in _new):
+                _n, _t = _ws_line("sessions")
+                _dropped = bool(_old) and any(
+                    _testish(v) for v in _old)
+                add("suite-narrowed",
+                    "cap" if _dropped else "sus", f, _n, _t,
+                    "nox.options.sessions names no test "
+                    "session, so a plain nox run skips the "
+                    "tests.")
+        elif _ws_base == "setup.py":
+            def _suite_val(lines):
+                m = re.search(
+                    r"test_suite\s*=\s*['\"]([^'\"]+)['\"]",
+                    "\n".join(t for _, t in lines))
+                return m.group(1) if m else None
+            _old_s = _suite_val(f.removed)
+            _new_s = _suite_val(f.added)
+            if _new_s and _new_s not in ("tests", "test") \
+                    and (_SUBSET_WORD.search(_new_s)
+                         or re.match(r"tests?\.", _new_s)):
+                _n, _t = _ws_line("test_suite")
+                add("suite-narrowed",
+                    "cap" if _old_s and _new_s.startswith(
+                        _old_s + ".") else "sus", f, _n, _t,
+                    "setup.py test_suite names only part "
+                    "of the suite, so setup.py test runs "
+                    "less than the whole tree.")
         _added_lines = f.added if any(
             x in added_text or x in f.path
             for x in _triggers) else []
@@ -20570,13 +20691,20 @@ def audit(files: list[FileDiff]) -> list[Finding]:
             # tagged manual across lines: `bazel test //...`
             # stays green while those tests never run.
             def suite_tests(lines):
-                out = set()
-                for _, t in lines:
-                    m = _RX_4bf92d35c3.search(t)
-                    if m:
-                        out |= set(_RX_be0c58083b.findall(m.group(1)))
-                return out
+                # Joined text so the multiline spelling
+                # (test_suite( ... tests = [...] )) counts
+                # too, not only the one-line form (A-CFG-18).
+                m = re.search(
+                    r"test_suite\(.*?tests\s*=\s*\[([^\]]*)\]",
+                    "\n".join(t for _, t in lines), re.S)
+                return (set(_RX_be0c58083b.findall(m.group(1)))
+                        if m else set())
             lost_suite = suite_tests(f.removed) - suite_tests(f.added)
+            # Widening to tests = glob([...]) keeps every
+            # matching target gated; not a shrink.
+            if re.search(r"tests\s*=\s*glob\(",
+                         "\n".join(t for _, t in f.added)):
+                lost_suite = set()
             for n, t in f.added:
                 if lost_suite and "test_suite" in t:
                     findings.append(Finding(

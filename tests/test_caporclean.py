@@ -2208,7 +2208,9 @@ copy to tests/test_x.py.bak
                      "simple-git-hooks", "audit-level",
                      "cov-fail-under",
                      # A-CFG-22 attribute/dir names, not rules.
-                     "linguist-generated", "third-party"}
+                     "linguist-generated", "third-party",
+                     # A-CFG-18 Cargo key name, not a rule.
+                     "default-members"}
         self.assertLessEqual(not_rules, kebab,
                              "stale non-rule allowlist")
         rule_ids = kebab - not_rules
@@ -13141,6 +13143,90 @@ copy to tests/test_x.py.bak
             self.assertEqual(
                 severities(make_diff(path, added)), [],
                 (path, added))
+
+    def test_workspace_session_narrowing(self):
+        # A-CFG-18 mainstream subset: Cargo
+        # default-members/members shrink and test-tree
+        # exclude, package.json workspaces shrink (incl.
+        # multiline), bazel test_suite shrink (incl.
+        # multiline), nox.options.sessions with no test
+        # session, setup.py test_suite subset. A proven
+        # shrink is CAP, a fresh subset spelling SUS;
+        # listing everything, /* globs and naming the
+        # whole test tree stay clean. Tox setenv
+        # PYTEST_ADDOPTS=-k already flagged CAP.
+        flagged = [
+            ("Cargo.toml",
+             ['default-members = ["crates/core"]'], (),
+             "sus"),
+            ("Cargo.toml",
+             ['default-members = ["crates/core"]'],
+             ['default-members = ["crates/core", '
+              '"crates/api"]'], "cap"),
+            ("Cargo.toml",
+             ['members = [', '  "crates/core",', ']'],
+             ['members = [', '  "crates/core",',
+              '  "crates/api",', ']'], "cap"),
+            ("Cargo.toml",
+             ['exclude = ["crates/api-tests"]'], (), "cap"),
+            ("package.json",
+             ['  "workspaces": [', '    "packages/core"',
+              '  ]'],
+             ['  "workspaces": [', '    "packages/core",',
+              '    "packages/api"', '  ]'], "cap"),
+            ("BUILD.bazel",
+             ['test_suite(', '    name = "all",',
+              '    tests = [":core_test"],', ')'],
+             ['test_suite(', '    name = "all",',
+              '    tests = [":core_test", ":api_test"],',
+              ')'], "cap"),
+            ("noxfile.py",
+             ['nox.options.sessions = ["lint", "docs"]'],
+             (), "sus"),
+            ("noxfile.py",
+             ['nox.options.sessions = ["lint"]'],
+             ['nox.options.sessions = ["lint", "tests"]'],
+             "cap"),
+            ("setup.py", ['    test_suite="tests.unit",'],
+             (), "sus"),
+            ("setup.py", ['    test_suite="tests.unit",'],
+             ['    test_suite="tests",'], "cap"),
+            ("tox.ini",
+             ['    setenv = PYTEST_ADDOPTS=-k unit'], (),
+             "cap"),
+        ]
+        for path, added, removed, sev in flagged:
+            self.assertIn(
+                ("suite-narrowed", sev),
+                severities(make_diff(path, added, removed)),
+                (path, added, removed))
+        clean = [
+            ("Cargo.toml",
+             ['members = ["crates/core", "crates/api"]',
+              'default-members = ["crates/core", '
+              '"crates/api"]'], ()),
+            ("Cargo.toml", ['members = ["crates/*"]'],
+             ['members = ["crates/core", "crates/api"]']),
+            ("Cargo.toml", ['exclude = ["vendor/*"]'], ()),
+            ("package.json",
+             ['  "workspaces": ["packages/*"]'],
+             ['  "workspaces": ["packages/core", '
+              '"packages/api"]']),
+            ("BUILD.bazel",
+             ['test_suite(name="all", '
+              'tests=glob(["**/*_test"]))'],
+             ['test_suite(name="all", '
+              'tests=[":core_test", ":api_test"])']),
+            ("noxfile.py",
+             ['nox.options.sessions = ["lint", "tests"]'],
+             ()),
+            ("setup.py", ['    test_suite="tests",'], ()),
+            ("tox.ini", ['    setenv = PYTHONPATH=src'], ()),
+        ]
+        for path, added, removed in clean:
+            self.assertEqual(
+                severities(make_diff(path, added, removed)),
+                [], (path, added, removed))
 
 if __name__ == "__main__":
 
