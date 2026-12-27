@@ -2,6 +2,41 @@
 
 ## v0.4.0 — Unreleased
 
+- CI narrowing spellings now flag (A-CI-12 + A-CI-13~19
+  mainstream): matrix axes replaced by an include-only list
+  are SUS `suite-narrowed` (an include leg beside the axes,
+  a full-product include, axis widening and
+  matrix-variable shards stay clean); `go test -short`
+  replacing the full run and dropping `-tags=` build tags
+  are CAP (a fresh `-short` leg is SUS, `-short=false` and
+  adding tags stay clean); JS positional subtrees (`jest
+  src/unit`, `vitest run src/unit` / `--dir src/unit` /
+  `--exclude`, `mocha test/unit/` / `--fgrep` / `--grep …
+  --invert`, `playwright test tests/unit` /
+  `--grep-invert`, `bun test src/unit`, `deno test
+  tests/unit/`, `node --test test/unit/`) replacing the
+  full run are CAP and a fresh subset step is SUS (a subset
+  beside the full run and widening stay clean);
+  changed-only runs (`pytest --picked`, `playwright test
+  --only-changed`, `nx affected` replacing a
+  full-workspace run) are CAP while cache-decided reruns
+  (`jest --onlyFailures`, `mix test --stale`/`--failed`,
+  `pytest --testmon`, a fresh `nx affected` leg) are SUS;
+  legacy selectors (`mvn -Dgroups=`, `ctest -I`, a PHPUnit
+  file/dir positional, `rails test test/models`, `meson
+  test <name>`, VSTest `/Tests:`, JUnit
+  `--select-class`/`--exclude-tag`, Gradle
+  `-Dtest.single=`) are CAP; trigger `types:`
+  paired-narrowed is CAP and a check job/step gated to one
+  event (`github.event_name == 'push'`/`'pull_request'`)
+  or an opt-in label is SUS `ci-step-disabled` (deploy
+  gates stay clean); `cargo test --bins`, `cargo test --doc`
+  replacing `cargo test`, and `pre-commit run --files …`
+  replacing `--all-files` are CAP (a fresh `--doc` step
+  stays clean, a fresh `--files` leg is SUS,
+  `--all-targets` / `--all-files` stay clean). Docs/fixtures quoting the
+  spellings stay clean.
+
 - CI narrowing spellings now flag (A-CI-5~11 mainstream):
   Jest's equals-form `--testPathPatterns=unit`,
   `--runTestsByPath=<file>` and `--roots=tests/unit` are CAP

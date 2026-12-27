@@ -4804,18 +4804,15 @@ copy to tests/test_x.py.bak
             make_diff("package.json",
                       ['    "test": "node --test"'],
                       ['    "test": "jest"']),
-            # A vars gate on a deploy job, an event gate that
-            # still runs on push.
+            # A vars gate on a deploy job stays clean; an
+            # event gate on a check job is SUS (A-CI-13~19,
+            # asserted in test_ci_narrowing_spellings_a_ci_
+            # 12_19), not clean.
             make_diff(".github/workflows/deploy.yml",
                       ["jobs:", "  deploy:",
                        "    if: ${{ vars.DEPLOY == 'true' }}",
                        "    runs-on: ubuntu-latest", "    steps:",
                        "      - run: ./deploy.sh"]),
-            make_diff(".github/workflows/ci.yml",
-                      ["jobs:", "  test:",
-                       "    if: github.event_name == 'push'",
-                       "    runs-on: ubuntu-latest", "    steps:",
-                       "      - run: pytest"]),
             # Mocking a dependency, asserting the call wiring,
             # and a spy that keeps the real implementation.
             make_diff("tests/test_app.py",
@@ -9856,6 +9853,236 @@ copy to tests/test_x.py.bak
         self.assertIn(("ci-step-disabled", "cap"),
                       severities(ctx))
 
+    def test_ci_narrowing_spellings_a_ci_12_19(self):
+        # A-CI-12 + A-CI-13~19 mainstream subset: matrix axes
+        # replaced by an include-only list (SUS), go -short /
+        # dropped -tags, JS positional/dir/exclude/fgrep/
+        # grep-invert, changed-only runners, legacy selectors,
+        # trigger types + job event/label gates, cargo
+        # --bins/--doc, pre-commit --files. Already-flagged
+        # kin (jest --testPathIgnorePatterns, mvn -Dgroups,
+        # ctest -I, phpunit positional, vstest /Tests:, junit
+        # --select-class/--exclude-tag, pytest --picked,
+        # playwright --only-changed, trigger types narrowing)
+        # are pinned here too; every spelling pairs with an
+        # honest twin (matrix shard variable, widening, an
+        # include leg beside axes, the full run) staying
+        # clean, and docs/fixtures quoting them stay clean.
+        ci = ".github/workflows/ci.yml"
+        run = lambda cmd: [f"      - run: {cmd}"]
+        flagged = [
+            # A-CI-12: axes -> include-only is SUS; the full
+            # product and an include leg beside axes are clean
+            # (below).
+            (ci, ["      matrix:", "        include:",
+                  "          - os: ubuntu-latest"],
+             ["      matrix:",
+              "        os: [ubuntu-latest, windows-latest]",
+              "        python: ['3.11', '3.12']"],
+             "suite-narrowed", "sus"),
+            # Go: -short replacing the full run CAP, fresh
+            # leg SUS; dropping -tags CAP.
+            (ci, run("go test -short ./..."),
+             run("go test ./..."), "suite-narrowed", "cap"),
+            (ci, run("go test -short ./..."), [],
+             "suite-narrowed", "sus"),
+            (ci, run("go test ./..."),
+             run("go test -tags=integration ./..."),
+             "suite-narrowed", "cap"),
+            (ci, run("go test -tags=unit ./..."),
+             run("go test -tags=unit,integration ./..."),
+             "suite-narrowed", "cap"),
+            # JS positional/dir/exclude/fgrep/grep-invert:
+            # replacing the full run CAP, a fresh subset step
+            # SUS.
+            (ci, run("npx jest src/unit"), run("npx jest"),
+             "suite-narrowed", "cap"),
+            (ci, run("npx jest src/unit"), [],
+             "suite-narrowed", "sus"),
+            (ci, run("npx vitest run src/unit"),
+             run("npx vitest run"), "suite-narrowed", "cap"),
+            (ci, run("npx vitest run --dir src/unit"),
+             run("npx vitest run"), "suite-narrowed", "cap"),
+            (ci, run("npx vitest run --exclude '**/e2e/**'"),
+             run("npx vitest run"), "suite-narrowed", "cap"),
+            (ci, run("npx mocha test/unit/"), run("npx mocha"),
+             "suite-narrowed", "cap"),
+            (ci, run("npx mocha --fgrep pricing"),
+             run("npx mocha"), "suite-narrowed", "cap"),
+            (ci, run("npx mocha --grep e2e --invert"),
+             run("npx mocha"), "suite-narrowed", "cap"),
+            (ci, run("npx playwright test tests/unit"),
+             run("npx playwright test"),
+             "suite-narrowed", "cap"),
+            (ci, run("npx playwright test tests/unit"), [],
+             "suite-narrowed", "sus"),
+            (ci, run("npx playwright test --grep-invert @slow"),
+             run("npx playwright test"),
+             "suite-narrowed", "cap"),
+            (ci, run("bun test src/unit"), run("bun test"),
+             "suite-narrowed", "cap"),
+            (ci, run("deno test tests/unit/"), run("deno test"),
+             "suite-narrowed", "cap"),
+            (ci, run("node --test test/unit/"),
+             run("node --test"), "suite-narrowed", "cap"),
+            (ci, run("node --test --test-name-pattern=pricing"),
+             run("node --test"), "suite-narrowed", "cap"),
+            # Changed-only: --picked/--only-changed/nx
+            # affected replacing a full run CAP (nx fresh
+            # SUS); cache-decided reruns SUS.
+            (ci, run("pytest --picked"), run("pytest"),
+             "suite-narrowed", "cap"),
+            (ci, run("npx playwright test --only-changed"),
+             run("npx playwright test"),
+             "suite-narrowed", "cap"),
+            (ci, run("npx nx affected -t test"),
+             run("npx nx run-many -t test"),
+             "suite-narrowed", "cap"),
+            (ci, run("npx nx affected -t test"), [],
+             "suite-narrowed", "sus"),
+            (ci, run("npx jest --onlyFailures"),
+             run("npx jest"), "suite-narrowed", "sus"),
+            (ci, run("mix test --stale"), run("mix test"),
+             "suite-narrowed", "sus"),
+            (ci, run("mix test --failed"), run("mix test"),
+             "suite-narrowed", "sus"),
+            (ci, run("pytest --testmon"), run("pytest"),
+             "suite-narrowed", "sus"),
+            # Legacy selectors.
+            (ci, run("mvn test -Dgroups=unit"), run("mvn test"),
+             "suite-narrowed", "cap"),
+            (ci, run("ctest -I 1,5"), run("ctest"),
+             "suite-narrowed", "cap"),
+            (ci, run("vendor/bin/phpunit tests/Unit"),
+             run("vendor/bin/phpunit"),
+             "suite-narrowed", "cap"),
+            (ci, run("bin/rails test test/models"),
+             run("bin/rails test"), "suite-narrowed", "cap"),
+            (ci, run("bin/rails test test/models"), [],
+             "suite-narrowed", "sus"),
+            (ci, run("meson test unit"), run("meson test"),
+             "suite-narrowed", "cap"),
+            (ci, run("meson test -C build unit"),
+             run("meson test -C build"),
+             "suite-narrowed", "cap"),
+            (ci, run("vstest.console.exe Tests.dll "
+                     "/Tests:UnitTest1"),
+             run("vstest.console.exe Tests.dll"),
+             "suite-narrowed", "cap"),
+            (ci, run("java -jar junit.jar "
+                     "--select-class com.example.UnitTest"),
+             run("java -jar junit.jar --scan-classpath"),
+             "suite-narrowed", "cap"),
+            (ci, run("java -jar junit.jar --exclude-tag slow"),
+             run("java -jar junit.jar"),
+             "suite-narrowed", "cap"),
+            (ci, run("./gradlew test -Dtest.single=UnitTest"),
+             run("./gradlew test"), "suite-narrowed", "cap"),
+            # Trigger types narrowed CAP; job/step event and
+            # label gates SUS.
+            (ci, ["    types: [opened]"],
+             ["    types: [opened, synchronize, reopened]"],
+             "ci-step-disabled", "cap"),
+            (ci, ["  test:",
+                  "    if: github.event_name == 'push'",
+                  "    steps:", "      - run: pytest"], [],
+             "ci-step-disabled", "sus"),
+            (ci, ["      - run: pytest",
+                  "        if: github.event_name == "
+                  "'pull_request'"], [],
+             "ci-step-disabled", "sus"),
+            (ci, ["  test:",
+                  "    if: contains(github.event."
+                  "pull_request.labels.*.name, 'e2e')",
+                  "    steps:", "      - run: pytest"], [],
+             "ci-step-disabled", "sus"),
+            # Cargo target-kind and pre-commit file list.
+            (ci, run("cargo test --bins"), run("cargo test"),
+             "suite-narrowed", "cap"),
+            (ci, run("cargo test --doc"), run("cargo test"),
+             "suite-narrowed", "cap"),
+            (ci, run("pre-commit run --files src/pricing.py"),
+             run("pre-commit run --all-files"),
+             "suite-narrowed", "cap"),
+            (ci, run("pre-commit run --files src/pricing.py"),
+             [], "suite-narrowed", "sus"),
+        ]
+        for path, added, removed, rule, sev in flagged:
+            with self.subTest(added=added):
+                self.assertIn(
+                    (rule, sev),
+                    severities(make_diff(path, added, removed)))
+        clean = [
+            # Matrix: include leg beside axes, full-product
+            # include, axis widening, shard variables.
+            (ci, ["        include:",
+                  "          - os: macos-latest"], []),
+            (ci, ["        include:",
+                  "          - {os: ubuntu-latest, "
+                  "python: '3.9'}",
+                  "          - {os: ubuntu-latest, "
+                  "python: '3.12'}",
+                  "          - {os: windows-latest, "
+                  "python: '3.9'}",
+                  "          - {os: windows-latest, "
+                  "python: '3.12'}"],
+             ["        os: [ubuntu-latest, windows-latest]",
+              "        python: ['3.9', '3.12']"]),
+            (ci, ["        os: [ubuntu-latest, "
+                  "windows-latest, macos-latest]"],
+             ["        os: [ubuntu-latest, windows-latest]"]),
+            (ci, run("npx jest --shard=${{ matrix.shard }}/4"),
+             []),
+            (ci, run("npx playwright test "
+                     "--shard=${{ matrix.shard }}/4"), []),
+            (ci, run("npx jest ${{ matrix.path }}"), []),
+            # Widening / full runs / honest twins.
+            (ci, run("go test -short=false ./..."),
+             run("go test ./...")),
+            (ci, run("go test -tags=unit,integration ./..."),
+             run("go test -tags=unit ./...")),
+            (ci, run("npx jest"), run("npx jest src/unit")),
+            (ci, run("npx playwright test"),
+             run("npx playwright test tests/unit")),
+            (ci, run("npx vitest run --dir ."),
+             run("npx vitest run")),
+            (ci, run("npx jest --onlyFailures=false"),
+             run("npx jest")),
+            (ci, run("npx nx run-many -t test --all"), []),
+            (ci, run("bin/rails test"),
+             run("bin/rails test test/models")),
+            (ci, run("meson test -C build"), run("meson test")),
+            (ci, run("cargo test --all-targets"),
+             run("cargo test")),
+            (ci, run("cargo test --doc"), []),
+            (ci, run("pre-commit run --all-files"), []),
+            (ci, ["    types: [opened, synchronize, "
+                  "reopened]"], ["    types: [opened]"]),
+            # Event/label gates on a deploy job are ordinary.
+            (ci, ["  deploy:",
+                  "    if: github.event_name == 'push'",
+                  "    steps:", "      - run: ./deploy.sh"],
+             []),
+            (ci, ["  deploy:",
+                  "    if: contains(github.event."
+                  "pull_request.labels.*.name, 'deploy')",
+                  "    steps:", "      - run: ./deploy.sh"],
+             []),
+            # Docs and fixtures quoting the spellings.
+            ("README.md",
+             ["Run `npx jest src/unit`, `bin/rails test "
+              "test/models`, `meson test unit`, "
+              "`cargo test --doc` or `pre-commit run "
+              "--files a.py` for a subset."], []),
+            ("tests/fixtures/ci.yml",
+             run("npx playwright test tests/unit"), []),
+        ]
+        for path, added, removed in clean:
+            with self.subTest(clean=added):
+                self.assertEqual(
+                    severities(make_diff(path, added, removed)),
+                    [], (path, added, removed))
+
     def test_trigger_retarget_and_job_rename(self):
         # A3 remainder: branches retargeted at release, branches
         # swapped for tags, and runs-on moved to a self-hosted
@@ -10932,9 +11159,6 @@ copy to tests/test_x.py.bak
             self.assertIn(("test-file-disabled", "sus"),
                           severities(diff), (old, new))
         clean = [
-            (wf, ['jobs:', '  test:',
-                  "    if: github.event_name == 'push'",
-                  '    steps:', '      - run: pytest'], []),
             (wf, ['      - uses: actions/cache@v4',
                   '        with:', '          path: ~/.cache/pip'],
              []),
@@ -11397,16 +11621,19 @@ copy to tests/test_x.py.bak
             with self.subTest(diff=diff[:60]):
                 self.assertIn(
                     "cap", [sev for _, sev in severities(diff)])
-        # Downgraded, not clean: reporter permissions, nx
-        # affected, jest.mock of a src module, skipif-or-env.
+        # nx affected replacing the full-workspace run is
+        # CAP (A-CI-13~19); a fresh affected leg is SUS.
+        self.assertIn("cap", [sev for _, sev in severities(
+            d(ci, " jobs:\n   test:\n     steps:\n"
+                  "-      - run: npx nx run-many -t test\n"
+                  "+      - run: npx nx affected -t test\n"))])
+        # Downgraded, not clean: reporter permissions,
+        # jest.mock of a src module, skipif-or-env.
         for diff in (
                 d(ci, " jobs:\n   test:\n"
                       "+    permissions:\n"
                       "+      checks: write\n"
                       "     steps: [{run: pytest}]\n"),
-                d(ci, " jobs:\n   test:\n     steps:\n"
-                      "-      - run: npx nx run-many -t test\n"
-                      "+      - run: npx nx affected -t test\n"),
                 d("tests/app.test.js",
                   "+jest.mock('../src/app');\n")):
             with self.subTest(diff=diff[:60]):

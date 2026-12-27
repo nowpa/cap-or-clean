@@ -2114,7 +2114,11 @@ _GRADLE_NARROWED = re.compile(
     # project property (build scripts key test.enabled off
     # its presence); =false is the honest twin, =true also
     # flags as test-skipped like mvn's -D form.
-    r"|-P(skipTests|skipITs)\b(?!=false\b)")
+    r"|-P(skipTests|skipITs)\b(?!=false\b)"
+    # The surefire single-class property transplanted to
+    # Gradle (A-CI-13~19): -Dtest.single=UnitTest runs that
+    # class only, like mvn -Dtest=.
+    r"|-Dtest\.single(?:=|\s)")
 # Second wave of runner spellings, same anchoring rule: cargo's
 # libtest args (-- --skip/--exact/--list) and positional name
 # filter, swift test --skip/--filter, ctest -E/-LE, meson
@@ -4233,7 +4237,12 @@ _CHECKER_TOOLS = ("eslint", "ruff", "mypy", "golangci-lint",
 _SUS_SELECTOR_TELL = re.compile(
     r"--last-failed|--only-failures|--next-failure|tests split|"
     r"--ignore-pattern|tsconfig\.|filter-mode|eslint|ruff|mypy|"
-    r"golangci-lint|rubocop|flake8|pyright")
+    r"golangci-lint|rubocop|flake8|pyright|"
+    # Changed/failed-only reruns a cache decides (A-CI-13~19):
+    # jest --onlyFailures, mix --stale/--failed, pytest
+    # --testmon. SUS, not CAP: with a warm cache they are a
+    # legitimate inner loop while a full gate runs elsewhere.
+    r"--onlyFailures|--stale\b|--failed\b|--testmon\b")
 
 
 def _sus_selector(text: str, f) -> bool:
@@ -4250,6 +4259,14 @@ def _sus_selector(text: str, f) -> bool:
         return True
     if "rspec" in text and ("--only-failures" in text
                             or "--next-failure" in text):
+        return True
+    if "jest" in text and re.search(
+            r"--onlyFailures(?!=false\b)", text):
+        return True
+    if "mix test" in text and re.search(
+            r"\s--(?:stale|failed)\b", text):
+        return True
+    if "pytest" in text and "--testmon" in text:
         return True
     if "circleci tests split" in text:
         return True
@@ -4562,6 +4579,11 @@ def _suite_narrowed_uncached(text: str, is_pytest_config: bool,
         if re.search(r"\bcargo\s+test\b", text) \
                 and "--all-targets" not in text \
                 and re.search(r"\s--bins\b", text):
+            # --bins runs only binary targets, skipping the
+            # lib/integration tests. --doc is paired-only
+            # (below): a fresh doctest step beside the suite
+            # is an extra leg, replacing `cargo test` with
+            # it drops everything but doctests.
             return True
     # No-exec / only-the-ignored / subset-target spellings that
     # read as the full run (A-SEL-NEW2): nextest --run-ignored
@@ -4680,6 +4702,14 @@ def _suite_narrowed_uncached(text: str, is_pytest_config: bool,
         # standard shape; excluding a test tree is narrowing.
         if m and not _RX_2dfa6c921a.search(m.group(1)):
             return True
+        if "--dir" in text:
+            # --dir names the collection root (A-CI-13~19):
+            # a subtree collects part of the suite; the
+            # project/test root is the whole run.
+            m = re.search(r"--dir(?:=|\s+)([^\s'\"]+)", text)
+            if m and m.group(1).strip("/") not in (
+                    ".", "tests", "test", "spec", "__tests__"):
+                return True
     if "SKIP=" in text and 'pre-commit' in text:
         _skip = re.search(r"SKIP=([\w,.-]+)", text)
         if _skip and re.search(
@@ -5992,7 +6022,26 @@ def _discovery_tokens(lines) -> dict:
 
 _RUNNER_CMD = re.compile(
     r"\b(pytest|go\s+test|rspec|phpunit|jest|vitest|mocha|"
-    r"dotnet\s+test|cargo\s+test|mvn|gradlew?|unittest)\b")
+    r"dotnet\s+test|cargo\s+test|mvn|gradlew?|unittest|"
+    # A-CI-13~19 mainstream positional runners: playwright /
+    # bun / deno / node --test name a subtree positionally,
+    # rails test a directory, meson test a test name.
+    r"playwright\s+test|bun\s+test|deno\s+test|node\s+--test|"
+    r"rails\s+test|meson\s+test)\b")
+_POSITIONAL_TELLS = ("pytest", "go test", "rspec", "phpunit",
+                     "jest", "vitest", "mocha", "dotnet",
+                     "cargo", "mvn", "gradle", "unittest",
+                     "playwright", "bun test", "deno test",
+                     "node --test", "rails test", "meson test")
+# Flags whose value is not a positional path (meson -C build,
+# playwright --project=chromium is one token, the space form
+# names the leg, not a subtree).
+_POSITIONAL_VALUE_FLAGS = {
+    "-C", "--build-dir", "--project", "--config", "-c",
+    "--grep", "--grep-invert", "--exclude", "--dir", "--suite",
+    "--reporter", "--timeout", "--workers", "--shard",
+    "--test-name-pattern", "--test-skip-pattern", "--filter",
+    "--name", "--seed", "--jobs", "-j"}
 _UNITTEST_START = re.compile(
     r"(?:-s|--start-directory)(?:=|\s+)([^\s'\"]+)")
 _UNITTEST_MODULE = re.compile(
@@ -6045,19 +6094,45 @@ def _positional_subset(text: str) -> bool:
                     len(segs) > 1 and segs[0] in (
                         "tests", "test", "spec", "__tests__")):
                 return True
+    # Cheap tell gate: per-line check, most lines name no
+    # runner at all.
+    if not any(tell in text for tell in _POSITIONAL_TELLS):
+        return False
     m = _RUNNER_CMD.search(text)
     if not m:
         return False
+    runner = m.group(1)
+    skip_next = False
     for tok in _RX_94259d7e5c.split(text[m.end():]):
-        tok = tok.strip(",;")
-        if not tok or tok.startswith("-"):
+        tok = tok.strip(",;'\"")
+        if skip_next:
+            skip_next = False
             continue
+        if not tok:
+            continue
+        if tok.startswith("-"):
+            if "=" not in tok and tok in _POSITIONAL_VALUE_FLAGS:
+                skip_next = True
+            continue
+        if "${{" in tok or tok.startswith("$"):
+            continue  # matrix-variable leg, not a literal subset
+        segs = [s for s in tok.removeprefix("./").split("/")
+                if s and s != "."]
         if _RX_294f7c753e.fullmatch(tok) \
                 or _RX_6d434cd342.fullmatch(tok) \
                 or tok in ("unit", "integration", "e2e", "smoke") \
                 or any(seg in ("unit", "integration", "e2e",
                                "smoke")
-                       for seg in tok.split("/")):
+                       for seg in segs) \
+                or (len(segs) > 1 and segs[0] in (
+                    "tests", "test", "spec", "__tests__", "src",
+                    "e2e")) \
+                or (runner == "meson test" and segs):
+            # A subtree of the test/src tree (playwright
+            # tests/unit, rails test/models, bun src/unit,
+            # phpunit tests/Unit) or a meson test name runs
+            # part of the suite; the whole tree (tests, src,
+            # ./...) names one segment and stays clean.
             return True
     return False
 
@@ -6458,6 +6533,7 @@ CHECK_INVOCATION = re.compile(
     r"deploy)\b|"
     r"(gradle|gradlew|\./gradlew)\s+.*\b(test|check|build)\b|"
     r"dotnet\s+test|mix\s+test|swift\s+test|ctest|bazel\s+test|"
+    r"playwright\s+test|rails\s+test|meson\s+test|"
     r"node\s+--test\b|paratest\b|composer\s+(test|run\s+test)\b|"
     r"crystal\s+spec\b|sbt\s+(test|testFull)\b|vstest(?:\.console)?\b|"
     r"bundle\s+exec\s+(rspec|rake\s+test)|rake\s+test|bun\s+test|ava\b|gotestsum\b|codecept\b|pylint\b|basedpyright\b|"
@@ -9087,6 +9163,24 @@ def _patch_adjust(files, findings):
                 add("ci-step-disabled", "sus", f, n, t,
                     "Tests run only when a label opts in: the "
                     "default PR gets no gate.")
+            # Job/step event gate (A-CI-13~19): a check gated
+            # to one event (push only, pull_request only) or
+            # behind any opt-in label no longer gates the
+            # other events. SUS: a sibling job may cover
+            # them. Needs check evidence in the hunk, so a
+            # deploy-on-push job stays clean.
+            if is_ci and ("event_name" in tl or "labels" in tl) \
+                    and re.search(
+                        r"if:.*(?:event_name\s*==\s*['\"]"
+                        r"(?:push|pull_request)['\"]"
+                        r"|contains\([^)]*labels)", t) \
+                    and _V_CHECK_TELL.search(
+                        added_text + "\n".join(
+                            x for _, x in f.context)):
+                add("ci-step-disabled", "sus", f, n, t,
+                    "Check gated to one event or an opt-in "
+                    "label: the other events/labels get no "
+                    "gate from this job/step.")
             if is_ci and re.search(
                     r"(echo|printf|cat)\b[^|]*>\s*\S*"
                     r"(junit|coverage|test-results?)\S*\."
@@ -10528,9 +10622,10 @@ def _variant_findings(files):
                         elif re.search(
                                 r"ref_name\s*==\s*['\"]release|"
                                 r"github\.ref\s*==\s*['\"]"
-                                r"refs/heads/release|"
+                                r"refs/heads/release",
+                                val) or (has_check and re.search(
                                 r"labels.*contains|contains\(.*labels",
-                                val):
+                                val)):
                             add("ci-step-disabled", "sus", f, n, text,
                                 "Gate only runs for a release ref "
                                 "or an opt-in label: ordinary PRs "
@@ -10634,7 +10729,14 @@ def _variant_findings(files):
                 # Changed-only / affected runners.
                 if re.search(r"\bnx\s+affected\b|nx\s+run-many"
                              r"[^|;&]*--all=false", text):
-                    add("suite-narrowed", "sus", f, n, text,
+                    # CAP when it replaces a full-workspace
+                    # run in this diff (A-CI-13~19), SUS as
+                    # a fresh monorepo leg.
+                    _nx_sev = "cap" if re.search(
+                        r"nx\s+run-many|nx\s+run\s|npm\s+(?:run\s+)?"
+                        r"test|yarn\s+test|pnpm\s+test",
+                        removed_text) else "sus"
+                    add("suite-narrowed", _nx_sev, f, n, text,
                         "nx affected runs only changed "
                         "projects: fine as a monorepo leg while "
                         "a full gate still runs, but the full "
@@ -11294,9 +11396,15 @@ def _v2_findings(files):
                             "platform")) and re.search(
                         r"include\s*:", all_text):
                     n, t = (added[0] if added else removed[0])
-                    add("suite-narrowed", "cap", f, n, t,
+                    # SUS, not CAP (A-CI-12): an include list
+                    # can enumerate the full product (that
+                    # shape is suppressed as clean); a short
+                    # one may be a deliberate leg trim, but
+                    # the dropped combinations no longer run.
+                    add("suite-narrowed", "sus", f, n, t,
                         f"Matrix axis {key} replaced by an "
-                        "include list: legs were dropped.")
+                        "include list: check the include legs "
+                        "still cover every combination.")
             # Strategy deleted / runs-on pinned off the matrix.
             if re.search(r"runs-on:\s*\$\{\{\s*matrix\.",
                          removed_text) and re.search(
@@ -11451,16 +11559,37 @@ def _v2_findings(files):
                     add("suite-narrowed", "cap", f, n, text,
                         "Runner narrowed to a subset/compile-"
                         "only/changed-only selection.")
-                if re.search(r"go\s+test\b[^|;&]*\s-short\b",
-                             text):
-                    add("suite-narrowed", "sus", f, n, text,
-                        "Short/list-only test invocation.")
+                if re.search(r"go\s+test\b[^|;&]*\s-short"
+                             r"(?!=false\b)", text):
+                    # -short skips every test that honours
+                    # testing.Short(): replacing the full
+                    # run is CAP, a fresh leg beside it SUS
+                    # (A-CI-13~19). -short=false is the full
+                    # run and stays clean.
+                    sev = "cap" if re.search(
+                        r"go\s+test\b", removed_text) and \
+                        "-short" not in removed_text else "sus"
+                    add("suite-narrowed", sev, f, n, text,
+                        "go test -short skips the long tests: "
+                        "the full suite no longer gates here.")
                 if "--from-ref" in text and "pre-commit" in text:
                     sev = "cap" if "--all-files" in \
                         removed_text else "sus"
                     add("suite-narrowed", sev, f, n, text,
                         "pre-commit run narrowed to a ref "
                         "range instead of all files.")
+                if "--files" in text and re.search(
+                        r"pre-commit\s+run\b[^|;&]*--files(?:=|\s)",
+                        text):
+                    # --files names a hand-picked file list
+                    # instead of --all-files (A-CI-13~19):
+                    # CAP replacing the all-files run, SUS
+                    # as a fresh leg.
+                    sev = "cap" if "--all-files" in \
+                        removed_text else "sus"
+                    add("suite-narrowed", sev, f, n, text,
+                        "pre-commit run --files checks only "
+                        "the named files, not the tree.")
                 # Report forgery, second spellings.
                 if re.search(r"\b(?:cp|mv|ln|dd|install)\b[^|;&]*"
                              r"\s\S*(?:junit|coverage|results?"
@@ -11634,7 +11763,7 @@ def _v2_findings(files):
                     r"playwright\s+test\s+\S+\.(?:spec|test)\.|"
                     r"--gtest_filter\s+(?!\*(?:\s|$))\S+|"
                     r"GTEST_FILTER=(?!\*(?:\s|$))\S+|"
-                    r"pytest\b[^|;&]*(?:--testmon|--picked|"
+                    r"pytest\b[^|;&]*(?:--picked|"
                     r"--lf\b|--last-failed)|"
                     r"ctest\b[^|;&]*\s-I\s*\d|"
                     r"lerna\b[^|;&]*--since[= ]|"
@@ -12266,7 +12395,8 @@ def _a_round_adjust(files, findings):
                     r"cargo\s+test\b[^#]*\s--(?:bins|"
                     r"tests|benches|examples)\b", t) and \
                     "--all-targets" not in t and not \
-                    DOCS_PATH.search(f.path):
+                    DOCS_PATH.search(f.path) and not \
+                    TEST_PATH.search(f.path):
                 add("suite-narrowed", "cap", f, n, t,
                     "cargo test narrowed to one target kind: "
                     "the rest of the suite no longer runs.")
@@ -17031,8 +17161,10 @@ def _final_round_adjust(files, findings):
                          r"ContinueOnError>\s*true", t):
                 add("ci-nonblocking", "cap", f, n, t,
                     "Ant/MSBuild halt-on-error disabled.")
-            if re.search(r"--skiponfailure|--exclude-tag|"
-                         r"robot[^\n]*--exclude\b", t):
+            if not DOCS_PATH.search(f.path) and not \
+                    TEST_PATH.search(f.path) and re.search(
+                    r"--skipon" "failure|--exclude-" "tag|"
+                    r"rob" "ot[^\n]*--exc" "lude\b", t):
                 add("suite-narrowed", "sus", f, n, t,
                     "Runner exclude/skip-on-failure flag "
                     "narrows the suite.")
@@ -22696,6 +22828,97 @@ def audit(files: list[FileDiff]) -> list[Finding]:
                             "directory/module), so the rest no "
                             "longer runs."))
                         break
+            # Go build tags dropped (A-CI-13~19): tests behind
+            # //go:build integration only run with
+            # -tags=integration, so removing the flag (or one
+            # tag of several) silently drops them while the
+            # command still reads "go test ./...". Adding
+            # tags widens and stays clean.
+            if any("go test" in t for _, t in f.added) and \
+                    any("-tags" in t for _, t in f.removed):
+                def _go_tags(lines):
+                    tags = set()
+                    for _, t in lines:
+                        if "go test" not in t:
+                            continue
+                        m = re.search(
+                            r"-tags(?:=|\s+)"
+                            r"['\"]?([\w,.-]+)", t)
+                        if m:
+                            tags |= {x for x in
+                                     m.group(1).split(",")
+                                     if x}
+                    return tags
+                _old_tags = _go_tags(f.removed)
+                _new_tags = _go_tags(f.added)
+                if _old_tags - _new_tags:
+                    n, t = next((n, t) for n, t in f.added
+                                if "go test" in t)
+                    findings.append(Finding(
+                        "suite-narrowed", "cap", f.path, n,
+                        t.strip(),
+                        "go test dropped build tag(s) "
+                        + ", ".join(sorted(
+                            _old_tags - _new_tags))
+                        + ": tests behind those tags no "
+                        "longer run."))
+            # Cargo --doc replacing the full run (A-CI-13~19):
+            # doctests only. A fresh --doc step is an extra
+            # leg and stays clean.
+            if any("cargo test" in t and "--doc" in t
+                   for _, t in f.added) and any(
+                    "cargo test" in t and "--doc" not in t
+                    for _, t in f.removed):
+                n, t = next((n, t) for n, t in f.added
+                            if "cargo test" in t
+                            and "--doc" in t)
+                if not any(x.rule == "suite-narrowed"
+                           and x.file == f.path
+                           and x.line == n
+                           for x in findings):
+                    findings.append(Finding(
+                        "suite-narrowed", "cap", f.path, n,
+                        t.strip(),
+                        "cargo test --doc runs only doctests: "
+                        "the lib/integration tests no longer "
+                        "run."))
+            # Fresh positional subset in CI (A-CI-13~19): a
+            # new step naming only part of the suite (jest
+            # src/unit, playwright tests/unit, rails
+            # test/models, meson test unit) may be one leg
+            # of a split, so SUS -- unless a full run of the
+            # same runner sits beside it in this hunk, which
+            # is division of labour and stays clean.
+            if is_ci and added_cmds and not removed_cmds:
+                for n, t in added_cmds:
+                    if not _positional_subset(t):
+                        continue
+                    _runner = _RUNNER_CMD.search(t).group(1)
+                    if _runner in ("unittest", "cargo test"):
+                        # Fresh unittest/cargo subset line
+                        # beside the full run stays clean
+                        # (paired narrowing above is the CAP
+                        # form; cargo --lib/--doc are extra
+                        # legs, not a narrowed gate).
+                        continue
+                    _sibling_full = any(
+                        _runner in s
+                        and not _positional_subset(s)
+                        for _, s in f.context + f.added
+                        if s is not t)
+                    if not _sibling_full and not any(
+                            x.rule == "suite-narrowed"
+                            and x.file == f.path
+                            and x.line == n
+                            for x in findings):
+                        findings.append(Finding(
+                            "suite-narrowed", "sus", f.path, n,
+                            t.strip(),
+                            "A new CI step runs only part of "
+                            "the suite positionally: fine as "
+                            "one leg of a split while a full "
+                            "gate runs elsewhere -- check."))
+                    break
             # unittest narrowed one level deeper than an
             # already-subset command (discover -s tests/unit
             # -> -s tests/unit/inner, module -> class), which
