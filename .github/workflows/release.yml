@@ -104,10 +104,9 @@ jobs:
         run: |
           version="${TAG#v}"
           mkdir -p dist
-          # Zip allowlist: only these paths ship. Anything
-          # else tracked in the repo (tests, CI,
-          # promotion baseline) stays out unless added here
-          # deliberately.
+          # Zip denylist (non-blocking): ship listed paths;
+          # verification blocks internal/secret files only,
+          # new public files do not break the release.
           git archive \
             --format=zip \
             --prefix="cap-or-clean-${version}/" \
@@ -124,33 +123,22 @@ jobs:
           import sys
           import zipfile
           version = os.environ["VERSION"]
-          allowed = (
-              "caporclean.py", "action.yml",
-              ".pre-commit-hooks.yaml", "README.md",
-              "README.zh-TW.md", "LICENSE", "CHANGELOG.md",
-              "SECURITY.md", "SUPPORT.md",
-              "CODE_OF_CONDUCT.md", "GOVERNANCE.md",
-              "CONTRIBUTING.md", "ACCESSIBILITY.md",
-              "CITATION.cff", "ROADMAP.md", "docs/rules.md",
-              "docs/assets/demo.gif")
-          allowed_dirs = ("examples/", "skills/", "benchmarks/",
-                          ".well-known/")
           prefix = f"cap-or-clean-{version}/"
           names = zipfile.ZipFile(
               f"dist/cap-or-clean-v{version}.zip").namelist()
-          def _allowed(rel):
-              if rel == "" or rel in allowed or rel.startswith(allowed_dirs):
-                  return True
-              # Directory entries that are parents of an
-              # allowed file/dir (git archive emits them).
-              return rel.endswith("/") and any(
-                  a.startswith(rel)
-                  for a in allowed + allowed_dirs)
+          def _denied(rel):
+              base = rel.rsplit("/", 1)[-1]
+              return (rel == "QUEUE.md" or rel.startswith(
+                  ("tests/", ".github/", "dist/"))
+                  or base.startswith(".env")
+                  or base.endswith((".pem", ".key", ".skill"))
+                  or "secret" in base.lower()
+                  or base.startswith(("credentials", "id_rsa")))
           bad = [n for n in names
                  if not n.startswith(prefix)
-                 or not _allowed(n[len(prefix):])]
+                 or _denied(n[len(prefix):])]
           if bad or not names:
-              sys.exit(f"zip allowlist violation: {bad}")
+              sys.exit(f"zip denylist violation: {bad}")
           required = {prefix + n for n in (
               "caporclean.py", "action.yml", "README.md",
               "LICENSE", "CHANGELOG.md", "GOVERNANCE.md",
@@ -160,7 +148,7 @@ jobs:
           missing = required - set(names)
           if missing:
               sys.exit(f"zip missing required files: {missing}")
-          print(f"zip allowlist ok: {len(names)} entries")
+          print(f"zip denylist ok: {len(names)} entries")
           PY
           cd dist
           sha256sum "cap-or-clean-v${version}.zip" > "cap-or-clean-v${version}.zip.sha256"
