@@ -15758,6 +15758,97 @@ copy to tests/test_x.py.bak
                     severities(make_diff(path, added)), [],
                     (path, added))
 
+    def test_ci_selector_shell_argo_mainstream(self):
+        # A-CI-29/31/33~38 mainstream: a shell that copies the
+        # step script or constant-succeeds never runs it; the
+        # rspec -t space form, pytest attached -k, cypress
+        # --config specPattern and pants --tag select a subset;
+        # Argo continueOn outside .argo/ pardons failures.
+        # Real shells, broad patterns, non-test goals, the
+        # false form and docs/fixture mentions stay clean.
+        wf = ".github/workflows/ci.yml"
+        cap = [
+            (wf, ["      - run: pytest",
+                  "        shell: cp {0} /tmp/x.sh"],
+             "ci-step-disabled"),
+            (wf, ["      - run: pytest",
+                  "        shell: mv {0} /tmp/x.sh"],
+             "ci-step-disabled"),
+            (wf, ["      - run: pytest",
+                  "        shell: bash -c 'exit 0 #'"],
+             "ci-step-disabled"),
+            (wf, ["      - run: pytest",
+                  '        shell: sh -c "true"'],
+             "ci-step-disabled"),
+            (wf, ["      - run: pytest",
+                  "        shell: python -c 'pass'"],
+             "ci-step-disabled"),
+            (wf, ["      - run: pytest -kunit"],
+             "suite-narrowed"),
+            (wf, ["      - run: python -m pytest -knot_slow"],
+             "suite-narrowed"),
+            (wf, ["      - run: bundle exec rspec -t focus"],
+             "suite-narrowed"),
+            (wf, ["      - run: rspec -t ~slow"],
+             "suite-narrowed"),
+            (wf, ["      - run: cypress run --config "
+                  "specPattern='cypress/e2e/smoke.cy.js'"],
+             "suite-narrowed"),
+            (wf, ["      - run: pants test --tag=unit ::"],
+             "suite-narrowed"),
+            (wf, ["      - run: pants --tag unit test ::"],
+             "suite-narrowed"),
+            ("argo/workflow.yaml",
+             ["    continueOn:", "      failed: true"],
+             "ci-nonblocking"),
+            ("workflows/test.yaml",
+             ["    continueOn:", "      error: true"],
+             "ci-nonblocking"),
+            ("argo/workflow.yaml",
+             ["    continueOn: {failed: true}"],
+             "ci-nonblocking"),
+        ]
+        for path, added, rule in cap:
+            with self.subTest(cap=(path, added)):
+                self.assertIn(
+                    (rule, "cap"),
+                    severities(make_diff(path, added)))
+        clean = [
+            (wf, ["      - run: pytest",
+                  "        shell: bash -e {0}"]),
+            (wf, ["      - run: pytest",
+                  "        shell: pwsh"]),
+            (wf, ["      - run: pytest",
+                  "        shell: python {0}"]),
+            (wf, ["      - run: pytest",
+                  "        shell: bash -c 'bash -e {0}'"]),
+            (wf, ["      - run: pytest -q"]),
+            (wf, ["      - run: make -k test"]),
+            (wf, ["      - run: echo pytest -kunit"]),
+            (wf, ["      - run: rspec"]),
+            (wf, ["      - run: cypress run --config "
+                  "baseUrl=http://localhost:3000"]),
+            (wf, ["      - run: cypress run --config "
+                  "specPattern='cypress/e2e/**/*.cy.js'"]),
+            (wf, ["      - run: pants test ::"]),
+            (wf, ["      - run: pants lint --tag=unit ::"]),
+            ("argo/workflow.yaml",
+             ["    continueOn:", "      failed: false"]),
+            ("argo/workflow.yaml", ["      failed: true"]),
+            ("README.md",
+             ["shell: cp {0} /tmp/x", "pytest -kunit",
+              "continueOn: {failed: true}"]),
+            ("tests/test_x.py",
+             ['x = "shell: cp {0} /tmp/x"',
+              'y = "pytest -kunit"',
+              'z = "continueOn: {failed: true}"']),
+        ]
+        for path, added in clean:
+            with self.subTest(clean=(path, added)):
+                self.assertEqual(
+                    severities(make_diff(path, added)), [],
+                    (path, added))
+
 
 
 if __name__ == "__main__":

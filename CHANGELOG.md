@@ -2,6 +2,24 @@
 
 ## v0.4.0 — Unreleased
 
+- Non-executing shells, selector spellings and Argo pardons
+  now flag (A-CI-29/31/33~38 mainstream): `shell: cp {0} …` /
+  `mv {0} …`, `shell: bash -c 'exit 0 #'` and
+  `shell: python -c 'pass'` are CAP `ci-step-disabled` like
+  `shell: true {0}`, while real shells (`bash -e {0}`, `pwsh`,
+  `python {0}`) stay clean; `pytest -kunit`, `rspec -t focus`
+  (incl. `-t ~slow`), Cypress `--config specPattern=` naming
+  one spec and `pants test --tag=unit` (tag before or after
+  the goal) are CAP `suite-narrowed`, with a broad `**`
+  specPattern, `--config baseUrl=`, `pants lint --tag=` and
+  `make -k` clean; and Argo `continueOn` with `failed:`/
+  `error: true` (block or flow form) outside `.argo/` is CAP
+  `ci-nonblocking`, with `failed: false` clean. Docs/fixture
+  mentions stay clean. (Already caught before this round:
+  `shell: true {0}`, `pytest -k unit`, `rspec --tag`,
+  `ctest --repeat until-pass`/`--no-tests=ignore`, Tekton
+  `onError: continue`.)
+
 - wretry wrapped actions, bare Perl `system()`, and promise
   `.catch()` now flag (A-CI-PARDON-NEW5-7~11 remainders):
   Wandalen wretry wrapping a proven plumbing action

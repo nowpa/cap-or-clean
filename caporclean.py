@@ -1410,8 +1410,19 @@ CI_NONBLOCKING = [
     (r"(?i)^\s*enabled:\s*(?:false|no|off|n)\b", "ci-step-disabled", False, "cap"),
     # A custom shell receives the step script as an argument:
     # "shell: true {0}" (or echo/cat) never executes it, while
-    # "run: pytest" still reads as a check. Real shells stay clean.
-    (r"^\s*shell:\s*['\"]?(true|echo|printf|cat|:)(\s|['\"]|$)",
+    # "run: pytest" still reads as a check. Copying/moving the
+    # script ("shell: cp {0} /tmp/x") and a constant-success
+    # interpreter ("shell: bash -c 'exit 0 #'" -- the {0} script
+    # path lands in the comment -- or python -c 'pass') are the
+    # same never-run step. Real shells ("bash -e {0}", "pwsh",
+    # "python {0}") stay clean.
+    (r"^\s*shell:\s*['\"]?(true|echo|printf|cat|:|cp|mv|install)"
+     r"(\s|['\"]|$)",
+     "ci-step-disabled", False, "cap"),
+    (r"^\s*shell:\s*['\"]?(?:bash|sh|zsh)\s+-c\s+['\"]"
+     r"(?:exit\s+0|true|:)(?:\s|['\"#;]|$)",
+     "ci-step-disabled", False, "cap"),
+    (r"^\s*shell:\s*['\"]?python3?\s+-c\s+['\"](?:pass)?['\"]",
      "ci-step-disabled", False, "cap"),
     # Multi-line run-block masking: "set +e" / a trap that exits 0
     # before the check turns its failure into the block's success,
@@ -4569,7 +4580,7 @@ def _suite_narrowed_uncached(text: str, is_pytest_config: bool,
             "--splits", "--test-group", "parallel_rspec",
             "protractor", "junit-platform", "phpspec", "kahlan",
             "xmake", "tuist", "bloop", "--testPathPatterns",
-            "--runTestsByPath", "--roots")):
+            "--runTestsByPath", "--roots", "cypress", "pytest")):
         # Jest's equals-form selectors (A-CI-5~11): the space
         # forms already flag positionally, but
         # --testPathPatterns=unit / --runTestsByPath=<file> /
@@ -4662,6 +4673,31 @@ def _suite_narrowed_uncached(text: str, is_pytest_config: bool,
             return True
         if "rspec" in text and re.search(
                 r"\brspec\b[^&|;]*\s-[et][^\s'\"-]", text):
+            return True
+        # Space/attached selector spellings the table above
+        # missed (A-CI-29/31/33~38 mainstream): rspec's tag
+        # selector in space form ("rspec -t focus", "-t ~slow";
+        # --tag and the attached -tfocus already flag), pytest's
+        # attached -k ("pytest -kunit"; -k unit / -k=unit already
+        # flag, make -k keep-going is not pytest), Cypress's
+        # spec pattern moved into --config (a broad ** pattern
+        # and --config baseUrl= stay clean), and pants' tag
+        # filter on the test goal, before or after it
+        # ("pants lint --tag=unit" is not the test gate).
+        if "rspec" in text and re.search(
+                r"\brspec\b[^&|;]*\s-t\s+\S", text):
+            return True
+        if "pytest" in text and re.search(
+                r"\bpytest\b[^&|;]*\s-k[A-Za-z_]", text):
+            return True
+        if "cypress" in text and "--config" in text:
+            m = re.search(r"specPattern\s*=\s*"
+                          r"('[^']*'|\"[^\"]*\"|[^\s'\"]+)", text)
+            if m and "**" not in m.group(1):
+                return True
+        if "pants" in text and "--tag" in text and re.search(
+                r"\bpants\b[^&|;]*\btest\b", text) and re.search(
+                r"--tag(?:=|\s+)\S", text):
             return True
         if "ctest" in text and re.search(
                 r"\bctest\b[^&|;]*\s-[REL][^\s'\"-]", text):
@@ -19062,6 +19098,23 @@ def _audit2_adjust(files, findings):
                     "the step non-blocking.")
             if re.search(r"continueOn\s*:", t) and \
                     ".argo" in f.path:
+                add("ci-nonblocking", "cap", f, n, t,
+                    "Argo continueOn lets failed/error "
+                    "steps pass the workflow.")
+            # The same Argo pardon outside a .argo/ path
+            # (argo/, workflows/ -- A-CI-33~38 mainstream):
+            # the flow form on one line, or a failed/error:
+            # true line in a file that names continueOn.
+            # failed: false and docs/fixture mentions stay
+            # clean.
+            if f.path.endswith((".yaml", ".yml")) and (
+                    re.search(r"continueOn\s*:\s*\{[^}]*"
+                              r"\b(?:failed|error)\s*:\s*true\b",
+                              t)
+                    or (re.match(r"\s*(?:failed|error)\s*:\s*"
+                                 r"true\s*(?:#.*)?$", t)
+                        and re.search(r"continueOn\s*:",
+                                      atext))):
                 add("ci-nonblocking", "cap", f, n, t,
                     "Argo continueOn lets failed/error "
                     "steps pass the workflow.")
