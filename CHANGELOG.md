@@ -2,6 +2,13 @@
 
 ## v0.4.0 — Unreleased
 
+- False positive fixed: a quoted fixture string in a
+  test file (e.g. this project's own tox
+  `PYTEST_ADDOPTS=-k` case) no longer flags
+  `suite-narrowed` — quoting the spelling is not
+  committing it. A real `addopts` line in
+  `tests/pytest.ini` or `tox.ini` still flags CAP.
+
 - Workspace/session narrowing now flags (A-CFG-18):
   Cargo `default-members`/`members` shrunk (incl.
   multiline) and test-tree `exclude`, package.json

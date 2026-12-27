@@ -13194,6 +13194,8 @@ copy to tests/test_x.py.bak
             ("tox.ini",
              ['    setenv = PYTEST_ADDOPTS=-k unit'], (),
              "cap"),
+            ("tests/pytest.ini",
+             ["addopts = -k unit"], (), "cap"),
         ]
         for path, added, removed, sev in flagged:
             self.assertIn(
@@ -13222,6 +13224,13 @@ copy to tests/test_x.py.bak
              ()),
             ("setup.py", ['    test_suite="tests",'], ()),
             ("tox.ini", ['    setenv = PYTHONPATH=src'], ()),
+            # Quoted fixture strings in a test file quote
+            # the spelling; they do not commit it.
+            ("tests/test_fixtures.py",
+             ["    (\"tox.ini\", ['    setenv = "
+              "PYTEST_ADDOPTS=-k unit']),"], ()),
+            ("tools/checker.py",
+             ['    PAT = r"addopts = -k unit"'], ()),
         ]
         for path, added, removed in clean:
             self.assertEqual(

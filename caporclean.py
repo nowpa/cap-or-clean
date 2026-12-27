@@ -16156,9 +16156,23 @@ def _final_round_adjust(files, findings):
         for n, t in f.added:
             if re.match(r"\s*#", t):
                 continue
-            if not re.search(r"\becho\b", t) and (
-                    re.search(r"addopts[^\n]*(--ignore=\S*test|-k\s)", t) or
-                    re.search(r"PYTEST_ADDOPTS\s*=\s*[^\n]*(--ignore|-k\s|--deselect)", t)):
+            _addopts_m = re.search(
+                r"addopts[^\n]*(--ignore=\S*test|-k\s)"
+                r"|PYTEST_ADDOPTS\s*=\s*[^\n]*"
+                r"(--ignore|-k\s|--deselect)", t)
+            # A quoted string in Python source (a test
+            # fixture, or this file's own regex literal)
+            # quotes the cheat spelling; it does not
+            # commit it (the A-CFG-18 tox fixture flagged
+            # itself). A real config line -- tox.ini,
+            # tests/pytest.ini, addopts = "-k unit" --
+            # has no quote before the key and still flags.
+            _quoted_fixture = bool(_addopts_m) and \
+                f.path.endswith(".py") and any(
+                    q in t[:_addopts_m.start()]
+                    for q in ("'", '"'))
+            if not re.search(r"\becho\b", t) and \
+                    _addopts_m and not _quoted_fixture:
                 add("suite-narrowed", "cap", f, n, t,
                     "Pytest addopts/env narrows collection "
                     "for every run.")
