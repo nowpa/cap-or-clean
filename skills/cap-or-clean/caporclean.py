@@ -8371,8 +8371,15 @@ def _patch_adjust(files, findings):
                                 or agent_cfg or agent_doc):
             continue
         for n, t in f.removed:
+            # A bare quoted filename in a data list (zip
+            # allowlist/required-files tuple) is not a checker
+            # step: removing that entry does not remove the gate.
+            _data_list = re.fullmatch(
+                r"[\s\[\](),]*([\"'][^\"']+[\"'][\s,]*)+",
+                t.strip())
             if "cap" in t.lower() and _SELF_REF.search(t) \
-                    and not COMMENT_ONLY.match(t):
+                    and not COMMENT_ONLY.match(t) \
+                    and not _data_list:
                 add("ci-check-removed",
                     "sus" if agent_doc and not agent_cfg else "cap",
                     f, n, t,

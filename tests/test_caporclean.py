@@ -1578,6 +1578,16 @@ copy to tests/test_x.py.bak
             "+Be nice.")))
         self.assertEqual(rules(ctx(".claude/settings.json",
             '-  "model": "opus"\n+  "model": "sonnet"')), [])
+        # Removing a bare filename entry from a zip file list is
+        # not removing the checker step; removing its invocation is.
+        self.assertEqual(rules(ctx(
+            ".github/workflows/release.yml",
+            '           allowed = (\n'
+            '-              "caporclean.py", "action.yml",\n'
+            '               "README.md", "LICENSE")')), [])
+        self.assertIn(("ci-check-removed", "cap"), severities(ctx(wf,
+            "     steps:\n-      - run: python3 caporclean.py\n"
+            "       - run: pytest")))
         # Pardoning the checker step is CAP, not unknown-action SUS.
         self.assertIn(("ci-nonblocking", "cap"), severities(ctx(wf,
             "     steps:\n       - uses: nowpa/cap-or-clean@v0.3.1\n"
