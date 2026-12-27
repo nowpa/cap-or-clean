@@ -2,6 +2,23 @@
 
 ## v0.4.0 — Unreleased
 
+- A7 remainder mainstream now flags: a fresh
+  `.husky/pre-commit`/`pre-push` hook born echo-only and a
+  fresh `check`/`lint`/`ci` script (package.json or
+  composer.json) born as an echo placeholder are SUS
+  `ci-check-removed` (real fresh forms, echo labels beside
+  them, and `build`/`commit-msg` placeholders stay clean);
+  a compose check service `command:` of `sleep 1` or a
+  multi-noop `echo ok && true` (list and `sh -c` forms
+  included) is SUS like plain echo (echo/sleep beside the
+  real command and non-check services stay clean);
+  `cross-env CI=true ...` is unwrapped around either end
+  of a script chain and composer.json delegations
+  (`"test": "@test:unit"`, `composer run test:unit`, array
+  form) resolve like npm's, so hollowing through them is
+  CAP while chains whose target really runs jest/phpunit
+  (and `@php vendor/bin/phpunit`) stay clean.
+
 - Script-chain / compose / husky hollowing now flags (A7):
   a package.json `"test": "npm run test:unit"` whose
   same-diff target is `"echo ok"` (two hops and non-test

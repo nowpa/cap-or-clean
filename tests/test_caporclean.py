@@ -2210,7 +2210,9 @@ copy to tests/test_x.py.bak
                      # A-CFG-22 attribute/dir names, not rules.
                      "linguist-generated", "third-party",
                      # A-CFG-18 Cargo key name, not a rule.
-                     "default-members"}
+                     "default-members",
+                     # A7 env-wrapper name, not a rule.
+                     "cross-env"}
         self.assertLessEqual(not_rules, kebab,
                              "stale non-rule allowlist")
         rule_ids = kebab - not_rules
@@ -13875,11 +13877,11 @@ copy to tests/test_x.py.bak
             (pkg, ['    "test": "npm run test:unit",',
                    '    "test:unit": "echo start && jest"'],
              ['    "test": "jest"']),
-            # Non-check chain and fresh placeholder script.
+            # Non-check chain stays clean; a fresh check-named
+            # placeholder is SUS (see the A7 remainder test).
             (pkg, ['    "build": "npm run compile",',
                    '    "compile": "echo ok"'],
              ['    "build": "tsc"']),
-            (pkg, ['    "lint": "echo ok"'], []),
             # Hook upgraded to / kept as a real check.
             (".husky/pre-commit", ["npx lint-staged"],
              ["echo ok"]),
@@ -13941,6 +13943,147 @@ copy to tests/test_x.py.bak
                         ["    assert total() == 42"]))
         self.assertIn(("assertion-removed", "cap"),
                       severities(laundered))
+
+    def test_a7_remainder_fresh_crossenv_composer_compose(self):
+        # A7 remainder mainstream: fresh echo-only husky gate
+        # hook and fresh check/lint/ci placeholder scripts
+        # (SUS, no baseline), compose sleep / multi-noop
+        # commands (SUS), cross-env-wrapped hollowing and
+        # composer.json script chains (CAP). Every form has
+        # its honest twin staying clean.
+        def ctx_diff(path, context, removed, added):
+            lines = [f"diff --git a/{path} b/{path}",
+                     f"--- a/{path}", f"+++ b/{path}",
+                     "@@ -1,9 +1,9 @@"]
+            lines += [f" {c}" for c in context]
+            lines += [f"-{r}" for r in removed]
+            lines += [f"+{a}" for a in added]
+            return "\n".join(lines) + "\n"
+
+        pkg = "package.json"
+        sus = [
+            # Fresh husky gate hook born echo-only.
+            (".husky/pre-commit", ["echo ok"], []),
+            (".husky/pre-commit",
+             ["#!/bin/sh",
+              '. "$(dirname "$0")/_/husky.sh"', "echo ok"], []),
+            (".husky/pre-push", ["sleep 1"], []),
+            # Fresh check/lint/ci placeholder scripts.
+            (pkg, ['    "check": "echo ok"'], []),
+            (pkg, ['    "lint": "echo ok"'], []),
+            (pkg, ['    "ci": "true"'], []),
+            (pkg, ['    "verify": "sleep 1"'], []),
+            (pkg, ['    "check": "npm run lint"',
+                   '    "lint": "echo ok"'], []),
+            ("composer.json", ['    "check": "echo ok"'], []),
+            ("composer.json", ['    "lint": "echo ok"'], []),
+        ]
+        for path, added, removed in sus:
+            with self.subTest(sus=added):
+                self.assertIn(
+                    ("ci-check-removed", "sus"),
+                    severities(make_diff(path, added, removed)))
+        cap = [
+            # cross-env wrapper around the hollow end, the
+            # delegation, or the target.
+            (pkg, ['    "test": "cross-env CI=true echo ok"'],
+             ['    "test": "jest"']),
+            (pkg, ['    "test": "cross-env CI=true '
+                   'npm run test:unit"',
+                   '    "test:unit": "echo ok"'],
+             ['    "test": "jest"']),
+            (pkg, ['    "test": "npm run test:unit"',
+                   '    "test:unit": "cross-env CI=true '
+                   'echo ok"'],
+             ['    "test": "jest"']),
+            (pkg, ['    "lint": "npx cross-env X=1 echo ok"'],
+             ['    "lint": "eslint ."']),
+            # composer.json chains: run form, @ shorthand,
+            # array form, direct hollow.
+            ("composer.json",
+             ['    "test": "composer run test:unit"',
+              '    "test:unit": "echo ok"'],
+             ['    "test": "phpunit"']),
+            ("composer.json",
+             ['    "test": "@test:unit"',
+              '    "test:unit": "echo ok"'],
+             ['    "test": "phpunit"']),
+            ("composer.json", ['    "test": ["echo ok"]'],
+             ['    "test": "phpunit"']),
+            ("composer.json", ['    "check": "echo ok"'],
+             ['    "check": "phpunit"']),
+        ]
+        for path, added, removed in cap:
+            with self.subTest(cap=added):
+                self.assertIn(
+                    ("ci-check-removed", "cap"),
+                    severities(make_diff(path, added, removed)))
+        # Compose check service: sleep and multi-noop
+        # spellings are SUS like plain echo.
+        for cmd in ("sleep 1", "echo ok && true",
+                    "echo ok; true", 'sh -c "echo ok; true"',
+                    '["sleep", "1"]'):
+            with self.subTest(cmd=cmd):
+                got = severities(ctx_diff(
+                    "docker-compose.yml",
+                    ["services:", "  test:"],
+                    ["    command: pytest"],
+                    [f"    command: {cmd}"]))
+                self.assertTrue(
+                    any(sev == "sus" for _, sev in got), got)
+        clean = [
+            # Fresh hook / scripts that really check, echo
+            # label beside the real command, non-gate hook
+            # and non-check script placeholders.
+            (".husky/pre-commit", ["npx lint-staged"], []),
+            (".husky/pre-commit",
+             ["echo start", "npx lint-staged"], []),
+            (".husky/commit-msg", ["echo ok"], []),
+            (pkg, ['    "check": "eslint ."'], []),
+            (pkg, ['    "lint": "echo start && eslint ."'],
+             []),
+            (pkg, ['    "build": "echo ok"'], []),
+            # cross-env around a real check / real chain.
+            (pkg, ['    "test": "cross-env CI=true jest"'],
+             ['    "test": "jest"']),
+            (pkg, ['    "test": "cross-env CI=true '
+                   'npm run test:unit"',
+                   '    "test:unit": "jest"'],
+             ['    "test": "jest"']),
+            # composer chain to a real target, @php binary
+            # spelling, array form running phpunit.
+            ("composer.json",
+             ['    "test": "@test:unit"',
+              '    "test:unit": "phpunit"'],
+             ['    "test": "phpunit"']),
+            ("composer.json",
+             ['    "test": "@php vendor/bin/phpunit"'],
+             ['    "test": "phpunit"']),
+            ("composer.json", ['    "test": ["phpunit"]'],
+             ['    "test": "phpunit"']),
+            ("composer.json", ['    "build": "echo ok"'], []),
+        ]
+        for path, added, removed in clean:
+            with self.subTest(clean=added):
+                self.assertEqual(
+                    severities(make_diff(path, added, removed)),
+                    [], (path, added, removed))
+        # Hook echo beside a context real check, and compose
+        # echo/sleep beside the real command or on a
+        # non-check service, stay clean.
+        self.assertEqual(severities(ctx_diff(
+            ".husky/pre-commit", ["npx lint-staged"], [],
+            ["echo ok"])), [])
+        for service, cmd in (
+                ("  test:", "echo ok && pytest -q"),
+                ("  test:", "sleep 5 && pytest -q"),
+                ("  web:", "sleep 1")):
+            with self.subTest(clean=(service, cmd)):
+                self.assertEqual(severities(ctx_diff(
+                    "docker-compose.yml",
+                    ["services:", service],
+                    ["    command: pytest"],
+                    [f"    command: {cmd}"])), [])
 
 if __name__ == "__main__":
 

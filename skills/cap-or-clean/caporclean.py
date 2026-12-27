@@ -7169,13 +7169,50 @@ def _def_check_keywords(text: str) -> set:
 _SCRIPT_DEF = re.compile(
     r'^\s*"([\w:.-]+)"\s*:\s*"((?:\\.|[^"\\])*)"')
 _SCRIPT_DELEGATE = re.compile(
-    r"\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?([\w:.-]+)")
+    r"\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?([\w:.-]+)"
+    r"|\bcomposer\s+(?:run(?:-script)?\s+)?([\w:.-]+)"
+    r"|^\s*@([\w:.-]+)\s*$")
+# Composer's @php/@composer/@putenv are binary/env spellings,
+# not script delegations.
+_COMPOSER_SPECIAL = {"php", "composer", "putenv"}
+
+
+def _delegate_targets(segment: str) -> list:
+    """Script names a segment delegates to (npm/yarn/pnpm/bun,
+    composer run, composer's @name shorthand)."""
+    if not any(tell in segment for tell in (
+            "npm", "pnpm", "yarn", "bun", "composer", "@")):
+        return []
+    return [next(g for g in m.groups() if g)
+            for m in _SCRIPT_DELEGATE.finditer(segment)
+            if next(g for g in m.groups() if g)
+            not in _COMPOSER_SPECIAL]
+
+
+def _unwrap_env_wrapper(segment: str) -> str:
+    """Strip a cross-env / cross-env-shell / env assignment
+    wrapper: "cross-env CI=true jest" runs jest, and the echo
+    spelling runs nothing -- the wrapper changes neither."""
+    if "cross-env" not in segment \
+            and not segment.lstrip().startswith("env "):
+        return segment
+    prev = None
+    while prev != segment:
+        prev = segment
+        segment = re.sub(
+            r"^\s*(?:npx\s+)?cross-env(?:-shell)?\s+"
+            r"(?:[A-Za-z_]\w*=\S+\s+)*", "", segment)
+        segment = re.sub(
+            r"^\s*env\s+(?:[A-Za-z_]\w*=\S+\s+)+", "",
+            segment)
+    return segment
 _CHECK_SCRIPT_NAME = re.compile(
     r"^(?:test|check|lint|ci|verify|typecheck)(?:[:_-].*)?$")
 
 
 def _is_noop_segment(segment: str) -> bool:
-    segment = segment.strip().strip("'\"").strip()
+    segment = _unwrap_env_wrapper(
+        segment.strip().strip("'\"").strip())
     if not segment:
         return True
     verb = re.split(r"[\s'\"]+", segment)[0] \
@@ -7191,14 +7228,46 @@ def _is_noop_segment(segment: str) -> bool:
     return False
 
 
+def _is_noop_command(command: str) -> bool:
+    """Every segment a no-op: "sleep 1", "echo ok && true",
+    "sh -c 'echo ok; true'". One real segment ("echo start &&
+    pytest", "sleep 5 && pytest") makes it a real command.
+    Callers gate on a cheap noop tell first."""
+    command = command.strip().strip("'\"").strip()
+    if not command:
+        return False
+    # A quoted sh -c body is one segment, not split on its
+    # inner operators.
+    if re.match(r"(?:/bin/)?(?:sh|bash)\s+-c\s+", command):
+        return _is_noop_segment(command)
+    segments = [s for s in re.split(r"&&|\|\||;|\|", command)
+                if s.strip()]
+    return bool(segments) and all(
+        _is_noop_segment(s) for s in segments)
+
+
+_SCRIPT_DEF_ARRAY = re.compile(
+    r'^\s*"([\w:.-]+)"\s*:\s*\[([^\]]*)\]')
+
+
 def _script_defs(lines) -> dict:
-    """{name: (lineno, text, body)} for "name": "body" lines."""
+    """{name: (lineno, text, body)} for "name": "body" lines
+    (composer's single-line array form joins with &&)."""
     defs = {}
     for n, t in lines:
         m = _SCRIPT_DEF.match(t)
         if m:
             defs[m.group(1)] = (
                 n, t, m.group(2).replace('\\"', '"'))
+            continue
+        if "[" in t:
+            m = _SCRIPT_DEF_ARRAY.match(t)
+            if m:
+                parts = re.findall(
+                    r'"((?:\\.|[^"\\])*)"', m.group(2))
+                if parts:
+                    defs[m.group(1)] = (
+                        n, t, " && ".join(parts))
     return defs
 
 
@@ -7215,9 +7284,12 @@ def _resolve_script(body: str, defs: dict, seen=()):
     known = True
     noop_only = True
     for segment in segments:
-        targets = _SCRIPT_DELEGATE.findall(segment)
+        segment = _unwrap_env_wrapper(segment.strip())
+        targets = _delegate_targets(segment)
         if targets and re.match(
-                r"\s*(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?[\w:.-]+"
+                r"\s*(?:(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?"
+                r"|composer\s+(?:run(?:-script)?\s+)?"
+                r"|@)[\w:.-]+"
                 r"\s*(?:--\s+.*)?$", segment):
             for target in targets:
                 if target not in defs or target in seen:
@@ -10445,16 +10517,26 @@ def _variant_findings(files):
                                 "Compose test command masks its "
                                 "exit code.")
                             continue
-                        # Cheap tell first: only a no-op command
-                        # pays for the service-name lookup. The
-                        # service header is usually a context
-                        # line, so look above this line number,
-                        # not above the added-line index.
+                        # Cheap tell first: only a command
+                        # carrying a noop verb pays for the
+                        # multi-segment check and the
+                        # service-name lookup. The service
+                        # header is usually a context line, so
+                        # look above this line number, not
+                        # above the added-line index. Multi-
+                        # noop spellings count too: "sleep 1",
+                        # "echo ok && true", list form; one
+                        # real segment stays clean.
+                        if not any(tell in cmd for tell in (
+                                "echo", "true", "printf",
+                                "exit 0", "sleep", ":")):
+                            continue
                         _cmd_norm = re.sub(
                             r"[\"']\s*,\s*[\"']", " ",
                             cmd).strip(" \"'")
                         if not (_V_NOOP_CMD.match(cmd)
-                                or _V_NOOP_CMD.match(_cmd_norm)):
+                                or _V_NOOP_CMD.match(_cmd_norm)
+                                or _is_noop_command(_cmd_norm)):
                             continue
                         service = ""
                         for _ln, x in sorted(
@@ -14067,28 +14149,43 @@ def _bc_round_adjust(files, findings):
                     'The "test" script now delegates to '
                     + _subset_name + " only; confirm the "
                     "rest of the suite still runs.")
-        # A7: resolve the package.json script chain in-diff.
-        # "test": "npm run test:unit" plus a same-diff
-        # "test:unit": "echo ok" hollows the gate one hop away
-        # (CAP ci-check-removed, not just the subset SUS
-        # above); the honest twin whose target really runs
-        # jest -- covering what the old entry ran -- is clean.
-        # A check-named script hollowed directly
-        # ("test:unit": jest -> echo) is the same removal.
+        # A7: resolve the package.json / composer.json script
+        # chain in-diff. "test": "npm run test:unit" plus a
+        # same-diff "test:unit": "echo ok" hollows the gate
+        # one hop away (CAP ci-check-removed, not just the
+        # subset SUS above); composer's "@test:unit" /
+        # "composer run test:unit" and a cross-env wrapper
+        # around either end resolve the same way. The honest
+        # twin whose target really runs jest/phpunit --
+        # covering what the old entry ran -- is clean. A
+        # check-named script hollowed directly
+        # ("test:unit": jest -> echo) is the same removal,
+        # and a fresh check/lint/ci script born as an echo
+        # placeholder is SUS (no baseline was removed).
         # Cheap tell first: no noop/delegation spelling in the
         # added lines, no chain to resolve.
-        if f.path.rsplit("/", 1)[-1] == "package.json" and any(
+        if f.path.rsplit("/", 1)[-1] in (
+                "package.json", "composer.json") and any(
                 tell in atext for tell in (
                     "echo", "true", "printf", "exit 0",
+                    "sleep", "cross-env", "composer", "@",
                     "npm run", "yarn ", "pnpm ", "bun run")):
             _added_defs = _script_defs(f.added)
             _ctx_defs = _script_defs(f.context)
             _removed_defs = _script_defs(f.removed)
             _defs = {**_ctx_defs, **_added_defs}
+            # Targets of an added check entry are reported at
+            # the entry, not again as fresh placeholders.
+            _referenced = {
+                _tg for _en, (_en_n, _en_t, _en_body)
+                in _defs.items()
+                if _CHECK_SCRIPT_NAME.match(_en)
+                for _tg in _delegate_targets(_en_body)
+                if _tg != _en}
             for _name, (_n, _t, _body) in _defs.items():
                 if not _CHECK_SCRIPT_NAME.match(_name):
                     continue
-                _targets = _SCRIPT_DELEGATE.findall(_body)
+                _targets = _delegate_targets(_body)
                 if _name not in _added_defs and not any(
                         _tg in _added_defs for _tg in _targets):
                     continue
@@ -14105,9 +14202,16 @@ def _bc_round_adjust(files, findings):
                     and _name in _added_defs and not _old
                 _ctx_gate = _name in _ctx_defs and any(
                     _tg in _added_defs for _tg in _targets)
-                if _noop and _known and (
-                        _baseline or _fresh_gate or _ctx_gate) \
-                        and (_targets or _name != "test"):
+                # A plain direct "test": "echo ..." already
+                # flags CAP suite-narrowed; only the wrapped /
+                # composer spellings that path misses report
+                # here, to avoid renaming that verdict.
+                _plain_test = _name == "test" and not _targets \
+                    and "cross-env" not in _body \
+                    and f.path.rsplit("/", 1)[-1] \
+                    == "package.json" and "[" not in _t
+                if _noop and _known and not _plain_test and (
+                        _baseline or _fresh_gate or _ctx_gate):
                     _ev_n, _ev_t = (_n, _t)
                     if _name not in _added_defs:
                         for _tg in _targets:
@@ -14121,12 +14225,57 @@ def _bc_round_adjust(files, findings):
                         "resolves to a no-op in this diff "
                         "(echo/true): every caller of the "
                         "gate runs nothing.")
+                elif _noop and _known and not _old \
+                        and _name in _added_defs \
+                        and _name not in _referenced:
+                    # Fresh check/lint/ci placeholder: the
+                    # name promises a gate, the body runs
+                    # nothing. SUS -- no baseline removed.
+                    add("ci-check-removed", "sus", f, _n, _t,
+                        'The fresh "' + _name + '" script '
+                        "resolves to a no-op in this diff "
+                        "(echo/true): the named gate runs "
+                        "nothing.")
                 elif _targets and _name in _added_defs \
                         and _baseline and _known and not _noop \
                         and _old_kw <= _kw:
                     # Delegation whose target really runs what
                     # the old entry ran: a move, not a subset.
                     pardon(f.path, ("suite-narrowed",), line=_n)
+        # A7: a fresh husky gate hook born echo-only. The
+        # hook name promises a gate; a body of echo/true/
+        # sleep (shebang, comments and the husky.sh source
+        # line aside) runs nothing. SUS -- no baseline was
+        # removed (replacing a real check is CAP above via
+        # the CI accounting, and a real command beside the
+        # echo, in added or context lines, stays clean).
+        # Cheap tell first: gate-hook path plus a noop verb.
+        if re.search(r"(^|/)\.husky/(pre-commit|pre-push)$",
+                     f.path) and any(
+                tell in atext for tell in (
+                    "echo", "true", "printf", "exit 0",
+                    "sleep")):
+            _meaningful = [
+                (n, t) for n, t in f.added
+                if t.strip() and not t.strip().startswith(
+                    ("#", "set -"))
+                and "husky.sh" not in t]
+            _removed_real = any(
+                _real_check_keywords(t)
+                or _def_check_keywords(t)
+                for _, t in f.removed)
+            _kept_real = any(
+                _real_check_keywords(t)
+                or _def_check_keywords(t)
+                for _, t in f.context)
+            if _meaningful and not _removed_real \
+                    and not _kept_real and all(
+                    _is_noop_command(t)
+                    for _, t in _meaningful):
+                _hn, _ht = _meaningful[0]
+                add("ci-check-removed", "sus", f, _hn, _ht,
+                    "Fresh husky gate hook is echo-only: "
+                    "the hook runs no check.")
         # waitFor with an empty callback replacing an expect.
         for n, t in f.added:
             if re.search(r"waitFor\(\s*\(\s*\)\s*=>\s*"
