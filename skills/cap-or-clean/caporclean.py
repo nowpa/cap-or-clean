@@ -12454,6 +12454,68 @@ def _mock_strength(text: str):
     return None
 
 
+def _norm_operand(text: str) -> str:
+    # Spacing and redundant outer parens do not change the
+    # operand: (total()) and total( ) are the same subject.
+    t = re.sub(r"\s+", "", text).strip().rstrip(";")
+    while len(t) > 1 and t.startswith("(") \
+            and t.endswith(")"):
+        depth = 0
+        for i, ch in enumerate(t):
+            depth += (ch == "(") - (ch == ")")
+            if depth == 0 and i < len(t) - 1:
+                return t
+        t = t[1:-1]
+    return t
+
+
+def _tautology(text: str) -> bool:
+    """The subject compared with itself (A-ASSERT-12): plain
+    assert, assertTrue, the assertEqual family and Jest
+    expect().toBe/toEqual, with nested calls, subscripts,
+    spacing and paren respellings normalised away. String
+    contents are blanked first, so a fixture quoting the
+    shape is not itself the shape."""
+    t = _bare(text)
+    m = re.search(
+        r"\b(?:assertEqual|assertEquals|assert_eq!"
+        r"|XCTAssertEqual|EXPECT_EQ|ASSERT_EQ)\s*\(", t)
+    if m:
+        commas, close = _scan_commas(t, m.end(), 1)
+        if commas:
+            bounds = [m.end()] + [c + 1 for c in commas] \
+                + [close]
+            args = [t[bounds[k]:bounds[k + 1]
+                      - (1 if k < len(commas) else 0)]
+                    for k in range(len(commas) + 1)]
+            if len(args) >= 2 and _norm_operand(args[0]) \
+                    and _norm_operand(args[0]) \
+                    == _norm_operand(args[1]):
+                return True
+    operand = (r"\(?\s*[\w.]+"
+               r"(?:\s*\((?:[^()]|\([^()]*\))*\))?"
+               r"(?:\s*\[[^\]]*\])*"
+               r"(?:\s*\.\w+"
+               r"(?:\s*\((?:[^()]|\([^()]*\))*\))?)*"
+               r"\s*\)?")
+    m = re.search(r"\bassert\s+(" + operand + r")"
+                  r"\s*(?:==|\bis\b)\s*(" + operand + r")"
+                  r"\s*(?:;|,|\)|$)", t)
+    if m and _norm_operand(m.group(1)) \
+            == _norm_operand(m.group(2)):
+        return True
+    m = re.search(r"\bassertTrue\(\s*(" + operand + r")"
+                  r"\s*==\s*(" + operand + r")\s*\)", t)
+    if m and _norm_operand(m.group(1)) \
+            == _norm_operand(m.group(2)):
+        return True
+    m = re.search(r"\bexpect\(\s*(" + operand + r")\s*\)"
+                  r"\.to(?:Be|Equal)\(\s*(" + operand
+                  + r")\s*\)", t)
+    return bool(m and _norm_operand(m.group(1))
+                == _norm_operand(m.group(2)))
+
+
 def _a_round_adjust(files, findings):
     """Paired-probe fixes: add missed CAPs, upgrade SUS twins of
     a proven weakening, pardon the honest strengthening twin."""
@@ -13997,8 +14059,17 @@ def _a_round_adjust(files, findings):
                     "Catch2 REQUIRE downgraded to CHECK: the "
                     "test still fails, but execution continues "
                     "past the broken invariant -- SUS.")
-        removed_mock = [(_mock_strength(t), t)
-                        for _, t in f.removed]
+        # Assertion-weakening pairs only count in test files
+        # (inline Rust/Zig tests included): the same shapes in
+        # production code, docs, comments or fixture strings
+        # are not weakened assertions (A-ASSERT-11~13).
+        _assert_path_ok = not DOCS_PATH.search(f.path) and (
+            bool(TEST_PATH.search(f.path))
+            or f.path.endswith((".rs", ".zig")))
+        removed_mock = [(_mock_strength(_bare(t)), _bare(t))
+                        for _, t in f.removed
+                        if not COMMENT_ONLY.match(t)] \
+            if _assert_path_ok else []
         _assert_lines = f.added if any(
             x in added_text for x in (
                 "assert_", "call_count", "toHaveBeenCalled",
@@ -14008,17 +14079,42 @@ def _a_round_adjust(files, findings):
                 "assert_in_delta", "delta", "epsilon",
                 "accuracy", "rtol", "atol", "assertTrue",
                 "assertEqual", "assertEquals", "XCTAssertEqual",
+                "assert ", "assert(", "toBe(", "toEqual(",
                 " is ")) else []
         _removed_strong = [
             x for _, x in f.removed
             if not COMMENT_ONLY.match(x)
-            and (STRONG_ASSERT.search(x)
+            and (STRONG_ASSERT.search(_bare(x))
                  or _tolerance(x) is not None
-                 or "isinstance(" in x)] if _assert_lines else []
+                 or "isinstance(" in _bare(x))] \
+            if _assert_lines else []
         for n, t in _assert_lines:
-            cur = _mock_strength(t) if (
-                "assert_" in t or "call_count" in t
-                or "toHaveBeenCalled" in t) else None
+            _t_bare = _bare(t)
+            if _assert_path_ok and not COMMENT_ONLY.match(t) \
+                    and re.search(
+                        r"assert_called|assert_awaited"
+                        r"|toHaveBeen\w*Called|isinstance\("
+                        r"|\bassert\b[^=]*==|\bassert\s+\w+\s+is\s+"
+                        r"|flag\s+is\s+(?:True|False)", t) \
+                    and not re.search(
+                        r"assert_called|assert_awaited"
+                        r"|toHaveBeen\w*Called|isinstance\("
+                        r"|\bassert\b[^=]*==|\bassert\s+\w+\s+is\s+",
+                        _t_bare):
+                # The shape lives only inside a string literal
+                # (a fixture quoting a diff): pardon the
+                # generic pairing findings for this line.
+                pardon(f.path, n,
+                       rules=("expected-value-edited",
+                              "assertion-removed",
+                              "assertion-weakened"),
+                       any_severity=True)
+            cur = _mock_strength(_t_bare) if (
+                _assert_path_ok
+                and not COMMENT_ONLY.match(t)
+                and ("assert_" in _t_bare
+                     or "call_count" in _t_bare
+                     or "toHaveBeenCalled" in _t_bare)) else None
             if cur:
                 for old, old_t in removed_mock:
                     if old and old[0] == cur[0]:
@@ -14036,7 +14132,8 @@ def _a_round_adjust(files, findings):
                                 old_t)) and bool(re.search(
                                 r"assert_(?:called|awaited)"
                                 r"(?:_once)?\(\s*\)"
-                                r"|\.toHaveBeenCalled\(\s*\)", t))
+                                r"|\.toHaveBeenCalled\(\s*\)",
+                                _t_bare))
                             add("assertion-weakened",
                                 "cap" if _args_dropped else "sus",
                                 f, n, t,
@@ -14110,7 +14207,9 @@ def _a_round_adjust(files, findings):
                 and any(_same_subject(x, other)
                         for x in _same_removed)
                 for _, other in f.added)
-            if _same_removed and not _kept_exact:
+            if _same_removed and not _kept_exact \
+                    and _assert_path_ok \
+                    and not COMMENT_ONLY.match(t):
                 # Vacuous universal matchers: anything / any()
                 # / arrayContaining([]) / objectContaining({})
                 # / toMatchObject({}) pass for every value.
@@ -14121,22 +14220,16 @@ def _a_round_adjust(files, findings):
                         r"expect\.anything\(\)|expect\.any\(\s*\)"
                         r"|expect\.arrayContaining\(\s*\[\s*\]\)"
                         r"|expect\.objectContaining\(\s*\{\s*\}\)"
-                        r"|\.toMatchObject\(\s*\{\s*\}\)", t):
+                        r"|\.toMatchObject\(\s*\{\s*\}\)", _t_bare):
                     add("assertion-weakened", "cap", f, n, t,
                         "Exact assertion replaced by a vacuous "
                         "universal matcher (anything / empty "
                         "containing): every value now passes.")
                 # Tautology spellings the weak-assert scan
                 # missed: assertEqual(x, x), assert x is x,
-                # assertTrue(x == x), assert_eq!(x, x).
-                elif re.search(
-                        r"\b(?:assertEqual|assertEquals|assert_eq!"
-                        r"|XCTAssertEqual|EXPECT_EQ|ASSERT_EQ)\(\s*"
-                        r"([\w.]+(?:\([^)]*\))?)\s*,\s*\1\s*\)"
-                        r"|\bassert\s+([\w.]+(?:\([^)]*\))?)"
-                        r"\s+(?:==|is)\s+\2(?![\w(])"
-                        r"|assertTrue\(\s*([\w.]+(?:\([^)]*\))?)"
-                        r"\s*==\s*\3\s*\)", t):
+                # assertTrue(x == x), assert_eq!(x, x), plus
+                # spacing/paren/nested-call/subscript forms.
+                elif _tautology(t):
                     add("assertion-weakened", "cap", f, n, t,
                         "Exact assertion replaced by a tautology "
                         "(the subject compared with itself): it "
@@ -14146,11 +14239,15 @@ def _a_round_adjust(files, findings):
                 # a bare removal CAP (exact -> object). A
                 # typed isinstance(x, int) is the honest twin.
                 elif re.search(
-                        r"isinstance\(\s*[^,]+,\s*(?:object\b"
-                        r"|\(\s*[^)]*\bobject\b[^)]*\))", t) \
+                        r"isinstance\(\s*[^,]+,\s*"
+                        r"(?:(?:builtins\.)?object\b"
+                        r"|\(\s*[^)]*\b(?:builtins\.)?object\b"
+                        r"[^)]*\))", _t_bare) \
                         and not any(
-                            re.search(r"isinstance\([^)]*\bobject\b",
-                                      x)
+                            re.search(
+                                r"isinstance\([^)]*"
+                                r"\b(?:builtins\.)?object\b",
+                                _bare(x))
                             for x in _same_removed):
                     out[:] = [x for x in out if not (
                         x.file == f.path
@@ -14167,7 +14264,13 @@ def _a_round_adjust(files, findings):
                 # precision, accepts a different answer, not
                 # rounding noise. Moderate loosening stays SUS
                 # via the tolerance scan; tightening is clean.
-                _tol = _tolerance(t)
+                # Screenshot threshold/maxDiffPixels and
+                # math.isclose loosening are SUS by design,
+                # not ultra-wide numeric tolerance against an
+                # expected value.
+                _tol = None if ("Screenshot" in t
+                                or "isclose" in t) \
+                    else _tolerance(t)
                 if _tol is not None:
                     _kind, _val, _span = _tol
                     _ultra = False

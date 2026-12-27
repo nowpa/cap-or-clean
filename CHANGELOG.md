@@ -2,6 +2,21 @@
 
 ## v0.4.0 — Unreleased
 
+- Tautology and mock/isinstance downgrade checks now cover
+  their respellings without flagging honest twins
+  (A-ASSERT-11~13 remainder): parenthesised, respaced,
+  nested-call and subscript tautologies
+  (`assert (total()) == (total())`,
+  `assert items[0] == items[0]`) are CAP like the plain
+  form, and `isinstance(x, builtins.object)` is SUS like
+  `isinstance(x, object)`; the same shapes inside fixture
+  strings, comments, docs or production files no longer
+  flag as weakened assertions (inline Rust/Zig tests still
+  count), and `assert flag is True` replacing an exact
+  assertion stays SUS. (Already caught before this round:
+  plain tautologies, mock argument-dropping CAP,
+  `isinstance(x, object)` SUS.)
+
 - Small-framework skip variants now flag (A-SKIP-8/9
   mainstream remainder): Swift Testing `.disabled` combined
   with other traits (`@Test(.disabled, .tags(.fast))`,

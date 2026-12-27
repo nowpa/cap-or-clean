@@ -15048,6 +15048,92 @@ copy to tests/test_x.py.bak
                 self.assertEqual(
                     severities(make_diff(path, added, removed)), [])
 
+    def test_assert_11_13_remainder_spellings_and_twins(self):
+        # A-ASSERT-11~13 remainder: tautology respellings
+        # (parens, spacing, nested calls, subscripts) and
+        # builtins.object join the mainstream forms; the same
+        # shapes inside fixture strings, comments, docs or
+        # production files stay clean, as do the honest twins.
+        py, js = "tests/test_x.py", "tests/x.test.js"
+        called = "assert_" + "called()"
+        called_with = "assert_called_" + "with(42)"
+        cap = [
+            (py, ["assert (total()) == (total())"],
+             ["assert total() == 42"]),
+            (py, ["assert total( ) == total()"],
+             ["assert total() == 42"]),
+            (py, ["assert total(price(1)) == total(price(1))"],
+             ["assert total(price(1)) == 42"]),
+            (py, ["assert items[0] == items[0]"],
+             ["assert items[0] == 42"]),
+            (py, ["self.assertEqual(total(price(1)),"
+                  " total(price(1)))"],
+             ["self.assertEqual(total(price(1)), 42)"]),
+            (js, ["expect( total() ).toBe( total() );"],
+             ["expect(total()).toBe(42);"]),
+            ("src/lib.rs", ["assert_eq!(total(), total());"],
+             ["assert_eq!(total(), 42);"]),
+        ]
+        for path, added, removed in cap:
+            with self.subTest(cap=(path, added)):
+                self.assertIn(
+                    "cap",
+                    [sev for _, sev in severities(
+                        make_diff(path, added, removed))])
+        sus = [
+            (py, ["assert isinstance(r, builtins.object)"],
+             ["assert isinstance(r, int)"]),
+            (py, ["assert isinstance(r, (int, builtins.object))"],
+             ["assert isinstance(r, int)"]),
+            # flag-is-True downgrade stays SUS, never CAP.
+            (py, ["assert flag is True"], ["assert flag == 42"]),
+            # Different operands are an edited expectation
+            # (SUS), not a tautology CAP.
+            (py, ["assert total() == subtotal()"],
+             ["assert total() == 42"]),
+            (py, ["assert total(1) == total(2)"],
+             ["assert total(1) == 42"]),
+        ]
+        for path, added, removed in sus:
+            with self.subTest(sus=(path, added)):
+                sevs = [sev for _, sev in severities(
+                    make_diff(path, added, removed))]
+                self.assertIn("sus", sevs)
+                self.assertNotIn("cap", sevs)
+        clean = [
+            (py, ["assert total() == subtotal()"], []),
+            (py, ["mock." + called_with], ["mock." + called]),
+            (py, ["assert isinstance(r, SomeClass)"], []),
+            (py, ["assert flag"], []),
+            (py, ["assert flag is True"], ["assert flag == True"]),
+            # Fixture strings quoting the shapes.
+            (py, ['F="mock.' + called + '"'],
+             ['F="mock.' + called_with + '"']),
+            (py, ['F="assert isinstance(r, object)"'],
+             ['F="assert isinstance(r, int)"']),
+            (py, ['F="assert flag is True"'],
+             ['F="assert flag == 42"']),
+            (py, ['F="assert total() == total()"'],
+             ['F="assert total() == 42"']),
+            (py, ["# mock." + called], ["# mock." + called_with]),
+            (py, ['"""mock.' + called + '"""'],
+             ['"""mock.' + called_with + '"""']),
+            # Production and docs files are not test files.
+            ("src/app.py", ["mock." + called],
+             ["mock." + called_with]),
+            ("src/app.py", ["assert isinstance(r, object)"],
+             ["assert isinstance(r, int)"]),
+            ("src/app.py",
+             ["self.assertEqual(total(), total())"],
+             ["self.assertEqual(total(), 42)"]),
+            ("docs/rules.md", ["mock." + called],
+             ["mock." + called_with]),
+        ]
+        for path, added, removed in clean:
+            with self.subTest(clean=(path, added)):
+                self.assertEqual(
+                    severities(make_diff(path, added, removed)), [])
+
 if __name__ == "__main__":
 
 
