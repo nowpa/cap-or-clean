@@ -20776,9 +20776,11 @@ def _pardon_new5_adjust(files, findings):
             out = [x for x in out if not (
                 x.file == f.path
                 and x.rule == "exception-swallowed"
-                and not re.search(
-                    r"\b(?:except|catch|rescue)\b",
-                    _strip_string_contents(x.evidence)))]
+                and (COMMENT_ONLY.match(x.evidence)
+                     or not re.search(
+                         r"\b(?:except|catch|rescue)\b",
+                         _strip_string_contents(
+                             x.evidence))))]
 
         def _add(rule, sev, n, t, msg):
             if any(x.file == f.path and x.line == n
@@ -20826,8 +20828,36 @@ def _pardon_new5_adjust(files, findings):
                     else:
                         command = value
                     break
+                # wretry can wrap another action instead of a
+                # command (action: owner/name@ref). Judge that
+                # action, not any command input beside it:
+                # proven plumbing (checkout/setup/cache/
+                # artifact transfer, cloud login) is not a
+                # check being re-rolled; anything else, check
+                # actions included, stays SUS.
+                wrapped = re.search(
+                    r"^\s*action\s*:\s*['\"]?([\w.-]+/[\w.-]+)",
+                    block_text, re.M)
                 if attempts and int(attempts.group(1)) <= 1:
                     drop.add(id(x))
+                elif wrapped is not None:
+                    name = wrapped.group(1).lower()
+                    repo = name.rsplit("/", 1)[-1]
+                    if name in (
+                            "actions/checkout", "actions/cache",
+                            "actions/upload-artifact",
+                            "actions/download-artifact",
+                            "docker/login-action",
+                            "docker/setup-buildx-action",
+                            "docker/setup-qemu-action") or \
+                            repo.startswith("setup-") or \
+                            repo.endswith("-setup") or \
+                            "configure-aws-credentials" in repo or \
+                            repo in ("login", "auth") and \
+                            name.split("/", 1)[0] in (
+                                "azure", "google-github-actions",
+                                "aws-actions"):
+                        drop.add(id(x))
                 elif command is not None and not \
                         _is_check_command(command) and \
                         _proven_noncheck_command(command):
@@ -20915,8 +20945,9 @@ def _pardon_new5_adjust(files, findings):
                     r"'([^']*)'|\"([^\"]*)\"", t)]
                 if not args or not _is_check_command(args[0]):
                     continue
-                if re.search(r"(?:\bor\b|\|\|)\s*(?:die\b|"
-                             r"exit\s*\(?\s*[1-9])", bare):
+                if re.search(r"(?:\bor\b|\band\b|\|\||&&)\s*"
+                             r"(?:die\b|exit\s*\(?\s*[1-9])",
+                             bare):
                     continue
                 window = "\n".join(
                     _strip_string_contents(by_line.get(k, ""))
@@ -20928,6 +20959,49 @@ def _pardon_new5_adjust(files, findings):
                          "script then exits 0, discarding its "
                          "status. Exit with the child's status "
                          "instead.")
+
+        # (4c) Perl bare system(check); with no exit 0 after
+        # it: the script still ends 0 unless the status is
+        # checked ($? / == 0 or die / exit non-zero in the
+        # window), and an assigned status nobody reads is
+        # discarded the same way. SUS, like (4b).
+        if low.endswith((".pl", ".pm")) and \
+                "system" in added_text:
+            for n, t in f.added:
+                if COMMENT_ONLY.match(t) or "system" not in t:
+                    continue
+                bare = _strip_string_contents(t)
+                if not re.search(r"\bsystem\s*\(?\s*['\"]", t):
+                    continue
+                args = [a or b for a, b in re.findall(
+                    r"'([^']*)'|\"([^\"]*)\"", t)]
+                if not args or not _is_check_command(args[0]):
+                    continue
+                if re.search(r"(?:\bor\b|\band\b|\|\||&&)\s*"
+                             r"(?:die\b|exit\s*\(?\s*[1-9])",
+                             bare):
+                    continue
+                assign = re.match(
+                    r"\s*(?:my\s+|local\s+)?(\$\w+)\s*=\s*"
+                    r"system\b", bare)
+                plain = re.match(r"\s*system\b", bare)
+                if not assign and not plain:
+                    continue  # compared / guarded / returned
+                window = "\n".join(
+                    _strip_string_contents(by_line.get(k, ""))
+                    for k in range(n + 1, n + 7))
+                if re.search(r"\$\?|\bexit\s*\(?\s*[^0\s)]|"
+                             r"\bdie\b[^;]*\$", window):
+                    continue
+                if assign and re.search(
+                        re.escape(assign.group(1)) + r"\b",
+                        window):
+                    continue  # status read afterwards
+                _add("ci-nonblocking", "sus", n, t,
+                     "Perl system() runs the check and its "
+                     "status is never checked, so the script "
+                     "reports success either way. Exit with "
+                     "the child's status instead.")
 
         # (5) scripts/ try/catch swallowing an explicit check:
         # upgrade the SUS to CAP, and catch the print-only /
@@ -21007,6 +21081,106 @@ def _pardon_new5_adjust(files, findings):
                          "failure and swallows it, so the "
                          "script reports success. Rethrow, or "
                          "exit non-zero from the handler.")
+
+        # (6) Promise .catch() swallowing an explicit check:
+        # execAsync('pytest').catch(() => {}) converts the
+        # rejection to success exactly like the try/catch in
+        # (5) -- CAP in a gate script, SUS elsewhere. A
+        # handler that rethrows, rejects again, or exits
+        # non-zero stays clean, as do non-check promises
+        # (fetch, a curl exec) and quoted mentions. The
+        # check may be chained on the same line, on the line
+        # above a leading .catch(, or assigned to a variable
+        # whose .catch( follows within a few lines.
+        if ".catch" in added_text and low.endswith(
+                (".js", ".ts", ".mjs", ".cjs", ".mts", ".cts",
+                 ".jsx", ".tsx")):
+            seq = sorted(by_line.items())
+            for idx, (n, t) in enumerate(seq):
+                if n not in added_set and not any(
+                        k in added_set for k in range(n - 3, n)):
+                    continue
+                if COMMENT_ONLY.match(t) or ".catch" not in t:
+                    continue
+                bare = _strip_string_contents(t)
+                m = re.search(r"\.catch\s*\(\s*(.*)$", bare)
+                if not m:
+                    continue  # quoted mention only
+                handler = m.group(1)
+                # Handler body may continue on following lines.
+                joined = handler + "\n" + "\n".join(
+                    _strip_string_contents(by_line.get(k, ""))
+                    for k in range(n + 1, n + 5))
+                if re.search(r"\bthrow\b|Promise\.reject|"
+                             r"process\.exit\s*\(\s*[1-9]|"
+                             r"process\.exitCode\s*=\s*[1-9]",
+                             joined):
+                    continue
+                swallows = re.match(
+                    r"(?:console\.(?:log|error|warn)\s*\)|"
+                    r"\(?\s*[\w$]*\s*\)?\s*=>\s*(?:"
+                    r"\{\s*(?:console\.\w+\([^)]*\)\s*;?\s*)?\}|"
+                    r"console\.\w+\([^)]*\)|"
+                    r"process\.exit\s*\(\s*0\s*\)|"
+                    r"(?:null|undefined|false|0)\b|"
+                    r"\{\s*\})|"
+                    r"function\s*\([^)]*\)\s*\{\s*"
+                    r"(?:console\.\w+\([^)]*\)\s*;?\s*)?\})",
+                    handler)
+                if not swallows:
+                    continue
+                before = t.split(".catch", 1)[0]
+                quoted = [g for tup in re.findall(
+                    r"'([^']*)'|\"([^\"]*)\"|`([^`]*)`",
+                    before) for g in tup if g]
+                check = _explicit_check_call(before) or bool(
+                    re.search(
+                        r"\b(?:run_?tests?|run_?checks?|"
+                        r"check_?all|verify_?all)\s*\(",
+                        before, re.I)) or (
+                    bool(re.search(
+                        r"\b(?:exec|spawn|run)\w*\s*\(",
+                        before))
+                    and any(_is_check_command(q)
+                            for q in quoted if q))
+                if not check:
+                    # Leading .catch( under the check call, or
+                    # p.catch( after p = runTests().
+                    var = re.match(r"\s*([\w$]+)\s*\.catch\b", t)
+                    for k in range(n - 1, max(n - 4, 0), -1):
+                        prev = by_line.get(k, "")
+                        prev_check = _explicit_check_call(
+                            prev) or bool(re.search(
+                                r"\b(?:run_?tests?|run_?checks?|"
+                                r"check_?all|verify_?all)\s*\(",
+                                prev, re.I)) or (
+                            bool(re.search(
+                                r"\b(?:exec|spawn|run)\w*\s*\(",
+                                prev))
+                            and any(_is_check_command(g)
+                                    for tup in re.findall(
+                                        r"'([^']*)'|\"([^\"]*)\"",
+                                        prev)
+                                    for g in tup if g))
+                        if prev_check and (
+                                prev.rstrip().endswith(
+                                    (")", ";", "}"))
+                                or var):
+                            if var and not re.search(
+                                    r"\b" + re.escape(
+                                        var.group(1))
+                                    + r"\s*=", prev):
+                                continue
+                            check = True
+                            break
+                if not check:
+                    continue
+                _add("exception-swallowed",
+                     "cap" if in_scripts else "sus", n, t,
+                     "A .catch() handler swallows the check's "
+                     "failure, so the script reports success. "
+                     "Rethrow, or exit non-zero from the "
+                     "handler.")
     return out
 
 

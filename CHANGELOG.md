@@ -2,6 +2,22 @@
 
 ## v0.4.0 — Unreleased
 
+- wretry wrapped actions, bare Perl `system()`, and promise
+  `.catch()` now flag (A-CI-PARDON-NEW5-7~11 remainders):
+  Wandalen wretry wrapping a proven plumbing action
+  (checkout/setup/cache/artifact transfer, cloud login)
+  stays clean, while wrapping an unknown or check action
+  stays SUS `retries-added` even beside a plumbing
+  `command:` input; a Perl bare `system(check);` with no
+  status check afterwards (or an assigned status nobody
+  reads) is SUS, with `or`/`and die`, exiting with `$?` or
+  the assigned status, and non-check commands clean; and a
+  promise `.catch()` handler swallowing an explicit check
+  call (chained, leading-dot, or via a variable) is CAP
+  `exception-swallowed` in a gate script and SUS elsewhere,
+  while rethrow, `Promise.reject`, `process.exit(1)`, and
+  non-check promises stay clean.
+
 - Retry actions, compose entrypoint lists, Nushell/Perl
   wrappers and gate-script try/catch now flag
   (A-CI-PARDON-NEW5-7~11 mainstream): nick-fields/retry

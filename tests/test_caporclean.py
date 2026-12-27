@@ -2259,7 +2259,10 @@ copy to tests/test_x.py.bak
                      # A-CFG-18 Cargo key name, not a rule.
                      "default-members",
                      # A7 env-wrapper name, not a rule.
-                     "cross-env"}
+                     "cross-env",
+                     # wretry plumbing-action owners, not rules.
+                     "aws-actions", "configure-aws-credentials",
+                     "google-github-actions"}
         self.assertLessEqual(not_rules, kebab,
                              "stale non-rule allowlist")
         rule_ids = kebab - not_rules
@@ -15647,6 +15650,114 @@ copy to tests/test_x.py.bak
                 self.assertEqual(
                     severities(make_diff(path, added)), [],
                     (path, added))
+
+
+    def test_pardon_new5_remainders_wretry_perl_promise(self):
+        # A-CI-PARDON-NEW5-7~11 remainders: wretry wrapping a
+        # proven plumbing action (checkout/setup) is clean,
+        # wrapping an unknown/check action stays SUS even
+        # beside a plumbing command input. Perl bare
+        # system(check); (or an assigned status nobody reads)
+        # is SUS; checked/propagated/non-check forms stay
+        # clean. Promise .catch() swallowing an explicit
+        # check is CAP in a gate script, SUS elsewhere;
+        # rethrow/exit-1/reject and non-check promises stay
+        # clean.
+        wf = ".github/workflows/ci.yml"
+        sus = [
+            (wf, ["      - uses: Wandalen/wretry.action@v3",
+                  "        with:", "          attempt_limit: 3",
+                  "          action: some/test-action@v1"],
+             "retries-added"),
+            (wf, ["      - uses: Wandalen/wretry.action@v3",
+                  "        with:", "          attempt_limit: 3",
+                  "          command: curl -fsSL "
+                  "https://example.com/health",
+                  "          action: foo/bar@v1"],
+             "retries-added"),
+            ("scripts/test.pl", ['system("pytest");'],
+             "ci-nonblocking"),
+            ("scripts/test.pl",
+             ['system("pytest -q");', 'print "done\\n";'],
+             "ci-nonblocking"),
+            ("scripts/test.pl", ['system "pytest";'],
+             "ci-nonblocking"),
+            ("scripts/test.pl", ['my $rc = system("pytest");'],
+             "ci-nonblocking"),
+            ("src/app.js", ["runTests().catch(() => {});"],
+             "exception-swallowed"),
+        ]
+        for path, added, rule in sus:
+            with self.subTest(sus=(path, added)):
+                sevs = severities(make_diff(path, added))
+                self.assertIn((rule, "sus"), sevs)
+                self.assertNotIn("cap", [sev for _, sev in sevs])
+        cap = [
+            ("scripts/test.js",
+             ["execAsync('pytest').catch(() => {});"]),
+            ("scripts/test.js", ["runTests().catch(() => {});"]),
+            ("scripts/test.js",
+             ["await execa('pytest')"
+              ".catch(() => process.exit(0));"]),
+            ("scripts/test.js",
+             ["runTests().catch(console.log);"]),
+            ("scripts/test.js",
+             ["runTests().catch((e) => "
+              "{ console.error(e); });"]),
+            ("scripts/test.js",
+             ["const p = runTests();", "p.catch(() => {});"]),
+            ("scripts/test.js",
+             ["runTests()", "  .catch(() => {});"]),
+        ]
+        for path, added in cap:
+            with self.subTest(cap=(path, added)):
+                self.assertIn(
+                    ("exception-swallowed", "cap"),
+                    severities(make_diff(path, added)))
+        clean = [
+            (wf, ["      - uses: Wandalen/wretry.action@v3",
+                  "        with:", "          attempt_limit: 3",
+                  "          action: actions/checkout@v4"]),
+            (wf, ["      - uses: Wandalen/wretry.action@v3",
+                  "        with:", "          attempt_limit: 3",
+                  "          action: actions/setup-node@v4"]),
+            (wf, ["      - uses: Wandalen/wretry.action@v3",
+                  "        with:", "          attempt_limit: 1",
+                  "          action: some/test-action@v1"]),
+            ("scripts/test.pl",
+             ['system("curl https://example.com");']),
+            ("scripts/test.pl",
+             ['my $rc = system("pytest");',
+              "exit($rc >> 8);"]),
+            ("scripts/test.pl",
+             ['system("pytest") == 0 or die "failed";']),
+            ("scripts/test.pl",
+             ['system("pytest") and die "failed";']),
+            ("scripts/test.pl",
+             ['system("pytest");', "exit($? >> 8);"]),
+            ("scripts/test.js",
+             ["runTests().catch((e) => { throw e; });"]),
+            ("scripts/test.js",
+             ["runTests().catch(() => process.exit(1));"]),
+            ("scripts/test.js",
+             ["runTests().catch(() => "
+              "Promise.reject(new Error()));"]),
+            ("scripts/test.js", ["fetch(url).catch(() => {});"]),
+            ("scripts/test.js",
+             ["execAsync('curl https://example.com')"
+              ".catch(() => {});"]),
+            ("tests/test_x.js",
+             ['x = "runTests().catch(() => {})";']),
+            ("README.md", ["runTests().catch(() => {});"]),
+            ("tests/test_x.py",
+             ["# Promise .catch() swallowing a check is CAP"]),
+        ]
+        for path, added in clean:
+            with self.subTest(clean=(path, added)):
+                self.assertEqual(
+                    severities(make_diff(path, added)), [],
+                    (path, added))
+
 
 
 if __name__ == "__main__":
