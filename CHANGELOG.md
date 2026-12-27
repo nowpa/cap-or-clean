@@ -2,6 +2,30 @@
 
 ## v0.4.0 — Unreleased
 
+- Tautological pardons, build-config pardons, delayed GitLab
+  checks and a dropped compose exit-code flag now flag
+  (A-CI-PARDON-NEW-5~9 mainstream):
+  `continue-on-error: ${{ always() }}` / `!cancelled()` /
+  `1 == 1` (wrapped, bare or quoted) is CAP like
+  `continue-on-error: true`, while a conditional expression
+  (`matrix.experimental`, a `github.ref` condition) stays SUS,
+  `false` stays clean, and the same pardon on proven plumbing
+  (artifact upload) stays clean; a pom `failure.ignore`
+  property (incl. the generic spelling and a value on the next
+  line), Ant `haltonfailure="false"` in any XML build file,
+  MSBuild `IgnoreExitCode="true"` on a check `Exec`, and a
+  bare Makefile `.IGNORE:` are CAP, with the `false` forms, a
+  non-check `Exec`, and `.IGNORE: clean` clean; GitLab
+  `when: delayed` (top-level or under `rules:`) on a check job
+  is SUS and on a deploy/notify job clean; and removing
+  `--exit-code-from` from a `docker compose up` step is CAP,
+  while keeping the flag and a fresh `compose up` stay clean.
+  String/comment/docs/fixture mentions of every spelling stay
+  clean. (Already caught before this round: wrapped
+  `1 == 1`, the `maven.test.failure.ignore` property and
+  surefire `testFailureIgnore`, Ant `haltonfailure="false"` in
+  `build.xml`/`pom.xml`, and `.IGNORE:` in a Makefile.)
+
 - pwsh/cmd tail resets and language wrappers that discard a
   check's exit status now flag (A-CI-PARDON-NEW4-3/4
   mainstream): a single-line `pytest; $LASTEXITCODE = 0` /

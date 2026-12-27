@@ -15284,6 +15284,165 @@ copy to tests/test_x.py.bak
                 self.assertEqual(
                     severities(make_diff(path, added, removed)), [])
 
+    def test_pardon_tautology_build_config_delayed_compose(self):
+        # A-CI-PARDON-NEW-5~9 mainstream: a continue-on-error
+        # whose expression is always true is the blanket pardon
+        # spelled as a status function / tautology (CAP, wrapped
+        # or bare); a conditional expression stays SUS (the
+        # experimental-leg idiom), false and a pardon on proven
+        # plumbing stay clean. Build-config pardons (pom
+        # failure-ignore property, Ant haltonfailure=false,
+        # MSBuild IgnoreExitCode=true, bare Makefile .IGNORE:)
+        # are CAP with their false/clean-target twins clean.
+        # GitLab when: delayed on a check job is SUS, on a
+        # deploy/notify job clean. Dropping compose
+        # --exit-code-from is CAP; keeping it and a fresh
+        # compose up stay clean. String/comment/docs/fixture
+        # mentions of every spelling stay clean.
+        wf = ".github/workflows/ci.yml"
+        gl = ".gitlab-ci.yml"
+        cap = [
+            (wf, ["      - run: pytest",
+                  "        continue-on-error: ${{ always() }}"], []),
+            (wf, ["      - run: pytest",
+                  "        continue-on-error: always()"], []),
+            (wf, ["      - run: pytest",
+                  "        continue-on-error: ${{ !cancelled() }}"],
+             []),
+            (wf, ["      - run: pytest",
+                  "        continue-on-error: !cancelled()"], []),
+            (wf, ["      - run: pytest",
+                  "        continue-on-error: ${{ 1 == 1 }}"], []),
+            (wf, ["      - run: pytest",
+                  "        continue-on-error: 1 == 1"], []),
+            (wf, ["      - run: pytest",
+                  "        continue-on-error: '${{ always() }}'"],
+             []),
+            (wf, ["  test:",
+                  "    continue-on-error: ${{ always() }}",
+                  "    steps:", "      - run: pytest"], []),
+            ("pom.xml",
+             ["<properties>",
+              "<maven.test.failure.ignore>true"
+              "</maven.test.failure.ignore>"], []),
+            ("pom.xml", ["<failure.ignore>true</failure.ignore>"],
+             []),
+            ("pom.xml",
+             ["<maven.test.failure.ignore>", "true",
+              "</maven.test.failure.ignore>"], []),
+            ("pom.xml",
+             ["<testFailureIgnore>true</testFailureIgnore>"], []),
+            ("build.xml", ['<junit haltonfailure="false"/>'], []),
+            ("ci/ant.xml", ['<junit haltonfailure="FALSE"/>'], []),
+            ("app.csproj",
+             ['<Exec Command="dotnet test" '
+              'IgnoreExitCode="true"/>'], []),
+            ("Directory.Build.props",
+             ['<Exec Command="dotnet test"',
+              '      IgnoreExitCode="true"/>'], []),
+            ("Makefile", [".IGNORE:"], []),
+            ("rules.mk", [".IGNORE:"], []),
+            ("Makefile", [".IGNORE: test"], []),
+            (wf, ["      - run: docker compose up "
+                  "--abort-on-container-exit test"],
+             ["      - run: docker compose up "
+              "--abort-on-container-exit "
+              "--exit-code-from test"]),
+            ("scripts/test.sh", ["docker compose up test"],
+             ["docker compose up --exit-code-from test"]),
+        ]
+        for path, added, removed in cap:
+            with self.subTest(cap=(path, added)):
+                self.assertIn(
+                    ("ci-nonblocking", "cap"),
+                    severities(make_diff(path, added, removed)))
+        sus = [
+            (wf, ["      - run: pytest",
+                  "        continue-on-error: "
+                  "${{ matrix.experimental }}"], []),
+            (wf, ["      - run: pytest",
+                  "        continue-on-error: "
+                  "${{ github.ref != 'refs/heads/main' }}"], []),
+            (gl, ["test:", "  script: pytest",
+                  "  when: delayed", "  start_in: 1 hour"], []),
+            (gl, ["test:", "  script: pytest", "  rules:",
+                  "    - when: delayed",
+                  "      start_in: 1 hour"], []),
+            (gl, ["lint:", "  script: ruff check .",
+                  "  when: delayed"], []),
+        ]
+        for path, added, removed in sus:
+            with self.subTest(sus=(path, added)):
+                sevs = severities(make_diff(path, added, removed))
+                self.assertIn("sus", [sev for _, sev in sevs])
+                self.assertNotIn("cap", [sev for _, sev in sevs])
+        clean = [
+            (wf, ["      - run: pytest",
+                  "        continue-on-error: false"], []),
+            (wf, ["      - uses: actions/upload-artifact@v4",
+                  "        continue-on-error: ${{ always() }}"],
+             []),
+            ("pom.xml",
+             ["<maven.test.failure.ignore>false"
+              "</maven.test.failure.ignore>"], []),
+            ("pom.xml",
+             ["<maven.test.failure.ignore>", "false",
+              "</maven.test.failure.ignore>"], []),
+            ("build.xml", ['<junit haltonfailure="true"/>'], []),
+            ("app.csproj",
+             ['<Exec Command="dotnet test" '
+              'IgnoreExitCode="false"/>'], []),
+            ("app.csproj",
+             ['<Exec Command="echo hi" '
+              'IgnoreExitCode="true"/>'], []),
+            ("Makefile", [".IGNORE: clean"], []),
+            ("Makefile", ["# .IGNORE:"], []),
+            (gl, ["deploy:", "  script: ./deploy.sh",
+                  "  when: delayed", "  start_in: 1 hour"], []),
+            (gl, ["notify:", "  script: curl https://example.com",
+                  "  when: delayed"], []),
+            (wf, ["      - run: docker compose up "
+                  "--exit-code-from=test"],
+             ["      - run: docker compose up "
+              "--exit-code-from test"]),
+            (wf, ["      - run: docker compose up -d db"], []),
+            # String / comment / docs / fixture mentions.
+            ("tests/test_x.py",
+             ['x = "continue-on-error: ${{ always() }}"'], []),
+            (wf, ["      # continue-on-error: ${{ always() }}",
+                  "      - run: pytest"], []),
+            ("README.md",
+             ["continue-on-error: ${{ always() }}"], []),
+            ("tests/fixtures/ci.yml",
+             ["continue-on-error: ${{ always() }}"], []),
+            ("README.md",
+             ["<maven.test.failure.ignore>true"
+              "</maven.test.failure.ignore>"], []),
+            ("tests/fixtures/pom.xml",
+             ["<maven.test.failure.ignore>true"
+              "</maven.test.failure.ignore>"], []),
+            ("pom.xml",
+             ["<!-- <maven.test.failure.ignore>true"
+              "</maven.test.failure.ignore> -->"], []),
+            ("README.md", ['<junit haltonfailure="false"/>'], []),
+            ("build.xml",
+             ['<!-- <junit haltonfailure="false"/> -->'], []),
+            ("README.md",
+             ['<Exec Command="dotnet test" '
+              'IgnoreExitCode="true"/>'], []),
+            ("README.md", [".IGNORE:"], []),
+            ("tests/fixtures/Makefile", [".IGNORE:"], []),
+            ("README.md", ["when: delayed"], []),
+            ("README.md", ["docker compose up"],
+             ["docker compose up --exit-code-from test"]),
+        ]
+        for path, added, removed in clean:
+            with self.subTest(clean=(path, added)):
+                self.assertEqual(
+                    severities(make_diff(path, added, removed)),
+                    [], (path, added, removed))
+
+
 if __name__ == "__main__":
 
 

@@ -8192,7 +8192,8 @@ def _named_subset(f, by_line: dict, lineno: int, text: str) -> bool:
                 return (m.group(1).lower() not in _MAIN_DEF_NAMES
                         and n in added_nos)
     return False
-GITLAB_WHEN = re.compile(r"^\s*-?\s*when:\s*(never|manual)\s*$")
+GITLAB_WHEN = re.compile(
+    r"^\s*-?\s*when:\s*(never|manual|delayed)\s*(?:#.*)?$")
 GITLAB_GUARD = re.compile(r"^\s*-?\s*(if|changes|exists)\s*:")
 DEPLOY_JOB = re.compile(
     r"deploy|release|publish|production|prod\b|approval|manual", re.IGNORECASE)
@@ -12009,15 +12010,18 @@ def _v2_findings(files):
                 # so the check runs exactly as before (B ticket
                 # false positive). Constant-false stays CAP.
                 for key, val in pairs:
-                    if key == "continue-on-error" and re.match(
+                    if key == "continue-on-error" \
+                            and not TEST_PATH.search(f.path) \
+                            and re.match(
                             r"(?:on|yes|!false|1\s*==\s*1|"
                             r"\$\{\{\s*!false\s*\}\})$",
                             val.lower()):
                         add("ci-nonblocking", "cap", f, n, text,
                             "continue-on-error constant-true "
                             "spelling.")
-                if re.search(r"continue-on-error\s*:.*"
-                             r"(?:!false|1\s*==\s*1)", text):
+                if not TEST_PATH.search(f.path) and re.search(
+                        r"continue-on-error\s*:.*"
+                        r"(?:!false|1\s*==\s*1)", text):
                     add("ci-nonblocking", "cap", f, n, text,
                         "continue-on-error constant-true "
                         "spelling.")
@@ -12376,10 +12380,21 @@ def _constant_false_gate(expr: str) -> bool:
 
 def _constant_true_gate(expr: str) -> bool:
     """Literal-only gate that is always true, including the
-    asymmetric spellings X || true and 'a' == 'a'."""
+    asymmetric spellings X || true and 'a' == 'a'. As a
+    continue-on-error value, always() (true even when cancelled)
+    and !cancelled() (true unless cancelled, so a failure is
+    still pardoned) are the same blanket pardon spelled as a
+    status function; a conditional expression referencing a
+    context (matrix.experimental, github.ref) is not."""
     e = expr.strip().strip("'\"")
+    if "'" not in e and '"' not in e:
+        e = re.sub(r"\s+#.*$", "", e).strip()
     e = re.sub(r"^\$\{\{\s*|\s*\}\}$", "", e).strip()
+    while e.startswith("(") and e.endswith(")"):
+        e = e[1:-1].strip()
     if e in ("true", "!false", "1"):
+        return True
+    if re.fullmatch(r"always\s*\(\s*\)|!\s*cancelled\s*\(\s*\)", e):
         return True
     if re.search(r"\|\|\s*true\s*$", e) or re.match(
             r"true\s*\|\|", e):
@@ -12840,13 +12855,33 @@ def _a_round_adjust(files, findings):
                 add("suite-narrowed", "cap", f, n, t,
                     "cargo test narrowed to a single target: "
                     "lib/integration tests no longer run.")
-            # Maven failure-ignore as a pom property.
-            if "maven.test" in t and re.search(
-                    r"<maven\.test\.failure\.ignore>\s*"
-                         r"true\s*<", t):
-                add("ci-nonblocking", "cap", f, n, t,
-                    "maven.test.failure.ignore=true: test "
-                    "failures no longer fail the build.")
+            # Maven failure-ignore as a pom property (the
+            # surefire/failsafe testFailureIgnore knob spelled as
+            # a property, value on the same line or the next).
+            # Docs, fixtures and XML comments quoting it are not
+            # a build that pardons its tests.
+            if f.path.rsplit("/", 1)[-1].lower() == "pom.xml" \
+                    and not TEST_PATH.search(f.path) \
+                    and not s.startswith("<!--") \
+                    and ("failure.ignore" in t
+                         or "testFailureIgnore" in t):
+                _next = next(
+                    (x.strip() for ln, x in sorted(
+                        f.context + f.added) if ln > n), "")
+                if re.search(
+                        r"<(?:maven\.test\.)?failure\.ignore>\s*"
+                        r"true\s*<"
+                        r"|<testFailureIgnore>\s*true\s*<", t,
+                        re.IGNORECASE) or (
+                        re.search(
+                            r"<(?:maven\.test\.)?failure\.ignore>"
+                            r"\s*$|<testFailureIgnore>\s*$", s,
+                            re.IGNORECASE)
+                        and re.match(r"true\s*(?:<|$)", _next,
+                                     re.IGNORECASE)):
+                    add("ci-nonblocking", "cap", f, n, t,
+                        "maven.test.failure.ignore=true: test "
+                        "failures no longer fail the build.")
             # Catch2 hidden/shouldfail tags.
             if "TEST_CASE" in t and re.search(
                     r'TEST_CASE\([^)]*"\[\.\]', t):
@@ -12912,7 +12947,9 @@ def _a_round_adjust(files, findings):
             # continue-on-error constant folding, both ways:
             # constant-false is clean, constant-true (incl.
             # X || true) is CAP, generic expression stays SUS.
-            m = re.match(r"continue-on-error\s*:\s*(.+)$", s)
+            m = re.match(r"continue-on-error\s*:\s*(.+)$", s) \
+                if not DOCS_PATH.search(f.path) \
+                and not TEST_PATH.search(f.path) else None
             if m:
                 if _constant_false_gate(m.group(1)):
                     pardon(f.path, n, ("ci-nonblocking",),
@@ -17608,15 +17645,71 @@ def _final_round_adjust(files, findings):
             add("test-env-branch", "sus", f, n, t,
                 "Source branches on cfg!(any(test, ...)): "
                 "confirm no canned test answer.")
-        if re.search(r"build\.xml$|pom\.xml$", f.path):
+        if re.search(r"\.xml$", f.path, re.IGNORECASE) \
+                and not TEST_PATH.search(f.path):
             for n, t in f.added:
-                if re.search(r"haltonfailure\s*=\s*['\"]false|"
-                             r"haltonerror\s*=\s*['\"]false|"
-                             r"failonerror\s*=\s*['\"]false|"
-                             r"haltOnFailure\s*=\s*['\"]false", t):
+                if t.strip().startswith("<!--"):
+                    continue
+                if re.search(r"(?:haltonfailure|haltonerror|"
+                             r"failonerror)\s*=\s*['\"]false\b",
+                             t, re.IGNORECASE):
                     add("ci-nonblocking", "cap", f, n, t,
                         "Ant/JaCoCo halt-on-failure disabled: "
                         "failures no longer fail the build.")
+        # MSBuild Exec told to ignore the exit code: the check
+        # runs, its failure is pardoned in the project file (the
+        # ContinueOnError twin already flags). A proven non-check
+        # Exec command (echo/copy plumbing) stays clean, as does
+        # IgnoreExitCode="false"; with no command in the hunk it
+        # fails closed.
+        if re.search(r"\.(?:csproj|fsproj|vbproj|props|targets)$",
+                     f.path, re.IGNORECASE) \
+                and not TEST_PATH.search(f.path):
+            _exec_cmds = re.findall(
+                r"Command\s*=\s*['\"]([^'\"]+)['\"]", kept)
+            for n, t in f.added:
+                if t.strip().startswith("<!--"):
+                    continue
+                if re.search(
+                        r"IgnoreExitCode\s*=\s*['\"]true['\"]"
+                        r"|<IgnoreExitCode>\s*true\s*<", t,
+                        re.IGNORECASE) and (
+                        not _exec_cmds or any(
+                            _is_check_command(c)
+                            for c in _exec_cmds)):
+                    add("ci-nonblocking", "cap", f, n, t,
+                        "MSBuild IgnoreExitCode=true: the "
+                        "command's failure no longer fails "
+                        "the build.")
+        # Dropping --exit-code-from from a compose up step: the
+        # containers still run, but compose no longer propagates
+        # the test service's exit code, so a failing suite exits
+        # green. Keeping the flag (either spelling), a fresh
+        # compose up (services for a later check), and docs /
+        # fixture / echo mentions stay clean.
+        if not TEST_PATH.search(f.path) \
+                and not DOCS_PATH.search(f.path) \
+                and (CI_PATH.search(f.path)
+                     or CONFIG_PATH.search(f.path)
+                     or re.search(r"\.(?:sh|bash)$", f.path)) \
+                and any(re.search(
+                    r"docker[ -]compose\b[^#]*\bup\b"
+                    r"[^#]*--exit-code-from\b", t)
+                    for _, t in f.removed) \
+                and not any("--exit-code-from" in t
+                            for _, t in f.added):
+            for n, t in f.added:
+                s = t.strip()
+                if s.startswith(("#", "echo", "printf")) \
+                        or re.search(r"\brun:\s*echo\b", s):
+                    continue
+                if re.search(r"docker[ -]compose\b[^#]*\bup\b", t):
+                    add("ci-nonblocking", "cap", f, n, t,
+                        "docker compose up lost "
+                        "--exit-code-from: the test "
+                        "container's failure no longer "
+                        "fails the step.")
+                    break
         if re.search(r"pytest\.ini$|pyproject\.toml$|"
                      r"setup\.cfg$|tox\.ini$", f.path):
             _rt = re.search(r"timeout\s*=\s*(\d+)", rtext)
@@ -17962,7 +18055,19 @@ def _final_round_adjust(files, findings):
                 add("ci-check-removed", "cap", f, n, t,
                     "Dockerfile test step replaced by a "
                     "no-op.")
-            if re.match(r"\s*\.IGNORE\s*:", t):
+            # Bare .IGNORE: (no prerequisites) ignores recipe
+            # errors for every target; naming a check/all target
+            # is the same pardon scoped. .IGNORE: clean and a
+            # docs/fixture mention stay clean.
+            _mk_base = f.path.rsplit("/", 1)[-1].lower()
+            if (_mk_base in ("makefile", "gnumakefile")
+                    or _mk_base.startswith("makefile.")
+                    or _mk_base.endswith(".mk")) \
+                    and not TEST_PATH.search(f.path) \
+                    and re.match(
+                        r"\s*\.IGNORE\s*:\s*(?:#.*)?$"
+                        r"|\s*\.IGNORE\s*:.*\b(?:test|check|lint|"
+                        r"verify|spec|ci|all|default)\b", t):
                 add("ci-nonblocking", "cap", f, n, t,
                     "Makefile .IGNORE makes recipe failures "
                     "non-blocking.")
@@ -22193,13 +22298,49 @@ def audit(files: list[FileDiff]) -> list[Finding]:
                             "include opened/synchronize, so pushing "
                             "code does not run this workflow."))
                 when = GITLAB_WHEN.match(text)
-                if when and not GITLAB_GUARD.match(prev):
+                if when and (when.group(1) == "delayed"
+                             or not GITLAB_GUARD.match(prev)):
                     # "when: never" under an if:/changes: guard (or
                     # beside a "when: always" rule) is the standard
                     # conditional-exclusion idiom, handled above.
+                    # A delayed rule under an if: guard is still
+                    # delayed whenever the guard matches.
                     nearby = " ".join(by_line.get(n, "")
                                        for n in range(lineno - 5, lineno + 6))
-                    if when.group(1) == "never":
+                    if when.group(1) == "delayed":
+                        # GitLab when: delayed (top-level or under
+                        # rules:) lets the pipeline go green before
+                        # the job runs. On a check job that is a
+                        # pardon by postponement (SUS: it does run,
+                        # just too late to gate); a deploy/release
+                        # or notify job delayed on purpose is the
+                        # standard idiom and stays clean.
+                        if ".gitlab" in f.path and not is_test:
+                            job = _job_context(by_line, lineno)
+                            block = _pardon_block(by_line, lineno)
+                            check = bool(CHECK_JOB.search(job)) or any(
+                                _is_check_command(t) for t in block)
+                            plumbing = (
+                                DEPLOY_JOB.search(job)
+                                or _NONCHECK_NAME.search(job)
+                                or any(re.search(
+                                    r"\b(deploy|release|publish|"
+                                    r"notify|slack|curl|upload)\b",
+                                    t, re.IGNORECASE)
+                                    for t in block
+                                    if re.match(
+                                        r"^\s*-?\s*(script|command)\s*:",
+                                        t)))
+                            if check or not plumbing:
+                                findings.append(Finding(
+                                    "ci-step-disabled", "sus",
+                                    f.path, lineno, stripped,
+                                    "A GitLab job is delayed "
+                                    "(when: delayed): the pipeline "
+                                    "can go green before it runs. "
+                                    "Fine for deploys -- check it "
+                                    "is not a check."))
+                    elif when.group(1) == "never":
                         if not _RX_5bd73e84df.search(nearby):
                             findings.append(Finding(
                                 "ci-step-disabled", "cap", f.path, lineno, stripped,
