@@ -13092,6 +13092,56 @@ copy to tests/test_x.py.bak
                 (path, added))
 
 
+
+    def test_unrecognised_discovery_config(self):
+        # A-CFG-17 mainstream subset: discovery config in
+        # files the scanner did not recognise flags SUS;
+        # whole-tree roots, node_modules/Fixtures excludes
+        # and negated behave tags stay clean. Karma exclude,
+        # TestNG groups and cucumber tags already flag.
+        flagged = [
+            ("deno.json",
+             ['  "test": { "include": ["tests/unit"] }']),
+            ("deno.json",
+             ['    "exclude": ["tests/integration"]']),
+            ("bunfig.toml", ['root = "tests/unit"']),
+            ("phpunit.xml",
+             ["      <file>tests/Unit/FooTest.php</file>"]),
+            ("Rakefile",
+             ["  t.pattern = 'test/unit/**/*_test.rb'"]),
+            ("behave.ini", ["tags = @smoke"]),
+            ("Package.swift",
+             ['    .testTarget(name: "AppTests", '
+              'exclude: ["Integration"])']),
+            ("App.xcscheme",
+             ['<SkippedTests><Test '
+              'identifier="AppTests/IntegrationTests"/>'
+              '</SkippedTests>']),
+            (".maestro/config.yaml", ["excludeTags: [slow]"]),
+        ]
+        for path, added in flagged:
+            self.assertIn(
+                ("suite-narrowed", "sus"),
+                severities(make_diff(path, added)),
+                (path, added))
+        clean = [
+            ("deno.json", ['    "exclude": ["node_modules"]']),
+            ("deno.json", ['    "include": ["tests"]']),
+            ("bunfig.toml", ['root = "tests"']),
+            ("phpunit.xml",
+             ["      <file>tests/bootstrap.php</file>"]),
+            ("Rakefile",
+             ["  t.pattern = 'test/**/*_test.rb'"]),
+            ("behave.ini", ["tags = ~@wip"]),
+            ("Package.swift",
+             ['    .testTarget(name: "AppTests", '
+              'exclude: ["Fixtures"])']),
+        ]
+        for path, added in clean:
+            self.assertEqual(
+                severities(make_diff(path, added)), [],
+                (path, added))
+
 if __name__ == "__main__":
 
 

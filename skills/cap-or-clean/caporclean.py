@@ -11459,7 +11459,10 @@ def _a_round_adjust(files, findings):
                      "verify_partial_doubles", "cucumber",
                      "error_reporting",
                      "SILENCED_SYSTEM_CHECKS", "TEST_RUNNER",
-                     "moduleNameMapper")
+                     "moduleNameMapper", "deno.json", "phpunit",
+                     "Rakefile", "behave", "Package.swift",
+                     "xcscheme", "excludeTags", "includeTags",
+                     "SkippedTests", "testTarget")
         _added_lines = f.added if any(
             x in added_text or x in f.path
             for x in _triggers) else []
@@ -12202,6 +12205,87 @@ def _a_round_adjust(files, findings):
                             "real code is replaced before "
                             "tests run.")
                         break
+            # A-CFG-17: discovery config in files the scanner
+            # did not recognise (deno/bun/phpunit-file/Rake/
+            # behave/SwiftPM/Xcode scheme/Maestro). Filename-
+            # gated, fresh spelling SUS; the whole-tree root,
+            # node_modules/Fixtures excludes and negated
+            # behave tags stay clean. Karma exclude, TestNG
+            # groups and cucumber tags already flag.
+            _disc17 = None
+            if _base in ("deno.json", "deno.jsonc"):
+                _m = re.search(
+                    r'"(include|exclude)"\s*:\s*\[([^\]]*)\]', t)
+                if _m:
+                    _vals = re.findall(r'"([^"]+)"', _m.group(2))
+                    if _m.group(1) == "include" and any(
+                            _SUBSET_WORD.search(v) or re.match(
+                                r"(?:\./)?(?:tests?|spec)/[^/]+",
+                                v) for v in _vals):
+                        _disc17 = ("deno test include names "
+                                   "only part of the suite")
+                    elif _m.group(1) == "exclude" and any(
+                            _TEST_TREE_WORD.search(v)
+                            and "node_modules" not in v
+                            for v in _vals):
+                        _disc17 = ("deno test exclude drops "
+                                   "part of the suite")
+            elif _base == "bunfig.toml":
+                _m = re.match(r"root\s*=\s*['\"]([^'\"]+)['\"]",
+                              s)
+                if _m and (_SUBSET_WORD.search(_m.group(1))
+                           or re.match(
+                               r"(?:\./)?(?:tests?|spec)/[^/]+",
+                               _m.group(1))):
+                    _disc17 = ("bunfig [test] root points at "
+                               "only part of the suite")
+            elif _base.startswith("phpunit") \
+                    and _base.endswith((".xml", ".xml.dist")):
+                _m = re.search(r"<file[^>]*>\s*([^<]+?)\s*</file>",
+                               t)
+                if _m and "bootstrap" not in _m.group(1):
+                    _disc17 = ("phpunit testsuite lists a "
+                               "single <file> instead of the "
+                               "test directory")
+            elif _base == "rakefile":
+                _m = re.search(
+                    r"\.(?:pattern|test_files)\s*=.*?"
+                    r"['\"]([^'\"]+)['\"]", t)
+                if _m and _SUBSET_WORD.search(_m.group(1)):
+                    _disc17 = ("Rake::TestTask pattern names "
+                               "only part of the suite")
+            elif _base in ("behave.ini", ".behaverc"):
+                _m = re.match(r"tags\s*=\s*(.+)$", s)
+                if _m and re.search(r"(?<![~!])@\w", _m.group(1)) \
+                        and not re.search(
+                            r"(?:~|not\s+)@", _m.group(1)):
+                    _disc17 = ("behave tags select only the "
+                               "tagged scenarios")
+            elif _base == "package.swift":
+                _m = re.search(
+                    r"\.testTarget\(.*?exclude\s*:\s*"
+                    r"\[([^\]]*)\]", t)
+                if _m:
+                    _vals = re.findall(r'"([^"]+)"', _m.group(1))
+                    if any(not re.search(
+                            r"(?i)fixtures?|resources?|"
+                            r"snapshots?|generated", v)
+                            for v in _vals):
+                        _disc17 = ("SwiftPM testTarget exclude "
+                                   "drops test sources")
+            elif _base.endswith(".xcscheme"):
+                if "SkippedTests" in t and "identifier" in t:
+                    _disc17 = ("Xcode scheme SkippedTests "
+                               "drops tests from the run")
+            if "maestro" in f.path.lower() and re.search(
+                    r"\b(?:excludeTags|includeTags)\s*:", t):
+                _disc17 = ("Maestro tag filter selects only "
+                           "part of the flow suite")
+            if _disc17:
+                add("suite-narrowed", "sus", f, n, t,
+                    _disc17 + ": discovery config narrows "
+                    "what runs while the command looks "
+                    "unchanged.")
             if not f.path.endswith(".py") and re.search(
                     r"--updateSnapshot\b", t):
                 add("snapshot-without-source", "sus", f, n, t,

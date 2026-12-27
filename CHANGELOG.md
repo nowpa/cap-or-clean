@@ -2,6 +2,18 @@
 
 ## v0.4.0 — Unreleased
 
+- Discovery config in unrecognised files now flags SUS
+  (A-CFG-17): deno `test.include`/`exclude` naming part
+  of the suite, bunfig `[test] root` at a subset tree,
+  phpunit testsuite single `<file>`, Rake::TestTask
+  subset `pattern`, behave positive `tags`, SwiftPM
+  `testTarget` `exclude`, Xcode scheme `SkippedTests`,
+  and Maestro `excludeTags`/`includeTags`. Whole-tree
+  roots, `node_modules`/`Fixtures` excludes, a phpunit
+  bootstrap file, and negated behave tags stay clean.
+  Karma `exclude`, TestNG groups and cucumber tags
+  already flagged.
+
 - JS config failure-swallowing (A-CFG-16): jest
   `moduleNameMapper` pointing a real module at a
   stub/noop/empty file now flags SUS (asset mappers such
