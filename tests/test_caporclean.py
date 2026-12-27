@@ -9617,6 +9617,8 @@ copy to tests/test_x.py.bak
             ("setup.cfg", ["[pylint]", "disable=all"], []),
             (".stylelintrc.json",
              ['{"ignoreFiles": ["src/**/*.css"]}'], []),
+            ("package.json",
+             ['  "stylelint": {"ignoreFiles": ["src/**"]}'], []),
             ("tests/test_a.py",
              ["def test_x():", "    try:",
               "        assert total() == 42",
@@ -9635,6 +9637,12 @@ copy to tests/test_x.py.bak
         self.assertEqual(severities(make_diff(
             ".stylelintrc.json",
             ['{"ignoreFiles": ["dist/**", "vendor/**"]}'])), [])
+        # A test fixture quoting the spelling is not a config:
+        # only stylelint config files / package.json flag.
+        self.assertEqual(severities(make_diff(
+            "tests/test_caporclean.py",
+            ['             [\'{"ignoreFiles": ["src/**/*.css"]}\'], []),'])),
+            [])
 
 
     def test_conftest_and_governance_spellings(self):

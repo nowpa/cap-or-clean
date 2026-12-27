@@ -4,7 +4,9 @@
 
 - Checker-silenced: `disable=all` in `pylintrc`/`.pylintrc`
   (and under a `[pylint]` section) and stylelint
-  `ignoreFiles` covering `src`/`app`/`lib` now flag SUS;
+  `ignoreFiles` covering `src`/`app`/`lib` now flag SUS
+  (stylelint config files and `package.json` only, so a
+  test fixture quoting the spelling stays clean);
   a single-code `disable=` and `ignoreFiles` for
   `dist`/`vendor` stay clean.
 

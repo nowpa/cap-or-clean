@@ -11807,7 +11807,10 @@ def _a_round_adjust(files, findings):
                 add("checker-silenced", "sus", f, n, t,
                     "stylelint defaultSeverity warning: "
                     "findings no longer fail.")
-            if "ignoreFiles" in t and re.search(
+            if "ignoreFiles" in t and (
+                    "stylelint" in f.path.rsplit("/", 1)[-1] or
+                    f.path.rsplit("/", 1)[-1] == "package.json") \
+                    and re.search(
                     r"ignoreFiles['\"]?\s*[:=]\s*\[?[^\]]*"
                     r"['\"](?:\./)?(?:src|app|lib|source|code)"
                     r"(?:/|\*\*|['\"])", t):
