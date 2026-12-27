@@ -2,6 +2,29 @@
 
 ## v0.4.0 — Unreleased
 
+- Config narrowing spellings now flag (A-CFG-7~11
+  mainstream): pytest `addopts` `--override-ini`/`-o`
+  discovery keys (`testpaths=tests/unit`,
+  `python_files=test_unit_*.py`, `python_classes=Unit*`,
+  `norecursedirs=tests/e2e`), tox `commands = pytest
+  tests/unit` / hatch script positional replacing the full
+  run, mocha `ignore`, WebdriverIO `specs`/`exclude`,
+  CodeceptJS `tests`, Jest `testMatch: ['**/unit/**/*.test.js']`
+  replacing `**/*.test.js`, `sonar.tests` paired-narrowed,
+  Dart `exclude_tags`, PHPUnit directory `suffix` narrowed,
+  and csproj `<Compile Remove>` of test files are CAP
+  `suite-narrowed`; nextest `default-filter` (not `all()`),
+  a fresh non-default PHPUnit suffix, and PHPUnit `failOn*`
+  flipped `true` -> `false` are SUS. Whole-tree, widening,
+  default, benign-ignore (`node_modules`, `obj`), comment
+  and docs forms stay clean. (Already caught before this
+  round: `xfail_strict` off, Playwright `grep`/`grepInvert`,
+  mocha quoted `spec`, coverage source/branch, `.nycrc`/
+  `.c8rc` check-coverage and line bars, sonar coverage
+  exclusions, RSpec `filter_run_excluding`/`--pattern`,
+  CMake `DISABLED`, surefire excludes, `IsTestProject`
+  flip.)
+
 - A brand-new config file born pointing discovery at a
   subset tree now flags SUS `suite-narrowed` (A-CFG-6):
   fresh `testpaths = tests/unit` (pytest.ini / pyproject /

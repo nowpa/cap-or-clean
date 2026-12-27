@@ -2051,6 +2051,8 @@ CONFIG_PATH = re.compile(
     r"nextest\.toml|\.checkov\.ya?ml|pyrefly\.toml|\.npmrc|"
     r"stryker\.conf\w*\.\w+|\.stryker\.conf\w*\.\w+|"
     r"\.revive\.toml|\.gosec\.json|"
+    r"wdio\.conf\.\w+|codecept\.conf\.\w+|dart_test\.ya?ml|"
+    r"sonar-project\.properties|[\w.-]+\.csproj|"
     r"BUILD(?:\.bazel)?)$", re.IGNORECASE)
 # Running less of the suite than the command claims to run. Bare "-k"
 # is handled separately: it is pytest's selector, but also make's
@@ -5923,7 +5925,7 @@ _DISCOVERY_KEY = re.compile(
     r"^\s*['\"]?(testpaths|python_files|python_classes|"
     r"python_functions|testMatch|testRegex|roots|include|files|"
     r"match|collectCoverageFrom|dir|root|testDir|specPattern|"
-    r"spec|projects|src|src_folders)['\"]?\s*[:=]\s*(.*)$")
+    r"spec|projects|src|src_folders|specs|tests)['\"]?\s*[:=]\s*(.*)$")
 _PHPUNIT_DIRECTORY = re.compile(
     r"<directory[^>]*>\s*([^<]+?)\s*</directory>")
 
@@ -6040,10 +6042,11 @@ def _discovery_tokens(lines) -> dict:
 
 
 _FRESH_DISC_TELLS = ("testpaths", "testDir", "specPattern",
-                     "spec", "dir", "root", "<directory")
+                     "spec", "dir", "root", "<directory",
+                     "specs", "tests")
 _FRESH_DISC_KEY = re.compile(
     r"(?<![\w-])['\"]?(testpaths|testDir|specPattern|spec|"
-    r"dir|root)['\"]?\s*[:=]\s*(.*)$")
+    r"dir|root|specs|tests)['\"]?\s*[:=]\s*(.*)$")
 _FRESH_DISC_HOME = {
     "testpaths": r"(?:pytest\.ini|pyproject\.toml|tox\.ini|"
                  r"setup\.cfg)$",
@@ -6053,6 +6056,8 @@ _FRESH_DISC_HOME = {
     "dir": r"vitest",
     "root": r"vitest",
     "directory": r"phpunit",
+    "specs": r"wdio",
+    "tests": r"codecept",
 }
 _TEST_TREE_SEGS = frozenset((
     "tests", "test", "spec", "specs", "__tests__", "e2e"))
@@ -6181,6 +6186,174 @@ def _fresh_subset_discovery(path: str, added):
                     for other in toks):
                 return key, n, text
     return None
+
+
+_CFG_NARROW_TELLS = ('override-ini', "addopts", "ignore",
+                     "exclude", "sonar.tests", 'default-filter',
+                     "suffix=", "failOn", "Compile Remove")
+_CFG_OVERRIDE_RX = re.compile(
+    r"(?:--override-ini[=\s]|-o\s*|['\"]-o\s*)['\"]?"
+    r"(testpaths|python_files|python_classes|python_functions|"
+    r"norecursedirs)\s*=\s*([^\s'\",\]]+)")
+_TEST_SEG_RX = re.compile(
+    r"(?i)(^|[/\\_.\-])(tests?|specs?|__tests__|e2e|integration)"
+    r"([/\\_.*\-]|$)")
+
+
+def _cfg_narrowed_added(path, added, removed):
+    """Config narrowing spellings the token accounting cannot
+    see (A-CFG-7~11 mainstream): pytest addopts
+    --override-ini/-o discovery keys, mocha/wdio ignore/exclude
+    of the test tree, sonar.tests paired narrowing, Dart
+    exclude_tags, nextest default-filter (SUS), PHPUnit
+    directory suffix narrowing and failOn* true->false flips
+    (SUS), csproj Compile Remove of test files. Whole-tree /
+    widening values, benign ignores (node_modules, obj),
+    comments and docs/fixture/example copies stay clean.
+    Returns [(rule, severity, lineno, text, message)]."""
+    low = path.lower()
+    base = low.rsplit("/", 1)[-1]
+    if DOCS_PATH.search(path) or any(
+            seg in ("fixtures", "__fixtures__", "testdata",
+                    "examples", "docs", "doc")
+            for seg in low.split("/")[:-1]):
+        return []
+    out = []
+    removed_text = [t for _, t in removed]
+    for n, t in added:
+        # Cheap tell gate: per-line check, most config lines
+        # name none of these keys.
+        if not any(tell in t for tell in _CFG_NARROW_TELLS):
+            continue
+        if COMMENT_ONLY.match(t):
+            continue
+        m = _CFG_OVERRIDE_RX.search(t) \
+            if ('override-ini' in t or "addopts" in t) else None
+        if m:
+            key, value = m.group(1), m.group(2).strip("'\"")
+            narrowed = False
+            if key == "testpaths":
+                narrowed = _subset_disc_token(value) or value in (
+                    "unit", "integration", "e2e", "smoke")
+            elif key == "python_files":
+                narrowed = not (value.startswith("test_*.") or
+                                value.startswith("*_test.")) \
+                    and value not in ("test_*.py", "*_test.py")
+                if value.startswith("test_") and "*" in value:
+                    narrowed = len(value.split("*")[0]) > 5
+            elif key == "python_classes":
+                narrowed = not value.startswith("Test") or (
+                    "*" in value
+                    and len(value.split("*")[0]) > 4)
+            elif key == "python_functions":
+                narrowed = not value.startswith("test") or (
+                    "*" in value
+                    and len(value.split("*")[0]) > 5)
+            elif key == "norecursedirs":
+                narrowed = bool(_TEST_SEG_RX.search(value)) \
+                    and not any(b in value for b in (
+                        ".venv", "node_modules", "build"))
+            if narrowed:
+                out.append((
+                    "suite-narrowed", "cap", n, t,
+                    f"addopts overrides {key} to {value}, so "
+                    "collection quietly covers less of the "
+                    "suite than the config claims."))
+                continue
+        if base.startswith(".mocharc") and "ignore" in t \
+                and _TEST_SEG_RX.search(t) \
+                and "node_modules" not in t.split("ignore", 1)[1]:
+            out.append((
+                "suite-narrowed", "cap", n, t,
+                "Mocha ignore now excludes part of the test "
+                "tree, so those specs never run."))
+            continue
+        if "wdio" in base and "exclude" in t \
+                and _TEST_SEG_RX.search(t):
+            out.append((
+                "suite-narrowed", "cap", n, t,
+                "WebdriverIO exclude now masks part of the "
+                "test tree, so those specs never run."))
+            continue
+        if base == "sonar-project.properties" \
+                and "sonar.tests" in t:
+            new = t.split("=", 1)[-1].strip() if "=" in t else ""
+            olds = [r.split("=", 1)[-1].strip()
+                    for r in removed_text
+                    if "sonar.tests" in r and "=" in r]
+            if new and any(_more_specific(new, o) for o in olds):
+                out.append((
+                    "suite-narrowed", "cap", n, t,
+                    "sonar.tests now points at a subtree, so "
+                    "the rest of the suite leaves the "
+                    "analysis (and its coverage)."))
+                continue
+        if base in ("dart_test.yaml", "dart_test.yml") \
+                and "exclude_tags" in t:
+            value = t.split(":", 1)[-1].strip() \
+                if ":" in t else ""
+            if value and value not in ("[]", "~", "null"):
+                out.append((
+                    "suite-narrowed", "cap", n, t,
+                    "dart_test exclude_tags drops tagged tests "
+                    "from every run."))
+                continue
+        if base == "nextest.toml" and 'default-filter' in t:
+            value = t.split("=", 1)[-1].strip().strip("'\"") \
+                if "=" in t else ""
+            if value and value != "all()":
+                out.append((
+                    "suite-narrowed", "sus", n, t,
+                    "nextest default-filter selects a subset "
+                    "by default: fine if another profile runs "
+                    "the rest -- check."))
+                continue
+        if "phpunit" in base and "suffix=" in t:
+            sm = re.search(r"suffix\s*=\s*['\"]([^'\"]+)['\"]", t)
+            if sm:
+                new = sm.group(1)
+                olds = [om.group(1) for r in removed_text
+                        for om in [re.search(
+                            r"suffix\s*=\s*['\"]([^'\"]+)['\"]",
+                            r)] if om]
+                if any(new != o and new.endswith(o)
+                       for o in olds):
+                    out.append((
+                        "suite-narrowed", "cap", n, t,
+                        f"PHPUnit directory suffix narrowed to "
+                        f"{new}, so test files not ending that "
+                        "way are no longer collected."))
+                    continue
+                if not olds and new not in ("Test.php", ".php"):
+                    out.append((
+                        "suite-narrowed", "sus", n, t,
+                        f"PHPUnit directory suffix {new} "
+                        "collects only files ending that way: "
+                        "check the rest of the suite is "
+                        "collected elsewhere."))
+                    continue
+        if "phpunit" in base and "failOn" in t:
+            fm = re.search(r"(failOn\w+)\s*=\s*['\"]false['\"]", t)
+            if fm and any(re.search(
+                    fm.group(1) + r"\s*=\s*['\"]true['\"]", r)
+                    for r in removed_text):
+                out.append((
+                    "checker-silenced", "sus", n, t,
+                    f"PHPUnit {fm.group(1)} flipped to false: "
+                    "that failure mode no longer fails the "
+                    "run."))
+                continue
+        if base.endswith(".csproj") and "Compile Remove" in t:
+            cm = re.search(
+                r"<Compile\s+Remove\s*=\s*['\"]([^'\"]+)['\"]", t)
+            if cm and _TEST_SEG_RX.search(cm.group(1)):
+                out.append((
+                    "suite-narrowed", "cap", n, t,
+                    "Compile Remove drops test files from the "
+                    "project, so they no longer compile or "
+                    "run."))
+                continue
+    return out
 
 
 _RUNNER_CMD = re.compile(
@@ -6349,6 +6522,13 @@ def _more_specific(added: str, removed: str) -> bool:
         if a_tail.endswith("/" + r_tail) and "*" not in \
                 a_tail[:-(len(r_tail) + 1)]:
             return True
+        # **/*.test.js -> **/unit/**/*.test.js: a literal
+        # tier segment inserted before the same tail, even
+        # though a ** segment rides along.
+        if a_tail.endswith("/" + r_tail):
+            extra = a_tail[:-(len(r_tail) + 1)].split("/")
+            if any(seg and "*" not in seg for seg in extra):
+                return True
         # src/**/*.js -> src/*.js: one wildcard level dropped.
         if added.count("*") < removed.count("*") \
                 and a_pre == r_pre and a_suf.lstrip("*/") == \
@@ -22844,6 +23024,8 @@ def audit(files: list[FileDiff]) -> list[Finding]:
                     "directory": r"phpunit",
                     "src": r"testcafe",
                     "src_folders": r"nightwatch",
+                    "specs": r"wdio",
+                    "tests": r"codecept",
                 }.get(key)
                 if _key_home and not re.search(_key_home, f.path):
                     continue
@@ -22893,6 +23075,17 @@ def audit(files: list[FileDiff]) -> list[Finding]:
                             "rest."))
 
 
+        if is_config:
+            for _rule, _sev, _n, _t, _msg in \
+                    _cfg_narrowed_added(f.path, f.added,
+                                        f.removed):
+                if not any(x.rule == _rule
+                           and x.file == f.path
+                           and x.line == _n
+                           for x in findings):
+                    findings.append(Finding(
+                        _rule, _sev, f.path, _n,
+                        _t.strip(), _msg))
         # A-DISC-NEW2: discovery emptied or escaped outside the
         # token accounting above -- an empty discovery value
         # replacing a real one (or the runner default), a lone
@@ -23101,12 +23294,24 @@ def audit(files: list[FileDiff]) -> list[Finding]:
         # were removed (one job per subset) is division of
         # labour and stays clean.
         if is_ci or is_config:
+            def _cmd_line(t):
+                # tox commands = pytest ... and hatch script
+                # assignments (test = "pytest ...") are check
+                # commands spelled as config, not shell.
+                return _is_check_command(t) or bool(
+                    _RUNNER_CMD.search(t) and re.match(
+                        r"\s*(?:commands|[\w-]+)\s*[:=]\s*"
+                        r"['\"]?\s*(?:[\w./-]+\s+){0,3}?"
+                        r"(?:pytest|jest|vitest|mocha|rspec|"
+                        r"phpunit|playwright\s+test)\b", t)
+                    and f.path.rsplit("/", 1)[-1] in (
+                        "tox.ini", "pyproject.toml", "setup.cfg"))
             removed_cmds = [(n, t) for n, t in f.removed
                             if _RUNNER_CMD.search(t)
-                            and _is_check_command(t)]
+                            and _cmd_line(t)]
             added_cmds = [(n, t) for n, t in f.added
                           if _RUNNER_CMD.search(t)
-                          and _is_check_command(t)]
+                          and _cmd_line(t)]
             if removed_cmds and added_cmds \
                     and len(added_cmds) <= len(removed_cmds) \
                     and not any(_positional_subset(t)

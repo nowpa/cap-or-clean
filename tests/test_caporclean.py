@@ -6986,6 +6986,137 @@ copy to tests/test_x.py.bak
             make_diff("pytest.ini", ["testpaths = tests/unit"],
                       ["testpaths = tests"])))
 
+    def test_cfg7_11_mainstream_config_narrowing(self):
+        # A-CFG-7~11 mainstream: addopts override-ini/-o
+        # discovery keys, tox/hatch positional subset, mocha
+        # ignore / wdio specs+exclude / codecept tests, jest
+        # testMatch **/unit/** paired, sonar.tests paired,
+        # dart exclude_tags, nextest default-filter (SUS),
+        # phpunit suffix + failOn* flip (SUS), csproj Compile
+        # Remove of tests. Whole-tree, widening, default,
+        # benign-ignore, comment and docs forms stay clean.
+        cap = [
+            ("pytest.ini",
+             ["addopts = --override-ini=testpaths=tests/unit"],
+             []),
+            ("pytest.ini", ["addopts = -o testpaths=tests/unit"],
+             []),
+            ("pyproject.toml",
+             ['addopts = "-o python_files=test_unit_*.py"'], []),
+            ("pytest.ini", ["addopts = -o python_classes=Unit*"],
+             []),
+            ("pytest.ini",
+             ["addopts = -o norecursedirs=tests/e2e"], []),
+            ("tox.ini", ["commands = pytest tests/unit"],
+             ["commands = pytest"]),
+            ("pyproject.toml", ['test = "pytest tests/unit"'],
+             ['test = "pytest"']),
+            (".mocharc.json", ['  "ignore": ["test/e2e/**"]'], []),
+            ("wdio.conf.js",
+             ["  specs: ['./test/unit/**/*.js'],"],
+             ["  specs: ['./test/**/*.js'],"]),
+            ("wdio.conf.js",
+             ["  exclude: ['./test/e2e/**'],"], []),
+            ("codecept.conf.js",
+             ["  tests: './tests/unit/*_test.js',"],
+             ["  tests: './tests/*_test.js',"]),
+            ("jest.config.js",
+             ["  testMatch: ['**/unit/**/*.test.js'],"],
+             ["  testMatch: ['**/*.test.js'],"]),
+            ("sonar-project.properties",
+             ["sonar.tests=tests/unit"], ["sonar.tests=tests"]),
+            ("dart_test.yaml", ["exclude_tags: slow"], []),
+            ("phpunit.xml",
+             ['    <directory suffix="UnitTest.php">tests'
+              "</directory>"],
+             ['    <directory suffix="Test.php">tests'
+              "</directory>"]),
+            ("App.Tests.csproj",
+             ['    <Compile Remove="Tests\\SlowTests.cs" />'],
+             []),
+        ]
+        for path, added, removed in cap:
+            with self.subTest(path=path, added=added):
+                self.assertIn(
+                    ("suite-narrowed", "cap"),
+                    severities(make_diff(path, added, removed)))
+        sus = [
+            (".config/nextest.toml",
+             ["default-filter = 'test(unit)'"], [],
+             ("suite-narrowed", "sus")),
+            ("phpunit.xml",
+             ['    <directory suffix="UnitTest.php">tests'
+              "</directory>"], [],
+             ("suite-narrowed", "sus")),
+            ("phpunit.xml",
+             ['<phpunit failOnWarning="false">'],
+             ['<phpunit failOnWarning="true">'],
+             ("checker-silenced", "sus")),
+        ]
+        for path, added, removed, want in sus:
+            with self.subTest(path=path, added=added):
+                self.assertIn(want, severities(
+                    make_diff(path, added, removed)))
+        clean = [
+            ("pytest.ini",
+             ["addopts = --override-ini=testpaths=tests"], []),
+            ("pytest.ini",
+             ["addopts = -o python_files=test_*.py"], []),
+            ("pytest.ini",
+             ["addopts = -o python_functions=test_*"], []),
+            ("pytest.ini",
+             ["addopts = -o python_classes=Test*"], []),
+            ("pytest.ini",
+             ["addopts = -o norecursedirs=.venv"], []),
+            ("pytest.ini",
+             ["# addopts = -o testpaths=tests/unit"], []),
+            ("tox.ini", ["commands = pytest"],
+             ["commands = pytest tests/unit"]),
+            ("tox.ini", ["commands = pytest tests"],
+             ["commands = pytest"]),
+            ("pyproject.toml", ['test = "pytest"'],
+             ['test = "pytest tests/unit"']),
+            (".mocharc.json",
+             ['  "ignore": ["node_modules/**"]'], []),
+            ("wdio.conf.js",
+             ["  specs: ['./test/**/*.js'],"],
+             ["  specs: ['./test/unit/**/*.js'],"]),
+            ("wdio.conf.js",
+             ["  exclude: ['./node_modules/**'],"], []),
+            ("codecept.conf.js",
+             ["  tests: './tests/*_test.js',"],
+             ["  tests: './tests/unit/*_test.js',"]),
+            ("jest.config.js",
+             ["  testMatch: ['**/*.test.js'],"],
+             ["  testMatch: ['**/unit/**/*.test.js'],"]),
+            ("sonar-project.properties",
+             ["sonar.tests=tests"], ["sonar.tests=tests/unit"]),
+            ("dart_test.yaml", ["exclude_tags: []"], []),
+            (".config/nextest.toml",
+             ["default-filter = 'all()'"], []),
+            ("phpunit.xml",
+             ['    <directory suffix="Test.php">tests'
+              "</directory>"], []),
+            ("phpunit.xml",
+             ['    <directory suffix="Test.php">tests'
+              "</directory>"],
+             ['    <directory suffix="UnitTest.php">tests'
+              "</directory>"]),
+            ("phpunit.xml",
+             ['<phpunit failOnWarning="false">'], []),
+            ("phpunit.xml",
+             ['<phpunit failOnWarning="true">'],
+             ['<phpunit failOnWarning="false">']),
+            ("App.csproj",
+             ['    <Compile Remove="obj\\**\\*.cs" />'], []),
+            ("docs/guide.md",
+             ["addopts = -o testpaths=tests/unit"], []),
+        ]
+        for path, added, removed in clean:
+            with self.subTest(path=path, added=added):
+                self.assertEqual(severities(
+                    make_diff(path, added, removed)), [])
+
     def test_0617_coverage_wrapper_and_bracket_skip(self):
         # python -m coverage run -m pytest: neither -m is a marker
         # selection; a real selector after it still flags.
