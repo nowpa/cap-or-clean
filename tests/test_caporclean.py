@@ -9712,7 +9712,43 @@ copy to tests/test_x.py.bak
                  ["test('x', () {}, onPlatform: "
                   "{'windows': Skip()});"], "sus"),
                 ("tests/test_a.py",
-                 ["pytest.importorskip('numpy')"], "sus")):
+                 ["pytest.importorskip('numpy')"], "sus"),
+                # Mainstream variants of the same spellings:
+                # combined Swift traits / bare @Suite trait,
+                # shared tag lines, Zig inline tests in src/,
+                # doctest skip(true)/skip(cond), Robot tab cells /
+                # BuiltIn. prefix / Skip If, and a Dart onPlatform
+                # map broken across lines.
+                ("Tests/AppTests.swift",
+                 ["@Test(.disabled, .tags(.fast)) func t() {}"],
+                 "cap"),
+                ("Tests/AppTests.swift",
+                 ["@Test(.tags(.fast), .disabled) func t() {}"],
+                 "cap"),
+                ("Tests/AppTests.swift",
+                 ["@Suite(.disabled) struct S {}"], "cap"),
+                ("Tests/AppTests.swift",
+                 ["@Test(.disabled(if: isCI)) func t() {}"], "sus"),
+                ("features/a.feature",
+                 ["@wip @skip", "Scenario: x"], "cap"),
+                ("src/a.zig",
+                 ['test "x" { return error.SkipZigTest; }'], "cap"),
+                ("tests/a.cpp",
+                 ['TEST_CASE("x" * doctest::skip(true)) {}'], "cap"),
+                ("tests/a.cpp",
+                 ['TEST_CASE("x" * doctest::skip(isCI)) {}'], "sus"),
+                ("tests/a.robot",
+                 ["*** Test Cases ***", "Example",
+                  "\tSkip\tnot ready"], "cap"),
+                ("tests/a.robot",
+                 ["*** Test Cases ***", "Example",
+                  "    BuiltIn.Skip    not ready"], "cap"),
+                ("tests/a.robot",
+                 ["*** Test Cases ***", "Example",
+                  "    Skip If    ${CI}    later"], "sus"),
+                ("test/a_test.dart",
+                 ["test('x', () {}, onPlatform: {",
+                  "  'windows': Skip(),", "});"], "sus")):
             with self.subTest(path=path, added=added):
                 found = severities(make_diff(path, added))
                 self.assertTrue(any(sev == want for _, sev in found),
@@ -9723,7 +9759,20 @@ copy to tests/test_x.py.bak
                 ("features/a.feature", ["@wip", "Scenario: x"]),
                 ("tests/a.robot",
                  ["*** Test Cases ***", "Example", "    Log    ok"]),
-                ("tests/test_a.py", ["import numpy"])):
+                ("tests/test_a.py", ["import numpy"]),
+                # Honest twins of the variants above: SwiftUI
+                # modifier, doctest skip(false), Dart Timeout
+                # platform value, a Zig comment mention.
+                ("Tests/AppTests.swift",
+                 ["@Test func t() { let v = Button {}"
+                  ".disabled(true) }"]),
+                ("tests/a.cpp",
+                 ['TEST_CASE("x" * doctest::skip(false)) {}']),
+                ("test/a_test.dart",
+                 ["test('x', () {}, onPlatform: {'windows': "
+                  "Timeout(Duration(seconds: 5))});"]),
+                ("src/a.zig",
+                 ["const x = 1; // SkipZigTest mentioned"])):
             with self.subTest(clean=path):
                 self.assertEqual(severities(make_diff(path, added)), [])
 

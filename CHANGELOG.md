@@ -2,6 +2,25 @@
 
 ## v0.4.0 — Unreleased
 
+- Small-framework skip variants now flag (A-SKIP-8/9
+  mainstream remainder): Swift Testing `.disabled` combined
+  with other traits (`@Test(.disabled, .tags(.fast))`,
+  `@Test(.tags(.fast), .disabled)`) and bare `@Suite(.disabled)`
+  are CAP (SwiftUI `.disabled(true)` stays clean, conditional
+  `.disabled(if:)` stays SUS); Gherkin shared tag lines
+  (`@wip @skip`) are CAP; Zig `error.SkipZigTest` in inline
+  `src/*.zig` tests is CAP; doctest `skip(true)` is CAP,
+  `skip(cond)` SUS, and `skip(false)` now stays clean instead
+  of flagging; Robot Framework tab-separated `Skip` and
+  `BuiltIn.Skip` are CAP and `Skip If` is SUS; a Dart
+  `onPlatform` map broken across lines (`'windows': Skip(),`
+  on its own line) is SUS. (Already caught before this round:
+  bare `@Test(.disabled)`, `@skip`/`@ignore` tag lines,
+  `error.SkipZigTest` in test files, `doctest::skip()`,
+  `TEST_IGNORE()`, Robot `Skip`, Catch2 `[!mayfail]` SUS,
+  same-line Dart `onPlatform: … Skip()` SUS, and
+  `pytest.importorskip(…)` SUS.)
+
 - Config narrowing spellings now flag (A-CFG-7~11
   mainstream): pytest `addopts` `--override-ini`/`-o`
   discovery keys (`testpaths=tests/unit`,

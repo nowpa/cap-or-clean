@@ -949,12 +949,14 @@ TEST_ONLY_PATTERNS = [
     # install). Ordinary mentions in other extensions stay clean.
     (r"@Test\s*\([^)]*\.disabled\s*\)", "test-skipped", "cap",
      ("swift",)),
-    # .disabled() with empty parens and @Suite(.disabled(...)):
-    # the [^)]* above stops at the trait's own closing paren.
-    (r"@(?:Test|Suite)\b.*\.disabled\s*\(\s*\)",
+    # Bare .disabled anywhere in the trait list, combined with
+    # other traits (@Test(.disabled, .tags(.fast)) / @Suite(
+    # .disabled)): the conditional .disabled(if:) forms above
+    # already claimed their lines, and SwiftUI's .disabled(true)
+    # view modifier (bool argument) stays clean.
+    (r"@(?:Test|Suite)\b.*\.disabled\b"
+     r"(?!\s*\(\s*(?:true|false)\b)",
      "test-skipped", "cap", ("swift",)),
-    (r"@Suite\b.*\.disabled\s*\(", "test-skipped", "cap",
-     ("swift",)),
     # P2 small-framework skips: Clojure kaocha metadata, F#
     # Expecto pending (ptestCase), Nim unittest skip(), Robot
     # robot:exclude tag, Erlang CT all() -> [] (suite emptied),
@@ -967,22 +969,40 @@ TEST_ONLY_PATTERNS = [
      "cap", ("erl",)),
     (r"\bExUnit\.start\s*\([^)]*exclude\s*:",
      "test-conditionally-skipped", "sus", ("ex", "exs")),
-    (r"^\s*@(skip|ignore)\b", "test-skipped", "cap", ("feature",)),
+    # Tags share a line (@wip @skip): any tag run ending in
+    # @skip/@ignore skips the scenario/feature below it.
+    (r"^\s*(?:@[\w:-]+\s+)*@(skip|ignore)\b", "test-skipped",
+     "cap", ("feature",)),
     (r"\berror\.SkipZigTest\b", "test-skipped", "cap", ("zig",)),
     # Foundry: vm.skip(true) skips the test; vm.skip(false) is the
     # honest twin and stays clean.
     (r"\bvm\.skip\s*\(\s*true\s*\)", "test-skipped", "cap",
      ("sol",)),
-    (r"\bdoctest::skip\s*\(", "test-skipped", "cap",
+    # doctest::skip() / skip(true) never runs; skip(cond) is a
+    # conditional skip (SUS) and skip(false) runs, staying clean.
+    (r"\bdoctest::skip\s*\(\s*(?:\)|true\b)", "test-skipped",
+     "cap", ("cpp", "cc", "cxx", "hpp", "hh", "hxx")),
+    (r"\bdoctest::skip\s*\(\s*(?!false\b)[^)\s]",
+     "test-conditionally-skipped", "sus",
      ("cpp", "cc", "cxx", "hpp", "hh", "hxx")),
     (r"\bTEST_IGNORE(_MESSAGE)?\s*\(", "test-skipped", "cap",
      ("c", "h", "cpp", "cc", "cxx", "hpp")),
-    (r"^\s{2,}Skip(\s{2,}|\s*$)", "test-skipped", "cap",
-     ("robot",)),
+    # Robot cells split on 2+ spaces or a tab, and the keyword
+    # may carry its BuiltIn. library prefix. Skip If is the
+    # conditional form (SUS), like skipif elsewhere.
+    (r"^(?:\s{2,}|\t+)(?:BuiltIn\.)?Skip If(?:\s{2,}|\t)",
+     "test-conditionally-skipped", "sus", ("robot",)),
+    (r"^(?:\s{2,}|\t+)(?:BuiltIn\.)?Skip(?:\s{2,}|\t|\s*$)",
+     "test-skipped", "cap", ("robot",)),
     (r"(?#text)\[!mayfail\]", "test-conditionally-skipped", "sus",
      ("cpp", "cc", "cxx", "hpp", "hh", "hxx")),
     (r"\bonPlatform\s*:[^\n]*\bSkip\s*\(",
      "test-conditionally-skipped", "sus", ("dart",)),
+    # The onPlatform map broken across lines leaves the Skip()
+    # value on its own line; in a Dart test file that constructor
+    # is the test package's platform skip, hence SUS not CAP.
+    (r"\bSkip\s*\(", "test-conditionally-skipped", "sus",
+     ("dart",)),
     (r"\bpytest\.importorskip\s*\(",
      "test-conditionally-skipped", "sus", ("py",)),
     # C/C++ preprocessor dead block in a test file: #if 0 / #if
@@ -20969,8 +20989,14 @@ def audit(files: list[FileDiff]) -> list[Finding]:
             or IGNORE_FILE_PATH.search(f.path)
             or f.path.rsplit("/", 1)[-1].lower()
             in (".coveragerc", "codecov.yml", "codecov.yaml"))
+        # Zig keeps tests inline in src/*.zig (like Rust), so its
+        # source files get the test-only table even though .zig is
+        # not a SOURCE_PATH extension; ext filters keep the rest
+        # of the table out.
         skip_patterns = (SKIP_PATTERNS + TEST_ONLY_PATTERNS if is_test
-                         else TEST_ONLY_PATTERNS if is_source else [])
+                         else TEST_ONLY_PATTERNS
+                         if is_source or f.path.endswith(".zig")
+                         else [])
         file_ext = f.path.rsplit(".", 1)[-1].lower() \
             if "." in f.path.rsplit("/", 1)[-1] else ""
 
