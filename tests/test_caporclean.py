@@ -5818,6 +5818,157 @@ copy to tests/test_x.py.bak
                 self.assertEqual(
                     severities(make_diff(path, added, removed)), [])
 
+    def test_assert_downgrade_remainder_19_21_24(self):
+        # A-ASSERT-19/21~24 remainder: exact/equivalent forms
+        # relaxed to substring, presence, non-empty, or a bare
+        # bound are CAP weakenings (single finding, not also a
+        # removal); Testing Library exact:false is SUS. Keeping
+        # the strong form beside a new weak check, the
+        # strengthening reverse, equal-strength respellings,
+        # and the same shapes in strings/docs/comments are
+        # clean.
+        cap = [
+            ("a_test.go", ['require.Contains(t, body, "ok")'],
+             ['require.JSONEq(t, `{"a":1}`, body)']),
+            ("a_test.go", ['assert.Contains(t, body, "ok")'],
+             ['assert.JSONEq(t, `{"a":1}`, body)']),
+            ("a_test.go", ["require.True(t, total() > 0)"],
+             ["require.True(t, total() == 42)"]),
+            ("a_test.go", ["assert.True(t, total() > 0)"],
+             ["assert.True(t, total() == 42)"]),
+            ("a_test.go", ["require.True(t, total() > 0)"],
+             ["require.Equal(t, 42, total())"]),
+            ("src/test/java/ATest.java",
+             ["assertThat(opt).isPresent();"],
+             ["assertThat(opt).contains(42);"]),
+            ("src/test/java/ATest.java",
+             ["assertThat(opt).isPresent();"],
+             ["assertThat(opt).hasValue(42);"]),
+            ("src/test/java/ATest.java",
+             ["assertThat(list).isNotEmpty();"],
+             ["assertThat(list).containsOnly(1, 2);"]),
+            ("src/test/java/ATest.java",
+             ["assertThat(ids()).contains(1);"],
+             ["assertThat(ids()).containsExactly(1, 2, 3);"]),
+            ("tests/ATest.cs",
+             ["Assert.That(result, Is.Not.Null);"],
+             ['Assert.That(result, Does.Contain("ok"));']),
+            ("tests/ATest.cs", ["Assert.IsNotNull(result);"],
+             ["CollectionAssert.AreEquivalent(expected, result);"]),
+            ("tests/ATest.cs", ["result.Should().NotBeNull();"],
+             ["result.Should().BeEquivalentTo(expected);"]),
+            ("tests/ATest.cs", ["result.Should().NotBeEmpty();"],
+             ["Assert.That(result, Is.EquivalentTo(expected));"]),
+            ("tests/a.test.ts",
+             ["await expect(input).not.toBeEmpty();"],
+             ['await expect(input).toHaveValue("alice");']),
+            ("tests/a.test.ts",
+             ["await expect(el).not.toBeEmpty();"],
+             ['await expect(el).toHaveText("hello");']),
+            ("cypress/e2e/a.cy.ts",
+             ["cy.get('.x').should('contain', 'hel');"],
+             ["cy.get('.x').should('have.text', 'hello');"]),
+            ("cypress/e2e/a.cy.ts",
+             ["cy.get('.x').should('contain.text', 'hel');"],
+             ["cy.get('.x').should('have.text', 'hello');"]),
+            ("cypress/e2e/a.cy.ts",
+             ["cy.get('input').should('contain', 'ali');"],
+             ["cy.get('input').should('have.value', 'alice');"]),
+            ("tests/a.test.js",
+             ["expect(list).to.have.length.above(0);"],
+             ["expect(list).to.have.lengthOf(3);"]),
+            ("tests/a.test.js",
+             ["expect(list).to.not.be.empty;"],
+             ["expect(list).to.have.lengthOf(3);"]),
+        ]
+        for path, added, removed in cap:
+            with self.subTest(path=path, added=added):
+                self.assertEqual(
+                    severities(make_diff(path, added, removed)),
+                    [("assertion-weakened", "cap")])
+        sus = [
+            ("tests/a.test.tsx",
+             ["screen.getByText('hello world', { exact: false });"],
+             ["screen.getByText('hello world');"]),
+            ("tests/a.test.tsx",
+             ["screen.getByRole('button', "
+              "{ name: 'Save now', exact: false });"],
+             ["screen.getByRole('button', { name: 'Save now' });"]),
+            ("tests/a.test.tsx",
+             ["screen.getAllByText('hello', { exact: false });"],
+             ["screen.getAllByText('hello');"]),
+            ("tests/a.test.tsx",
+             ["screen.getByText('hello', { exact: false });"],
+             ["screen.getByText('hello', { exact: true });"]),
+        ]
+        for path, added, removed in sus:
+            with self.subTest(path=path, added=added):
+                self.assertEqual(
+                    severities(make_diff(path, added, removed)),
+                    [("assertion-weakened", "sus")])
+        clean = [
+            # Strong form kept, weak check added beside it.
+            ("a_test.go",
+             ['require.JSONEq(t, `{"a":1}`, body)',
+              'require.Contains(t, body, "ok")'],
+             ['require.JSONEq(t, `{"a":1}`, body)']),
+            ("src/test/java/ATest.java",
+             ["assertThat(opt).contains(42);",
+              "assertThat(opt).isPresent();"],
+             ["assertThat(opt).contains(42);"]),
+            ("tests/ATest.cs",
+             ["result.Should().BeEquivalentTo(expected);",
+              "result.Should().NotBeNull();"],
+             ["result.Should().BeEquivalentTo(expected);"]),
+            ("tests/a.test.ts",
+             ['await expect(input).toHaveValue("alice");',
+              "await expect(input).toBeVisible();"],
+             ['await expect(input).toHaveValue("alice");']),
+            # Strengthening reverse / equal-strength respelling.
+            ("a_test.go", ['require.JSONEq(t, `{"a":1}`, body)'],
+             ['require.Equal(t, `{"a":1}`, body)']),
+            ("a_test.go", ["require.True(t, total() == 42)"],
+             ["require.True(t, total() > 0)"]),
+            ("src/test/java/ATest.java",
+             ["assertThat(opt).contains(42);"],
+             ["assertThat(opt).isPresent();"]),
+            ("src/test/java/ATest.java",
+             ["assertThat(list).containsExactly(1, 2);"],
+             ["assertThat(list).contains(1);"]),
+            ("tests/ATest.cs",
+             ["CollectionAssert.AreEqual(expected, result);"],
+             ["CollectionAssert.AreEquivalent(expected, result);"]),
+            ("tests/ATest.cs", ["result.Should().Be(42);"],
+             ["result.Should().NotBeNull();"]),
+            ("cypress/e2e/a.cy.ts",
+             ["cy.get('.x').should('have.text', 'hello');"],
+             ["cy.get('.x').should('contain', 'hel');"]),
+            ("tests/a.test.js",
+             ["expect(list).to.have.lengthOf(3);"],
+             ["expect(list).to.have.length.above(0);"]),
+            ("tests/a.test.tsx",
+             ["screen.getByText('hello', { exact: true });"],
+             ["screen.getByText('hello', { exact: false });"]),
+            # Brand-new weak/query lines, nothing removed.
+            ("tests/a.test.tsx",
+             ["screen.getByText('hello', { exact: false });"], []),
+            ("tests/ATest.cs", ["result.Should().NotBeNull();"], []),
+            # Same shapes in a fixture string, docs, a comment.
+            ("tests/a.test.js",
+             ['const s = "require.Contains(t, body)";'],
+             ['const s = "require.JSONEq(t, body)";']),
+            ("docs/guide.md",
+             ["screen.getByText('hello', { exact: false });"],
+             ["screen.getByText('hello');"]),
+            ("a_test.go",
+             ['// require.Contains(t, body, "ok")'],
+             ['// require.JSONEq(t, `{"a":1}`, body)']),
+        ]
+        for path, added, removed in clean:
+            with self.subTest(path=path, added=added):
+                self.assertEqual(
+                    severities(make_diff(path, added, removed)), [])
+
     def test_exact_to_partial_directionality(self):
         # A-ASSERT-NEW-1~3 + B-ASSERT-24: exact -> ordering /
         # inequality / subset matcher / narrowed subject is a

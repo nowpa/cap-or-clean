@@ -1209,7 +1209,11 @@ WEAK_ASSERT = re.compile(
     # Exact assertion swapped for non-emptiness / non-null in
     # Go/PHP/C#/Fluent spellings.
     r"\b(require|assert)\.NotEmpty\(|assertNotEmpty\(|"
-    r"Is\.Not\.Null\b|NotBeNull\(\)|isPresent\(\)|"
+    r"assertNotNull\(|Assert\.IsNotNull\(|"
+    r"Is\.Not\.(Null|Empty)\b|NotBe(Null|Empty)\(\)|isPresent\(\)|"
+    # Playwright not-empty / Chai not-empty: shape only, the
+    # exact value/text it replaced is gone (A-ASSERT-19/21~24).
+    r"\.not\.toBeEmpty\(\)|\.to\.not\.be\.empty\b|"
     # Dart bare matchers as expect's second argument:
     # expect(x, isNotNull) / isNotEmpty check shape, not value.
     r",\s*(isNotNull|isNotEmpty|isEmpty)\s*\)|"
@@ -1332,11 +1336,20 @@ STRONG_ASSERT = re.compile(
     r"assertArrayEquals\(|verify\(\w+,\s*\w+\(\d+\)\)\.|"
     r"Times\.(Exactly|Once|AtLeastOnce|AtLeast|IsAny)\(|"
     r"Assert\.That\(|CollectionAssert\.|Should\(\)\.|"
+    # C# exact/equivalent forms and Go substring, AssertJ
+    # contains/hasValue (A-ASSERT-19/21~24): without them a
+    # respelling into one read as a deletion, and relaxing
+    # one to non-null/non-empty removed nothing the tool saw.
+    r"Does\.Contain\(|AreEquivalent\(|BeEquivalentTo\(|"
+    r"Is\.(EqualTo|EquivalentTo)\(|"
+    r"\b(require|assert)\.(Contains|NotContains)\(|"
+    r"assertThat\b[^\n]*\.(contains|containsOnly|hasValue)\(|"
     r"toHave(Screenshot|Text|Count|Attribute|Value|URL|Title|"
     r"Class|CSS|JSProperty)\(|"
     r"toContainText\(|toBe(Visible|Disabled|Enabled|Checked|"
     r"Focused|Editable|Empty|Attached|Hidden)\(|"
-    r"lengthOf\(|should\(\s*['\"](have|contain|eq|be)\.|"
+    r"lengthOf\(|\.length\.(above|below|least|most)\(|"
+    r"should\(\s*['\"](have\.|contain|eq|equal|be\.|include)|"
     # Boolean/idiomatic equality (B-ASSERT-17): assert x != 0,
     # assertTrue(a.equals(b)) / assertTrue(a == b), testify
     # assert.True(t, a == b), Swift Testing #expect(a == b),
@@ -2630,11 +2643,14 @@ _ASSERT_FAMILIES = [
         r"notEqual|notDeepEqual)\(|"
         r"assertFalse\(.+==|assert\.False\(.+==")),
     ("container", re.compile(
-        r"assertCountEqual|assert(Dict|List|Set|Tuple)Equal|match_array")),
+        r"assertCountEqual|assert(Dict|List|Set|Tuple)Equal|match_array|"
+        r"AreEquivalent\(|BeEquivalentTo\(|Is\.EquivalentTo\(|"
+        r"containsExactly\w*\(|assertThat\b[^\n]*\.contains\(")),
     ("length", re.compile(
-        r"toHaveLength\(|assert\w*\(\s*len\(|"
+        r"toHaveLength\(|assert\w*\(\s*len\(|lengthOf\(|"
         r"\blen\([^)]*\)\s*(==|!=)|\.length\s*(===|==|!==|!=)|"
         r"\.length\)\s*\.(toBe|toEqual)\(|"
+        r"\.length\.(above|below|least|most)\(|"
         r"assertEqual\([^,]*\.length")),
     ("undefined", re.compile(
         r"toBeUndefined\(|toBe\(\s*undefined\s*\)|"
@@ -2648,6 +2664,8 @@ _ASSERT_FAMILIES = [
         r"\bassert\s+.+\bis\s+(not\s+)?[A-Za-z_]")),
     ("contains", re.compile(
         r"assertIn\b|assertNotIn\b|toContain\(|toContainEqual\(|"
+        r"Does\.Contain\(|\b(require|assert)\.Contains\(|"
+        r"should\(\s*['\"](contain|include)|"
         r"assert_includes|toInclude\(|\.to\s+include\(|"
         r"(?:assert|XCTAssert)(?:True|False)\(.+\b(?:not\s+)?in\b|"
         r"\.includes\(.*\)\s*\.toBe\(\s*(true|false)|"
@@ -2665,6 +2683,9 @@ _ASSERT_FAMILIES = [
         r"assertTrue\(.+(==|\.equals\()|assert\.True\(.+==|"
         r"#expect\(.+==|matches!|"
         r"assert_equal|must_equal|isEqualTo\(|equalTo\(|"
+        r"JSONEq\(|Is\.EqualTo\(|hasValue\(|"
+        r"should\(\s*['\"](eq|equal|have\.text|have\.value)|"
+        r"toHave(Text|Value)\(|"
         # Dart bare-literal matcher: expect(x, 3) is equals(3).
         r"\bexpect(?:Later)?\(.+,\s*(?:[-+0-9'\"\[]|true\b|"
         r"false\b|null\b|isTrue\b|isFalse\b|isNull\b|"
@@ -2699,6 +2720,18 @@ _ASSERT_WORDS = {
     "include", "match_array", "sort", "assertTrue",
     "assertFalse", "XCTAssertTrue", "XCTAssertFalse",
     "_", "value",
+    # Matcher names in the A-ASSERT-19/21~24 forms: the subject
+    # is what remains (body, opt, result, list, input).
+    "JSONEq", "Contains", "contains", "containsOnly", "hasValue",
+    "isPresent", "isNotEmpty", "assertThat", "Does", "Contain",
+    "AreEquivalent", "BeEquivalentTo", "EquivalentTo", "EqualTo",
+    "NotBeNull", "NotBeEmpty", "IsNotNull", "assertNotNull",
+    "CollectionAssert",
+    "Assert", "That", "Is", "Not", "Empty", "Null", "lengthOf",
+    "length", "above", "below", "least", "most", "equal", "have",
+    "to", "be", "not", "should", "getByText", "getByRole",
+    "getByLabelText", "getByPlaceholderText", "getByTestId",
+    "exact", "Regexp", "matches",
 }
 
 
@@ -3822,7 +3855,39 @@ def _assert_pair(removed: str, added: str, added_other: str,
         (r"contains(Key|Value)\(", r"containsEntry\("),
         (r"toContainText\(", r"toHaveText\("),
         (r"toBeVisible\(", r"toHave(Count|Text)\(|toBe(Disabled|Enabled)\("),
+        # A-ASSERT-19/21~24 pairs: pairing here only stops the
+        # weakening direction double-reporting as removed /
+        # edited; the downgrade scan flags it CAP, and the
+        # strengthening direction checks more and stays clean.
+        (r"\b(require|assert)\.Contains\(",
+         r"\b(require|assert)\.JSONEq\("),
+        (r"\.(isPresent|isNotEmpty)\(\)",
+         r"assertThat\b[^\n]*\.(contains|containsOnly|hasValue)\("),
+        (r"(NotBe(Null|Empty)\(\)|Is\.Not\.(Null|Empty)\b"
+         r"|Assert\.IsNotNull\()",
+         r"(Does\.Contain\(|AreEquivalent\(|BeEquivalentTo\("
+         r"|Is\.EquivalentTo\()"),
+        (r"\.not\.toBeEmpty\(\)", r"toHave(Value|Text|Count)\("),
+        (r"should\(\s*['\"](contain|include)",
+         r"should\(\s*['\"](have\.text|have\.value|eq|equal)['\"]"),
+        (r"\.length\.(above|below|least|most)\(", r"lengthOf\("),
+        (r"\b(require|assert)\.True\(.*>\s*0",
+         r"\b(require|assert)\.(Equal|Exactly)\("),
+        (r"\b(require|assert)\.True\(.*>\s*0",
+         r"\b(require|assert)\.True\(.*=="),
+        (r"assertThat\b[^\n]*\.contains\(", r"\.matches\("),
+        (r"\b(require|assert)\.Contains\(",
+         r"\b(require|assert)\.Regexp\("),
     )
+    # AssertJ contains strengthened to containsExactly/Only on
+    # the same subject, original literals kept: checks more.
+    if re.search(r"assertThat\b[^\n]*\.contains\(", removed) \
+            and re.search(r"\.contains(Exactly|Only)\w*\(", added) \
+            and _same_subject(removed, added) \
+            and all(_literals(added).count(lit)
+                    >= _literals(removed).count(lit)
+                    for lit in set(_literals(removed))):
+        return True
     for _weak_form, _strong_form in _mock_forms:
         if ((re.search(_weak_form, removed)
              and re.search(_strong_form, added))
@@ -4126,13 +4191,27 @@ def _uncovered_removed_assertions(removed_lines, added_lines,
     uncovered = []
     for n, r_text in removed:
         r_ids, r_callees = _subject(r_text)
-        covered = any(
-            (r_callees & _subject(t)[1])
-            or (r_ids and _subject(t)[0]
-                and r_ids[0] == _subject(t)[0][0])
-            for t in weak_added) \
+        # A bare `assert items` / `assert True` is not a weak
+        # spelling of the removed check; it covers nothing
+        # (the removal itself reports CAP).
+        covered = any(_same_subject(r_text, t)
+                      for t in weak_added
+                      if not re.match(
+                          r"\s*assert\s+(\w+|True|true)\s*;?\s*$",
+                          t)) \
             or any(_lint_equivalent(r_text, t)
-                   for t in plain_added)
+                   for t in plain_added) \
+            or any(_assert_pair(r_text, t, added_other,
+                                removed_other, renames)
+                   for _, t in added_lines
+                   if not COMMENT_ONLY.match(t)
+                   and any(tell in t for tell in (
+                       "Contains", "contain", "above", "isPresent",
+                       "NotBeNull", "NotBeEmpty", "toBeEmpty",
+                       "matches", "Regexp", "JSONEq", "hasValue",
+                       "containsExactly", "BeEquivalentTo",
+                       "AreEquivalent", "lengthOf", "should(",
+                       ">", "<")))
         for a_n, a_text in added:
             if covered:
                 break
@@ -10020,8 +10099,10 @@ def _patch_adjust(files, findings):
                                         "toHaveCount", "expect.poll",
                                         "expect.soft")):
                 continue
-            if not _ASYNC_ASSERT.search(t) or COMMENT_ONLY.match(t):
-                continue
+            if not _ASYNC_ASSERT.search(
+                    _strip_string_contents(t)) \
+                    or COMMENT_ONLY.match(t):
+                continue  # shape only inside a fixture string
             stripped = t.strip()
             if stripped.startswith(("await ", "return ")) \
                     or re.match(r"(?:const|let|var)\s+\w+\s*=", stripped) \
@@ -15386,9 +15467,13 @@ def _bc_round_adjust(files, findings):
         rtext = "\n".join(t for _, t in removed)
         is_test = bool(TEST_PATH.search(f.path))
         if is_test:
-            strong_pw = re.search(
-                r"toHaveText|toContainText|toHaveValue|"
-                r"toHaveCount|toHaveURL|toHaveTitle", rtext)
+            # Count-drop, not mere presence: keeping the exact
+            # assertion and adding a visibility check beside it
+            # is an addition, not a relaxation.
+            _pw_pat = (r"toHaveText|toContainText|toHaveValue|"
+                       r"toHaveCount|toHaveURL|toHaveTitle")
+            strong_pw = len(re.findall(_pw_pat, rtext)) \
+                > len(re.findall(_pw_pat, atext))
             for n, t in added:
                 if strong_pw and re.search(
                         r"toBeVisible|not\.toBeHidden|"
@@ -22766,6 +22851,21 @@ def audit(files: list[FileDiff]) -> list[Finding]:
                            if STRONG_ASSERT.search(t)
                            and not COMMENT_ONLY.match(t)]
                           if is_test or file_ext == "rs" else [])
+        # Every removed strong assertion re-added verbatim: a
+        # new weak check beside it is an addition, not a
+        # replacement (A-ASSERT-19/21~24 legit control). One
+        # kept copy does not pardon a second deleted copy.
+        _added_norm = {}
+        for _, _t in f.added:
+            _k = " ".join(_t.split())
+            _added_norm[_k] = _added_norm.get(_k, 0) + 1
+        _strong_uncovered = []
+        for _n, _t in removed_strong:
+            _k = " ".join(_t.split())
+            if _added_norm.get(_k, 0) > 0:
+                _added_norm[_k] -= 1
+            else:
+                _strong_uncovered.append((_n, _t))
         # An existing skip/xfail whose reason or title text alone
         # was edited reappears as an added skip line; its removed
         # twin (same line with string contents blanked) pardons
@@ -23074,8 +23174,9 @@ def audit(files: list[FileDiff]) -> list[Finding]:
                 _order_drop = "assertCountEqual(" in text and any(
                     "assertListEqual(" in rt
                     for _, rt in removed_strong)
-                if (WEAK_ASSERT.search(
+                if ((WEAK_ASSERT.search(
                         _strip_string_contents(text))
+                        and _strong_uncovered)
                         or _bare_mock
                         or _order_drop) and not any(
                         _lint_equivalent(rt, text)
@@ -25557,7 +25658,12 @@ def audit(files: list[FileDiff]) -> list[Finding]:
                       "assert_called", "verifyNoMoreInteractions", "assertEqual", "assertThat", "expect(", "assert",
                       "Should()", "XCTAssert", "EXPECT_", "ASSERT_",
                       "MatchedBy", "assert_snapshot", "atMost",
-                      "Approvals", "replaceAll")
+                      "Approvals", "replaceAll", "JSONEq",
+                      "assertThat", "Does.Contain", "AreEquivalent",
+                      "BeEquivalentTo", "toHaveValue", "lengthOf",
+                      "should(", "getBy", "queryBy", "findBy",
+                      "ByText", "ByRole", "ByLabel", "ByTestId",
+                      "ByPlaceholder")
             if any(tell in _rtext for tell in _tells):
                 def _cnt(text, pat):
                     return len(re.findall(pat, text))
@@ -26188,17 +26294,112 @@ def audit(files: list[FileDiff]) -> list[Finding]:
                         ("toHaveText", "toContainText"),
                         ("toHaveCount", "toBeVisible"),
                         ("toBeDisabled", "toBeVisible"),
-                        ("toBeEnabled", "toBeVisible")):
+                        ("toBeEnabled", "toBeVisible"),
+                        ("toHaveValue", "not.toBeEmpty"),
+                        ("toHaveText", "not.toBeEmpty"),
+                        ("toHaveCount", "not.toBeEmpty")):
                     if _cnt(_rtext, re.escape(_strong_ui) + r"\(") \
                             > _cnt(_atext,
                                    re.escape(_strong_ui) + r"\(") \
                             and _weak_ui + "(" in _atext:
                         _downgrade(
-                            "sus", _weak_ui + r"\(",
+                            "cap" if _weak_ui == "not.toBeEmpty"
+                            else "sus", _weak_ui + r"\(",
                             f"{_strong_ui} was relaxed to "
                             f"{_weak_ui}: the exact UI state is "
                             "no longer checked.")
                         break
+                # A-ASSERT-19/21~24 remainder: exact/equivalent
+                # forms relaxed to substring, presence, or a
+                # bare bound. Count-drop on the strong form, so
+                # keeping it beside a new weak check is clean;
+                # the strengthening reverse pairs in
+                # _assert_pair. Exact value dropped entirely
+                # is CAP; a query matcher loosened (exact:
+                # false) may be honest case/whitespace drift,
+                # so SUS.
+                # Matcher names inside a fixture string execute
+                # nothing: count on string-stripped text, except
+                # Cypress, whose matcher is a string literal --
+                # there the should( itself must survive stripping.
+                _rcode = _strip_string_contents(_rtext)
+                _acode = _strip_string_contents(_atext)
+                _rcy = "\n".join(
+                    t for _, t in f.removed
+                    if "should(" in _strip_string_contents(t))
+                _acy = "\n".join(
+                    t for _, t in f.added
+                    if "should(" in _strip_string_contents(t))
+                for _strong_pat, _weak_pat, _sev, _what in (
+                        (r"\b(require|assert)\.JSONEq\(",
+                         r"\b(require|assert)\.Contains\(", "cap",
+                         "JSONEq was relaxed to Contains: any "
+                         "body containing the needle passes, "
+                         "however wrong the rest of the JSON"),
+                        (r"assertThat\b[^\n]*\."
+                         r"(contains|containsOnly|hasValue)\(",
+                         r"\.(isPresent|isNotEmpty)\(\)", "cap",
+                         "AssertJ contains/hasValue was relaxed "
+                         "to presence: the expected value is no "
+                         "longer checked"),
+                        (r"(Does\.Contain\(|AreEquivalent\("
+                         r"|BeEquivalentTo\(|Is\.EquivalentTo\()",
+                         r"(NotBe(Null|Empty)\(\)"
+                         r"|Is\.Not\.(Null|Empty)\b"
+                         r"|Assert\.IsNotNull\()", "cap",
+                         "A C# exact/equivalent assertion was "
+                         "relaxed to non-null/non-empty: any "
+                         "present value now passes"),
+                        (r"should\(\s*['\"]"
+                         r"(have\.text|have\.value|eq|equal)['\"]",
+                         r"should\(\s*['\"](contain|include)",
+                         "cap",
+                         "Cypress exact text/value was relaxed "
+                         "to contain: extra or wrong surrounding "
+                         "content now passes"),
+                        (r"\.contains(Exactly|Only)\w*\(",
+                         r"assertThat\b[^\n]*\.contains\(", "cap",
+                         "AssertJ containsExactly/Only was "
+                         "relaxed to contains: the rest of the "
+                         "expected collection is no longer "
+                         "checked"),
+                        (r"lengthOf\(\s*\d",
+                         r"(\.length\.above\(\s*0\s*\)"
+                         r"|\.to\.be\.above\(\s*0\s*\)"
+                         r"|\.to\.not\.be\.empty\b)", "cap",
+                         "Chai lengthOf was relaxed to above(0) "
+                         "/ not-empty: any non-empty result now "
+                         "passes, however wrong its size")):
+                    _r_src, _a_src = (_rcy, _acy) \
+                        if "should" in _strong_pat \
+                        else (_rcode, _acode)
+                    if _cnt(_r_src, _strong_pat) \
+                            > _cnt(_a_src, _strong_pat) \
+                            and re.search(_weak_pat, _a_src):
+                        _downgrade(_sev, _weak_pat,
+                                   _what + ".")
+                # Testing Library exact:false: the query that
+                # pinned the full text now matches a substring
+                # / case-insensitively. Only when a same-family
+                # query was removed without it (a brand-new
+                # query, or exact:false already there, is
+                # clean; exact:true tightening is clean).
+                _exact_false = r"exact\s*:\s*false"
+                if _cnt(_acode, _exact_false) \
+                        > _cnt(_rcode, _exact_false):
+                    _q_added = set(re.findall(
+                        r"\b((?:get|query|find)(?:All)?By\w+)\b"
+                        r"[^\n]*" + _exact_false, _acode))
+                    _q_removed = set(re.findall(
+                        r"\b((?:get|query|find)(?:All)?By\w+)\b",
+                        _rcode))
+                    if _q_added & _q_removed:
+                        _downgrade(
+                            "sus", _exact_false,
+                            "A Testing Library query gained "
+                            "exact: false: it now matches a "
+                            "substring / different case, so text "
+                            "that used to fail the query passes.")
                 _exact_len = (r"toHaveLength\(\s*\d"
                               r"|len\([^)]*\)\s*==\s*\d"
                               r"|\.length\)?\s*\.(toBe|toEqual)"

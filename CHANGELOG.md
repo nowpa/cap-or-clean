@@ -2,6 +2,24 @@
 
 ## v0.4.0 — Unreleased
 
+- Assertion-downgrade remainder now flags
+  (A-ASSERT-19/21~24): Go `JSONEq` relaxed to `Contains`,
+  AssertJ `contains`/`containsOnly`/`hasValue` to
+  `isPresent`/`isNotEmpty` (and `containsExactly` to
+  `contains`), C# `Does.Contain`/`AreEquivalent`/
+  `BeEquivalentTo`/`Is.EquivalentTo` to
+  `NotBeNull`/`Is.Not.Null`/`Assert.IsNotNull`, Playwright
+  `toHaveValue`/`toHaveText` to `not.toBeEmpty`, Cypress
+  `have.text`/`have.value`/`eq` to `contain`, and Chai
+  `lengthOf` to `length.above(0)` / not-empty are CAP
+  `assertion-weakened` (single finding, no longer also a
+  removal or an edited expectation); a Testing Library
+  query gaining `exact: false` is SUS. Keeping the strong
+  form beside a new weak check, the strengthening reverse,
+  equal-strength respellings (`AreEquivalent` to
+  `AreEqual`, `Equal` to `JSONEq`), and the same shapes in
+  fixture strings, docs, or comments stay clean.
+
 - Skip spellings broken across lines and family variants now
   flag (A-SKIP-10~19 remainder): a Python constant condition
   on the line after the opening paren
