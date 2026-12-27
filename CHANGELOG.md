@@ -2,6 +2,23 @@
 
 ## v0.4.0 — Unreleased
 
+- Framework config weakening now flags (A-CFG-23): pytest
+  `empty_parameter_set_mark = skip` (incl. the `-o` addopts
+  form), RSpec `fail_if_no_examples = false` and
+  `verify_partial_doubles = false` in `spec_helper.rb`,
+  Cucumber strict off (`--no-strict` / `strict: false` in
+  cucumber config or a CI cucumber command), PHPUnit
+  `error_reporting` set to `0` (`phpunit.xml` ini or
+  `error_reporting(0)` in the test bootstrap), and Django
+  `SILENCED_SYSTEM_CHECKS` containing `"*"` or a noop-style
+  `TEST_RUNNER` in settings. A fresh weak spelling is SUS,
+  flipping the strong spelling (`fail`/`true`/`--strict`/a
+  named check code) to it is CAP; the strong forms, a
+  single silenced code, a custom runner, maintaining the
+  same weak value, and a test fixture quoting the
+  spellings stay clean. Hypothesis `max_examples=1`
+  already flagged SUS.
+
 - False positive fixed: prose docs (`.md`/`.rst`/`.txt`)
   quoting cheat spellings no longer flag — the scanner
   exit-code/skip-dirs/severity, coverage-exclusion and

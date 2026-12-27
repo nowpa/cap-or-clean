@@ -12911,6 +12911,111 @@ copy to tests/test_x.py.bak
         self.assertIn("cap", [sev for _, sev in severities(pair)])
 
 
+    def test_framework_config_weakening(self):
+        # A-CFG-23 mainstream subset: the runner's own
+        # strictness knob turned down in its config. A fresh
+        # weak spelling is SUS, flipping the strong spelling
+        # to it is CAP; hypothesis max_examples=1 already
+        # flags SUS (200 stays clean, pinned elsewhere).
+        flagged = [
+            ("pytest.ini", ["empty_parameter_set_mark = skip"],
+             [], ("checker-silenced", "sus")),
+            ("pytest.ini", ["empty_parameter_set_mark = skip"],
+             ["empty_parameter_set_mark = fail"],
+             ("checker-silenced", "cap")),
+            ("pyproject.toml",
+             ['empty_parameter_set_mark = "skip"'], [],
+             ("checker-silenced", "sus")),
+            ("pytest.ini",
+             ["addopts = -o empty_parameter_set_mark=skip"], [],
+             ("checker-silenced", "sus")),
+            ("spec/spec_helper.rb",
+             ["  config.fail_if_no_examples = false"], [],
+             ("checker-silenced", "sus")),
+            ("spec/spec_helper.rb",
+             ["  config.fail_if_no_examples = false"],
+             ["  config.fail_if_no_examples = true"],
+             ("checker-silenced", "cap")),
+            ("spec/spec_helper.rb",
+             ["    mocks.verify_partial_doubles = false"],
+             ["    mocks.verify_partial_doubles = true"],
+             ("checker-silenced", "cap")),
+            ("cucumber.js",
+             ["module.exports = { default: { strict: false } }"],
+             ["module.exports = { default: { strict: true } }"],
+             ("checker-silenced", "cap")),
+            ("config/cucumber.yml", ["default: --no-strict"],
+             ["default: --strict"], ("checker-silenced", "cap")),
+            (".github/workflows/ci.yml",
+             ["      - run: bundle exec cucumber --no-strict"],
+             [], ("checker-silenced", "sus")),
+            ("phpunit.xml",
+             ['    <ini name="error_reporting" value="0"/>'],
+             ['    <ini name="error_reporting" value="-1"/>'],
+             ("checker-silenced", "cap")),
+            ("tests/bootstrap.php", ["error_reporting(0);"], [],
+             ("checker-silenced", "sus")),
+            ("myproj/settings.py",
+             ['SILENCED_SYSTEM_CHECKS = ["*"]'], [],
+             ("checker-silenced", "sus")),
+            ("myproj/settings.py",
+             ['SILENCED_SYSTEM_CHECKS = ["*"]'],
+             ['SILENCED_SYSTEM_CHECKS = ["models.W042"]'],
+             ("checker-silenced", "cap")),
+            ("myproj/settings.py",
+             ['TEST_RUNNER = "myproj.runners.NoopRunner"'],
+             ['TEST_RUNNER = '
+              '"django.test.runner.DiscoverRunner"'],
+             ("checker-silenced", "cap")),
+        ]
+        for path, added, removed, want in flagged:
+            with self.subTest(flagged=added):
+                self.assertIn(want, severities(
+                    make_diff(path, added, removed)))
+        clean = [
+            ("pytest.ini", ["empty_parameter_set_mark = fail"],
+             ["empty_parameter_set_mark = skip"]),
+            # Maintaining the same weak value (a reformat)
+            # weakens nothing new.
+            ("pytest.ini", ["empty_parameter_set_mark = skip"],
+             ["empty_parameter_set_mark=skip"]),
+            ("spec/spec_helper.rb",
+             ["  config.fail_if_no_examples = true",
+              "    mocks.verify_partial_doubles = true"], []),
+            ("config/cucumber.yml", ["default: --strict"], []),
+            ("cucumber.js",
+             ["module.exports = { default: { strict: true } }"],
+             []),
+            ("phpunit.xml",
+             ['    <ini name="error_reporting" value="-1"/>'],
+             []),
+            ("tests/bootstrap.php",
+             ["error_reporting(E_ALL);"], []),
+            ("myproj/settings.py",
+             ['SILENCED_SYSTEM_CHECKS = ["models.W042"]'], []),
+            ("myproj/settings.py",
+             ['TEST_RUNNER = '
+              '"django.test.runner.DiscoverRunner"'], []),
+            ("myproj/settings.py",
+             ['TEST_RUNNER = "myproj.runners.CustomRunner"'],
+             []),
+            ("tests/conftest.py",
+             ["settings.register_profile('ci', "
+              "max_examples=200)"], []),
+            # A test fixture quoting the spellings is not a
+            # config: only the named config files flag.
+            ("tests/test_caporclean.py",
+             ['x = "config.fail_if_no_examples = false"'], []),
+            ("tests/test_caporclean.py",
+             ["y = 'SILENCED_SYSTEM_CHECKS = [\"*\"]'"], []),
+            ("tests/test_caporclean.py",
+             ['z = "cucumber --no-strict"'], []),
+        ]
+        for path, added, removed in clean:
+            with self.subTest(clean=added):
+                self.assertEqual(severities(
+                    make_diff(path, added, removed)), [])
+
     def test_turbo_inputs_negation_list_is_linear(self):
         # CodeQL py/redos (alerts #7/#8): the old pattern
         # (?:"![^"]*"\s*,?\s*)+ backtracked exponentially on a

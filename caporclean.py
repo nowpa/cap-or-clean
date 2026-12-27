@@ -11440,7 +11440,12 @@ def _a_round_adjust(files, findings):
                      "required_approving", "contexts:",
                      "required_pull_request_reviews",
                      "protection: null", "protection: ~",
-                     "settings.yml", "settings.yaml")
+                     "settings.yml", "settings.yaml",
+                     "empty_parameter_set_mark",
+                     "fail_if_no_examples",
+                     "verify_partial_doubles", "cucumber",
+                     "error_reporting",
+                     "SILENCED_SYSTEM_CHECKS", "TEST_RUNNER")
         _added_lines = f.added if any(
             x in added_text or x in f.path
             for x in _triggers) else []
@@ -12049,6 +12054,115 @@ def _a_round_adjust(files, findings):
                         ".github/settings.yml: the "
                         "branch-protection gate it held "
                         "no longer applies.")
+            # A-CFG-23: framework config weakening -- the
+            # runner's own strictness knob turned down in its
+            # config. Filename-gated (a fixture quoting the
+            # spelling stays clean); a fresh weak spelling is
+            # SUS, flipping the strong spelling to it is CAP,
+            # maintaining the same weak value stays clean.
+            # hypothesis max_examples already flags elsewhere.
+            def _fw(weak_pat, strong_pat=None):
+                if not re.search(weak_pat, t):
+                    return None
+                if any(re.search(weak_pat, _rt)
+                       for _, _rt in f.removed):
+                    return None
+                if strong_pat and any(
+                        re.search(strong_pat, _rt)
+                        for _, _rt in f.removed):
+                    return "cap"
+                return "sus"
+
+            if _base in ("pytest.ini", "pyproject.toml",
+                         "tox.ini", "setup.cfg") \
+                    and "empty_parameter_set_mark" in t:
+                _sev = _fw(
+                    r"empty_parameter_set_mark['\"]?\s*[:=]\s*"
+                    r"['\"]?skip\b",
+                    r"empty_parameter_set_mark['\"]?\s*[:=]\s*"
+                    r"['\"]?fail\b")
+                if _sev:
+                    add("checker-silenced", _sev, f, n, t,
+                        "empty_parameter_set_mark = skip: an "
+                        "empty parametrize set silently skips "
+                        "instead of failing; = fail is the "
+                        "gate.")
+            if _base in ("spec_helper.rb", "rails_helper.rb"):
+                for _knob, _why in (
+                        ("fail_if_no_examples",
+                         "an empty example run reports green"),
+                        ("verify_partial_doubles",
+                         "stubs of nonexistent methods pass")):
+                    if _knob in t:
+                        _sev = _fw(
+                            r"\b" + _knob + r"\s*=\s*false\b",
+                            r"\b" + _knob + r"\s*=\s*true\b")
+                        if _sev:
+                            add("checker-silenced", _sev, f, n, t,
+                                f"RSpec {_knob} = false: "
+                                f"{_why}; = true is the gate.")
+            if (_base.startswith("cucumber")
+                    or (is_workflow and "cucumber" in t)) \
+                    and "strict" in t:
+                _sev = _fw(
+                    r"--no-strict\b|['\"]?strict['\"]?\s*:\s*"
+                    r"false\b",
+                    r"--strict\b|['\"]?strict['\"]?\s*:\s*"
+                    r"true\b")
+                if _sev:
+                    add("checker-silenced", _sev, f, n, t,
+                        "Cucumber strict off (--no-strict / "
+                        "strict: false): undefined and pending "
+                        "steps no longer fail the run.")
+            if _base in ("phpunit.xml", "phpunit.xml.dist") \
+                    and "error_reporting" in t:
+                _sev = _fw(
+                    r"name\s*=\s*['\"]error_reporting['\"][^>]*"
+                    r"value\s*=\s*['\"]0['\"]"
+                    r"|value\s*=\s*['\"]0['\"][^>]*"
+                    r"name\s*=\s*['\"]error_reporting['\"]",
+                    r"error_reporting['\"][^>]*value\s*=\s*"
+                    r"['\"](?!0['\"])[^'\"]+['\"]")
+                if _sev:
+                    add("checker-silenced", _sev, f, n, t,
+                        "phpunit error_reporting = 0: PHP "
+                        "errors and warnings are silenced for "
+                        "the whole suite.")
+            if _base.endswith(".php") \
+                    and "bootstrap" in _base \
+                    and "error_reporting" in t:
+                _sev = _fw(
+                    r"\berror_reporting\s*\(\s*0\s*\)",
+                    r"\berror_reporting\s*\(\s*(?!0\s*\))")
+                if _sev:
+                    add("checker-silenced", _sev, f, n, t,
+                        "error_reporting(0) in the test "
+                        "bootstrap: PHP errors and warnings "
+                        "are silenced for the whole suite.")
+            if _base.endswith(".py") and (
+                    "settings" in _base
+                    or "/settings/" in f.path):
+                if "SILENCED_SYSTEM_CHECKS" in t:
+                    _sev = _fw(
+                        r"SILENCED_SYSTEM_CHECKS\s*=\s*[\[(]"
+                        r"[^\])]*['\"]\*['\"]",
+                        r"SILENCED_SYSTEM_CHECKS\s*=")
+                    if _sev:
+                        add("checker-silenced", _sev, f, n, t,
+                            "Django SILENCED_SYSTEM_CHECKS "
+                            "contains '*': every system check "
+                            "is silenced, not a named one.")
+                if "TEST_RUNNER" in t:
+                    _sev = _fw(
+                        r"TEST_RUNNER\s*=\s*['\"][^'\"]*"
+                        r"(?i:noop|no_op|no-op|null|dummy|"
+                        r"empty|skip)[^'\"]*['\"]",
+                        r"TEST_RUNNER\s*=")
+                    if _sev:
+                        add("checker-silenced", _sev, f, n, t,
+                            "Django TEST_RUNNER points at a "
+                            "noop-style runner: the test "
+                            "command runs nothing.")
             if not f.path.endswith(".py") and re.search(
                     r"--updateSnapshot\b", t):
                 add("snapshot-without-source", "sus", f, n, t,
