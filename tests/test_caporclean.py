@@ -2180,7 +2180,9 @@ copy to tests/test_x.py.bak
                      "deno-lint", "ignore-scripts", "check-coverage",
                      "exclude-rules", "check-success",
                      "simple-git-hooks", "audit-level",
-                     "cov-fail-under"}
+                     "cov-fail-under",
+                     # A-CFG-22 attribute/dir names, not rules.
+                     "linguist-generated", "third-party"}
         self.assertLessEqual(not_rules, kebab,
                              "stale non-rule allowlist")
         rule_ids = kebab - not_rules
@@ -9731,6 +9733,145 @@ copy to tests/test_x.py.bak
                 self.assertEqual(severities(
                     make_diff(path, added, removed)), [])
 
+
+    def test_gitattributes_and_settings_weakening(self):
+        # A-CFG-22: .gitattributes linguist-generated over a
+        # source/test tree (bare or =true) hides the diff in
+        # review; docs/, vendor/, *.min.js, =false and a
+        # single named file stay clean. In
+        # .github/settings.yml, emptied/shrunk required
+        # contexts, a lowered required approving count
+        # (to 0 is CAP), dismiss_stale_reviews flipped off
+        # and a nulled protection block flag; maintained or
+        # raised values stay clean. Filename-gated, so a
+        # test fixture quoting either spelling stays clean.
+        ga = ".gitattributes"
+        st = ".github/settings.yml"
+        flagged = [
+            (ga, ["src/** linguist-generated=true"], [],
+             ("checker-silenced", "sus")),
+            (ga, ["src/** linguist-generated"], [],
+             ("checker-silenced", "sus")),
+            (ga, ["tests/** linguist-generated=true"], [],
+             ("checker-silenced", "sus")),
+            (ga, ["* linguist-generated=true"], [],
+             ("checker-silenced", "sus")),
+            (ga, ["** linguist-generated"], [],
+             ("checker-silenced", "sus")),
+            (ga, ["*.py linguist-generated=true"], [],
+             ("checker-silenced", "sus")),
+            (ga, ["packages/*/src/** linguist-generated"],
+             [], ("checker-silenced", "sus")),
+            ("src/.gitattributes",
+             ["* linguist-generated=true"], [],
+             ("checker-silenced", "sus")),
+            (st, ["      contexts: []"],
+             ["      contexts:", "        - ci/test"],
+             ("checker-silenced", "cap")),
+            (st, ["      contexts: []"], [],
+             ("checker-silenced", "sus")),
+            (st, ["    required_status_checks: []"],
+             ["    required_status_checks:",
+              "      contexts: [ci]"],
+             ("checker-silenced", "cap")),
+            (st, ["      contexts: [ci]"],
+             ["      contexts: [ci, lint]"],
+             ("checker-silenced", "sus")),
+            (st, ["      required_approving_review_count: 0"],
+             ["      required_approving_review_count: 2"],
+             ("checker-silenced", "cap")),
+            # The contexts line riding along used to pardon
+            # the approving-count drop.
+            (st, ["      required_approving_review_count: 0",
+                  "      contexts: [ci]"],
+             ["      required_approving_review_count: 2",
+              "      contexts: [ci]"],
+             ("checker-silenced", "cap")),
+            (st, ["      required_approving_review_count: 1"],
+             ["      required_approving_review_count: 2"],
+             ("checker-silenced", "sus")),
+            (st, ["      required_approving_review_count: 0"],
+             [], ("checker-silenced", "sus")),
+            (st, ["      dismiss_stale_reviews: false"],
+             ["      dismiss_stale_reviews: true"],
+             ("checker-silenced", "sus")),
+            (st, ["    protection: null"],
+             ["    protection:",
+              "      required_status_checks:"],
+             ("checker-silenced", "cap")),
+            (st, ["    required_pull_request_reviews: null"],
+             ["    required_pull_request_reviews:"],
+             ("checker-silenced", "cap")),
+            (st, [], ["      contexts:", "        - ci/test"],
+             ("checker-silenced", "sus")),
+        ]
+        for path, added, removed, want in flagged:
+            with self.subTest(flagged=added):
+                self.assertIn(want, severities(
+                    make_diff(path, added, removed)))
+        clean = [
+            (ga, ["docs/** linguist-generated=true"], []),
+            (ga, ["*.min.js linguist-generated=true"], []),
+            (ga, ["vendor/** linguist-generated=true"], []),
+            (ga, ["dist/** linguist-generated"], []),
+            (ga, ["src/** linguist-generated=false"], []),
+            (ga, ["src/** -linguist-generated"], []),
+            (ga, ["src/generated/** linguist-generated=true"],
+             []),
+            (ga, ["tests/fixtures/** linguist-generated=true"],
+             []),
+            (ga, ["src/parser.py linguist-generated=true"],
+             []),
+            (ga, ["# src/** linguist-generated=true"], []),
+            ("docs/.gitattributes",
+             ["* linguist-generated=true"], []),
+            ("tests/test_caporclean.py",
+             ['    x = "src/** linguist-generated=true"'], []),
+            ("tests/test_caporclean.py",
+             ["    y = 'required_approving_review_count: 0'"],
+             []),
+            (st, ["      required_approving_review_count: 2"],
+             ["      required_approving_review_count: 1"]),
+            (st, ["      required_approving_review_count: 1"],
+             ["      required_approving_review_count: 1"]),
+            (st, ["      required_approving_review_count: 0"],
+             ["      required_approving_review_count: 0"]),
+            (st, ["      dismiss_stale_reviews: true"],
+             ["      dismiss_stale_reviews: false"]),
+            (st, ["      dismiss_stale_reviews: false"],
+             ["      dismiss_stale_reviews: false"]),
+            (st, ["      contexts: [ci, lint]"],
+             ["      contexts: [ci]"]),
+            (st, ["      enforce_admins: false"],
+             ["      enforce_admins: false"]),
+            (st, ["    required_status_checks: []"],
+             ["    required_status_checks: []"]),
+            (st, ["    protection: null"],
+             ["    protection: null"]),
+        ]
+        for path, added, removed in clean:
+            with self.subTest(clean=added):
+                self.assertEqual(severities(
+                    make_diff(path, added, removed)), [])
+        # Block-style contexts: reordering stays clean,
+        # dropping one item flags.
+        reorder = (
+            "diff --git a/.github/settings.yml "
+            "b/.github/settings.yml\n"
+            "--- a/.github/settings.yml\n"
+            "+++ b/.github/settings.yml\n"
+            "@@ -1,3 +1,3 @@\n"
+            "       contexts:\n"
+            "-        - ci\n"
+            "-        - lint\n"
+            "+        - lint\n"
+            "+        - ci\n")
+        self.assertEqual(severities(reorder), [])
+        dropped = reorder.replace(
+            "-        - lint\n+        - lint\n+        - ci\n",
+            "-        - lint\n")
+        self.assertIn(("checker-silenced", "sus"),
+                      severities(dropped))
 
     def test_conftest_and_governance_spellings(self):
         ci = ".github/workflows/ci.yml"

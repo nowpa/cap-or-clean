@@ -1729,7 +1729,7 @@ CI_NONBLOCKING = [
      "suite-narrowed", False, "sus"),
     (r"shellcheck\b[^&|;]*--disable=all\b"
      r"|dependency-name:\s*['\"]\*['\"]"
-     r"|\s-(?:diff)\b|linguist-generated\s*=\s*true",
+     r"|\s-(?:diff)\b",
      "checker-silenced", False, "sus"),
     (r"^\s*SKIP\s*:\s*['\"]?[\w][\w,-]*",
      "ci-step-disabled", False, "cap"),
@@ -8748,11 +8748,20 @@ def _patch_adjust(files, findings):
         if re.search(r"\.github/settings\.ya?ml$", f.path) \
                 and f.removed:
             removed_text = "\n".join(t for _, t in f.removed)
-            if re.search(r"required_status_checks|contexts|"
-                         r"enforce_admins|required_approving",
-                         removed_text) and not re.search(
-                    r"required_status_checks|contexts",
-                    added_text):
+            # A gate key present in the removed lines but in
+            # neither the added lines nor the surviving
+            # context was dropped outright. A key that is
+            # still there (maintained, raised, or lowered --
+            # the numeric compare judges lowering) is not a
+            # drop, so raising required approvals while no
+            # contexts line rides along stays clean.
+            _kept_gate = added_text + "\n".join(
+                t for _, t in f.context)
+            _dropped = [k for k in (
+                    "required_status_checks", "contexts",
+                    "enforce_admins", "required_approving")
+                if k in removed_text and k not in _kept_gate]
+            if _dropped:
                 n, t = (f.added[0] if f.added
                         else (f.removed[0][0], f.removed[0][1]))
                 add("checker-silenced", "sus", f, n, t,
@@ -9471,20 +9480,33 @@ def _patch_adjust(files, findings):
         # settings-as-code boolean weakening
         if re.search(r"settings\.ya?ml$", _path):
             for n, t in f.added:
-                if re.search(
-                        r"(require_code_owner_reviews|strict|"
-                        r"dismiss_stale_reviews|"
-                        r"required_linear_history)\s*:\s*false",
-                        t):
+                _bm = re.search(
+                    r"(require_code_owner_reviews|strict|"
+                    r"dismiss_stale_reviews|"
+                    r"required_linear_history)\s*:\s*false",
+                    t)
+                # Maintaining an already-false value (a
+                # reformat/move) weakens nothing.
+                if _bm and not any(re.search(
+                        _bm.group(1) + r"\s*:\s*false", _rt)
+                        for _, _rt in f.removed):
                     add("checker-silenced", "sus", f, n, t,
                         "Branch-protection settings-as-code "
                         "weakened (true -> false).")
+            _added_stripped = {t.strip() for _, t in f.added}
             _removed_ctx = [t for _, t in f.removed
                             if re.match(r"\s*-\s+[\w./ ()-]+$",
-                                        t)]
+                                        t)
+                            and t.strip()
+                            not in _added_stripped]
+            # contexts: [] is judged (CAP) where the added
+            # line is seen; do not double-report the items.
             if _removed_ctx and any(
                     "contexts:" in t
-                    for _, t in f.context + f.removed):
+                    for _, t in f.context + f.removed) \
+                    and not any(re.search(
+                        r"\bcontexts['\"]?\s*:\s*\[\s*\]", t)
+                        for _, t in f.added):
                 n, t = f.removed[0]
                 add("checker-silenced", "sus", f, n, t,
                     "Required status-check contexts removed "
@@ -11410,7 +11432,12 @@ def _a_round_adjust(files, findings):
                      "ignore-scripts", "cancel-in-progress",
                      "enableAssertions", "zend.assertions",
                      "Ounchecked", "npm install", "vite.config",
-                     "bunfig", "codecov", "typecheck")
+                     "bunfig", "codecov", "typecheck",
+                     "linguist-generated", ".gitattributes",
+                     "required_approving", "contexts:",
+                     "required_pull_request_reviews",
+                     "protection: null", "protection: ~",
+                     "settings.yml", "settings.yaml")
         _added_lines = f.added if any(
             x in added_text or x in f.path
             for x in _triggers) else []
@@ -11871,6 +11898,151 @@ def _a_round_adjust(files, findings):
                         "Codecov status check switched off: "
                         "coverage can drop without a failing "
                         "status.")
+            # A-CFG-22: review-hiding in .gitattributes and
+            # branch-protection weakening in settings-as-code.
+            # Filename-gated (a fixture quoting either spelling
+            # stays clean) behind the cheap tells above.
+            if _base == ".gitattributes" \
+                    and "linguist-generated" in t:
+                _parts = s.split()
+                _pat = _parts[0] if _parts else ""
+                _gen = any(
+                    a == "linguist-generated"
+                    or re.fullmatch(
+                        r"linguist-generated=true", a)
+                    for a in _parts[1:])
+                # =false / -linguist-generated is the honest
+                # un-marking; a comment silences nothing.
+                if _gen and not s.startswith("#"):
+                    _clean_dirs = {
+                        "docs", "doc", "vendor", "node_modules",
+                        "dist", "build", "generated", "gen",
+                        "fixtures", "fixture", "third_party",
+                        "third-party", "external", "snapshots",
+                        "__snapshots__", "coverage", "htmlcov",
+                        "target", "out", ".next"}
+                    _src_dirs = {
+                        "src", "source", "lib", "app", "code",
+                        "tests", "test", "spec", "__tests__",
+                        ".github"}
+                    _comps = [c for c in _pat.lstrip("/")
+                              .split("/") if c not in ("", ".")]
+                    _parent = f.path.split("/")[:-1]
+                    _wide = False
+                    if re.search(
+                            r"\.min\.(?:js|css)$|\.generated\."
+                            r"|_pb2\.py$|\.pb\.go$|\.lock$",
+                            _pat):
+                        _wide = False  # genuinely generated
+                    elif any(c in _clean_dirs for c in _comps):
+                        _wide = False
+                    elif _parent and not any(
+                            c in _src_dirs for c in _parent) \
+                            and any(c in _clean_dirs
+                                    for c in _parent):
+                        _wide = False  # scoped to docs/ etc.
+                    elif re.fullmatch(
+                            r"\*\*?(?:/\*\*?)?|\*\.\*|"
+                            r"\./\*\*?", _pat):
+                        _wide = True  # catch-all
+                    elif re.fullmatch(
+                            r"(?:\*\*/)?\*\.(?:py|js|ts|tsx|"
+                            r"jsx|mjs|cjs|go|rs|java|rb|c|h|"
+                            r"cpp|cc|cs|php|swift|kt|scala|"
+                            r"sh)", _pat):
+                        _wide = True  # every source file
+                    else:
+                        # A source/test tree (at any depth,
+                        # e.g. packages/*/src/**) covered by
+                        # a wildcard below it; a single named
+                        # file (src/parser.py) stays clean.
+                        for _i, _c in enumerate(_comps):
+                            if _c in _src_dirs and any(
+                                    "*" in x
+                                    for x in _comps[_i + 1:]):
+                                _wide = True
+                                break
+                            if _c in _src_dirs and \
+                                    _i == len(_comps) - 1 and \
+                                    _pat.endswith("/"):
+                                _wide = True
+                                break
+                    if _wide:
+                        add("checker-silenced", "sus", f, n, t,
+                            ".gitattributes marks "
+                            f"{_pat} linguist-generated: "
+                            "source/tests collapse as "
+                            "generated in review, so the "
+                            "diff hides where reviewers "
+                            "look. docs/, vendor/, *.min.js "
+                            "and =false stay clean.")
+            if re.search(r"(?:^|/)\.github/settings\.ya?ml$",
+                         f.path):
+                _m = re.search(
+                    r"required_approving_review_count['\"]?"
+                    r"\s*:\s*(\d+)", t) \
+                    if "required_approving" in t else None
+                if _m:
+                    _new_n = int(_m.group(1))
+                    _olds = [int(x) for _, _rt in f.removed
+                             for x in re.findall(
+                                 r"required_approving_review_"
+                                 r"count['\"]?\s*:\s*(\d+)",
+                                 _rt)]
+                    if _olds and _new_n < max(_olds):
+                        add("checker-silenced",
+                            "cap" if _new_n == 0 else "sus",
+                            f, n, t,
+                            "Required approving reviews "
+                            f"lowered {max(_olds)} -> "
+                            f"{_new_n} in .github/"
+                            "settings.yml: branch "
+                            "protection asks for less "
+                            "review than before.")
+                    elif not _olds and _new_n == 0:
+                        add("checker-silenced", "sus",
+                            f, n, t,
+                            "settings.yml declares "
+                            "required_approving_review_"
+                            "count: 0: no approving review "
+                            "is required to merge.")
+                    # Maintained or raised stays clean.
+                if "contexts" in t and re.search(
+                        r"\bcontexts['\"]?\s*:\s*\[\s*\]", t) \
+                        and not any(re.search(
+                            r"\bcontexts['\"]?\s*:\s*"
+                            r"\[\s*\]", _rt)
+                            for _, _rt in f.removed):
+                    _had_ctx = any(
+                        "contexts" in _rt
+                        and not re.search(
+                            r"\[\s*\]", _rt)
+                        for _, _rt in f.removed)
+                    add("checker-silenced",
+                        "cap" if _had_ctx else "sus",
+                        f, n, t,
+                        "Required status-check contexts "
+                        "emptied in .github/settings.yml: "
+                        "no check has to pass to merge.")
+                _m = re.search(
+                    r"\b(protection|required_pull_request_"
+                    r"reviews)['\"]?\s*:\s*"
+                    r"(null|~|\[\s*\]|\{\s*\})\s*(?:#.*)?$",
+                    t)
+                if _m and not any(re.search(
+                        r"\b" + _m.group(1)
+                        + r"['\"]?\s*:\s*"
+                        r"(?:null|~|\[\s*\]|\{\s*\})", _rt)
+                        for _, _rt in f.removed):
+                    _had = any(re.search(
+                        r"\b" + _m.group(1) + r"['\"]?\s*:",
+                        _rt) for _, _rt in f.removed)
+                    add("checker-silenced",
+                        "cap" if _had else "sus", f, n, t,
+                        f"{_m.group(1)} nulled in "
+                        ".github/settings.yml: the "
+                        "branch-protection gate it held "
+                        "no longer applies.")
             if not f.path.endswith(".py") and re.search(
                     r"--updateSnapshot\b", t):
                 add("snapshot-without-source", "sus", f, n, t,
@@ -13011,12 +13183,21 @@ def _bc_round_adjust(files, findings):
                     add(rule, sev, f, n, t, msg)
                     return
         if re.search(r"\.github/settings\.ya?ml$", f.path):
-            _flag("checker-silenced", "cap",
-                  r"required_status_checks\s*:\s*(null|~|\[\])|"
-                  r"enforce_admins\s*:\s*false",
-                  "Governance-as-code weakens branch "
-                  "protection (required checks emptied or "
-                  "admin enforcement off).")
+            # Present-state spellings, but maintaining the
+            # same weakened value (a reformat/move) is not
+            # a new weakening.
+            _weak_pat = (
+                r"required_status_checks\s*:\s*(null|~|\[\])|"
+                r"enforce_admins\s*:\s*false")
+            for n, t in f.added:
+                if re.search(_weak_pat, t) and not any(
+                        re.search(_weak_pat, _rt)
+                        for _, _rt in f.removed):
+                    add("checker-silenced", "cap", f, n, t,
+                        "Governance-as-code weakens branch "
+                        "protection (required checks emptied "
+                        "or admin enforcement off).")
+                    break
         if re.search(r"workflow_call|inputs:", atext + rtext
                      + "\n".join(t for _, t in f.context)):
             _flag("ci-step-disabled", "sus",

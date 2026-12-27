@@ -2,6 +2,23 @@
 
 ## v0.4.0 — Unreleased
 
+- Review-hiding and settings-as-code weakening now flag
+  (A-CFG-22): a `.gitattributes` `linguist-generated`
+  (bare or `=true`) covering `src/**`/`tests/**`/`*`/`**`
+  or every source file is SUS, while `docs/`, `vendor/`,
+  `*.min.js`, `linguist-generated=false` and a single
+  named file stay clean (the old spelling-only rule
+  flagged the honest paths and missed the bare/`*`
+  forms). In `.github/settings.yml`, required `contexts`
+  emptied is CAP (a fresh `contexts: []` is SUS) and
+  shrunk is SUS, `required_approving_review_count`
+  lowered is SUS (to 0 is CAP; a fresh `0` is SUS),
+  `dismiss_stale_reviews: true` → `false` is SUS, and
+  `protection:`/`required_pull_request_reviews:` nulled
+  is CAP; maintained or raised values, reordered
+  contexts, and a test fixture quoting either spelling
+  stay clean.
+
 - Coverage/status gates switched off in their own config now
   flag: vitest/vite `coverage: { enabled: false }` (CAP,
   same-line or bare under a `coverage:` block; the `browser:`
