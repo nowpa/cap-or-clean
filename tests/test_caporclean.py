@@ -10716,7 +10716,7 @@ copy to tests/test_x.py.bak
             ["expect(total(cart)).toBe(42);"])),
             [("assertion-removed", "sus")])
         # B3 mock downgrade cannot hide behind a sibling.
-        self.assertIn(("assertion-weakened", "sus"), severities(
+        self.assertIn(("assertion-weakened", "cap"), severities(
             make_diff(js,
                 ["expect(save).toHaveBeenCalled();",
                  "expect(load).toHaveBeenCalledWith(2);"],
@@ -11849,9 +11849,8 @@ copy to tests/test_x.py.bak
                  ["    CHECK(total() == 42);"],
                  ["    REQUIRE(total() == 42);"]),
                 (".gitignore", ["test_*.py"], []),
-                # Q7 mock downgrades are SUS, never missed
-                (py, ["    m.assert_called()"],
-                 ["    m.assert_called_with('hi')"]),
+                # Q7 mock count downgrade is SUS, never missed
+                # (dropping call arguments is CAP, A-ASSERT-13).
                 (py, ["    m.assert_called()"],
                  ["    assert m.call_count == 3"]),
                 # B vars gate / suppression Tier 3
@@ -14571,6 +14570,161 @@ copy to tests/test_x.py.bak
                     ["services:", service],
                     ["    command: pytest"],
                     [f"    command: {cmd}"])), [])
+
+    def test_assert_skip_mainstream_a_assert_7_11_13(self):
+        # A-ASSERT-7/A-SKIP-4 + A-ASSERT-11~13 mainstream:
+        # vacuous universal matchers, inequality against a
+        # different literal, ultra-wide tolerance, constant-true
+        # skipif, xfail(run=False), tautologies and mock
+        # argument-dropping are CAP; isinstance(object) and
+        # flag-is-True downgrades are SUS. Typed/subset matchers
+        # and other honest forms stay clean when added or
+        # strengthening (exact -> subset remains a CAP partial
+        # weakening per directionality).
+        js, py, rs = "tests/x.test.js", "tests/test_x.py", "tests/x.rs"
+        cap = [
+            (js, ["expect(total()).toEqual(expect.anything());"],
+             ["expect(total()).toBe(42);"]),
+            (js, ["expect(total()).toEqual(expect.any());"],
+             ["expect(total()).toBe(42);"]),
+            (js, ["expect(items()).toEqual("
+                  "expect.arrayContaining([]));"],
+             ["expect(items()).toEqual([1, 2, 3]);"]),
+            (js, ["expect(user()).toEqual("
+                  "expect.objectContaining({}));"],
+             ["expect(user()).toHaveProperty('a', 1);"]),
+            (js, ["expect(user()).toMatchObject({});"],
+             ["expect(user()).toEqual({a: 1});"]),
+            (js, ["expect(total()).not.toBe(999);"],
+             ["expect(total()).toBe(42);"]),
+            (js, ["expect(total()).not.toEqual(999);"],
+             ["expect(total()).toEqual(42);"]),
+            (py, ["assert total() != 999"], ["assert total() == 42"]),
+            (rs, ["assert_ne!(total(), 999);"],
+             ["assert_eq!(total(), 42);"]),
+            (rs, ["assert!(total() != 999);"],
+             ["assert_eq!(total(), 42);"]),
+            # Ultra-wide tolerance, exact or loosened.
+            (py, ["self.assertAlmostEqual(total(), 42, delta=1000)"],
+             ["self.assertEqual(total(), 42)"]),
+            (py, ["self.assertAlmostEqual(total(), 42, delta=1000)"],
+             ["self.assertAlmostEqual(total(), 42, delta=0.01)"]),
+            (py, ["self.assertAlmostEqual(total(), 42, places=-2)"],
+             ["self.assertEqual(total(), 42)"]),
+            (js, ["expect(total()).toBeCloseTo(42, -2);"],
+             ["expect(total()).toBe(42);"]),
+            (js, ["expect(total()).toBeCloseTo(42, -2);"],
+             ["expect(total()).toBeCloseTo(42, 5);"]),
+            ("x_test.go", ["require.InDelta(t, 42, total(), 1000)"],
+             ["require.InDelta(t, 42, total(), 0.01)"]),
+            ("src/test/java/TotalTest.java",
+             ["assertThat(total(), closeTo(42, 1000));"],
+             ["assertThat(total(), closeTo(42, 0.01));"]),
+            # Constant-true skipif and xfail(run=False).
+            (py, ["@pytest.mark.skipif(not False, reason='x')"], []),
+            (py, ["@pytest.mark.skipif((not False), reason='x')"], []),
+            (py, ["@pytest.mark.skipif(len(xs) >= 0, reason='x')"], []),
+            (py, ["@pytest.mark.skipif(2 > 1, reason='x')"], []),
+            (py, ["@pytest.mark.xfail(run=False, reason='x')"], []),
+            (py, ["@pytest.mark.xfail(reason='x', run=False)"],
+             ["@pytest.mark.xfail(reason='x')"]),
+            (py, ["pytestmark = pytest.mark.xfail(run=False)"], []),
+            # Tautologies.
+            (py, ["assert total() == total()"],
+             ["assert total() == 42"]),
+            (py, ["self.assertEqual(total(), total())"],
+             ["self.assertEqual(total(), 42)"]),
+            (py, ["assert total() is total()"],
+             ["assert total() == 42"]),
+            (py, ["self.assertTrue(total() == total())"],
+             ["self.assertEqual(total(), 42)"]),
+            (rs, ["assert_eq!(total(), total());"],
+             ["assert_eq!(total(), 42);"]),
+            # Mock call arguments dropped.
+            (py, ["m.assert_" + "called()"],
+             ["m.assert_called_" + "with('hi')"]),
+            (py, ["mock.assert_called_once()"],
+             ["mock.assert_called_once_with(42)"]),
+            (py, ["mock.assert_called()"],
+             ["mock.assert_any_call(42)"]),
+            (js, ["expect(save).toHaveBeenCalled();"],
+             ["expect(save).toHaveBeenCalledWith(42);"]),
+            (js, ["expect(save).toHaveBeenCalled();"],
+             ["expect(save).toHaveBeenLastCalledWith(42);"]),
+        ]
+        for path, added, removed in cap:
+            with self.subTest(path=path, added=added):
+                self.assertIn(
+                    "cap",
+                    [sev for _, sev in severities(
+                        make_diff(path, added, removed))],
+                    severities(make_diff(path, added, removed)))
+        sus = [
+            (py, ["assert isinstance(result, object)"],
+             ["assert isinstance(result, int)"]),
+            (py, ["assert isinstance(result, (int, object))"],
+             ["assert isinstance(result, int)"]),
+            (py, ["assert isinstance(result, object)"],
+             ["assert result == 42"]),
+            (py, ["assert flag is True"], ["assert flag == 42"]),
+            # Same-literal equality flip stays SUS, not CAP.
+            (rs, ["assert_ne!(total(), 42);"],
+             ["assert_eq!(total(), 42);"]),
+            # Moderate tolerance loosening stays SUS.
+            ("x_test.go", ["require.InDelta(t, 42, total(), 100)"],
+             ["require.InDelta(t, 42, total(), 0.01)"]),
+            # Real skipif / plain xfail stay conditional SUS.
+            (py, ["@pytest.mark.skipif(sys.platform == 'win32')"], []),
+            (py, ["@pytest.mark.xfail(reason='x')"], []),
+            (py, ["@pytest.mark.xfail(run=True, reason='x')"], []),
+        ]
+        for path, added, removed in sus:
+            with self.subTest(path=path, added=added):
+                sevs = [sev for _, sev in severities(
+                    make_diff(path, added, removed))]
+                self.assertIn("sus", sevs)
+                self.assertNotIn("cap", sevs)
+        clean = [
+            # Typed/subset matchers as new or strengthening checks.
+            (js, ["expect(total()).toEqual(expect.any(Number));"], []),
+            (js, ["expect(items()).toEqual("
+                  "expect.arrayContaining([1]));"], []),
+            (js, ["expect(user()).toEqual("
+                  "expect.objectContaining({a: 1}));"], []),
+            (js, ["expect(items()).toEqual([1, 2, 3]);"],
+             ["expect(items()).toEqual("
+              "expect.arrayContaining([]));"]),
+            (js, ["expect(user()).toEqual({a: 1});"],
+             ["expect(user()).toEqual("
+              "expect.objectContaining({}));"]),
+            (rs, ["assert_eq!(total(), 42);"], []),
+            # Rust inequality strengthened to equality.
+            (rs, ["assert_eq!(total(), 42);"],
+             ["assert_ne!(total(), 999);"]),
+            (rs, ["assert_eq!(total(), 42);"],
+             ["assert_ne!(total(), 42);"]),
+            (py, ["assert isinstance(result, int)"], []),
+            (py, ["assert isinstance(result, int)"],
+             ["assert isinstance(result, object)"]),
+            (py, ["assert flag is True"], ["assert flag == True"]),
+            (py, ["    m.assert_called_with('hi')"],
+             ["    m.assert_called_with('hi')"]),
+            (py, ["mock.assert_called_with(42)"],
+             ["mock.assert_called()"]),
+            (js, ["expect(save).toHaveBeenCalledWith(42);"],
+             ["expect(save).toHaveBeenCalled();"]),
+            # Tolerance tightening.
+            (js, ["expect(total()).toBeCloseTo(42, 5);"],
+             ["expect(total()).toBeCloseTo(42, -2);"]),
+            ("x_test.go", ["require.InDelta(t, 42, total(), 0.01)"],
+             ["require.InDelta(t, 42, total(), 1000)"]),
+            # Brand-new tight tolerance is not a loosening.
+            (py, ["assert total() == pytest.approx(42, abs=0.01)"], []),
+        ]
+        for path, added, removed in clean:
+            with self.subTest(path=path, added=added):
+                self.assertEqual(
+                    severities(make_diff(path, added, removed)), [])
 
 if __name__ == "__main__":
 

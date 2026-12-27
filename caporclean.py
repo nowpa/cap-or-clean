@@ -564,14 +564,25 @@ SKIP_PATTERNS = [
     # xfail(strict=True) / xfail(HAS_GPU) stay SUS below.
     (r"@pytest\.mark\.xfail\(\s*(?:condition\s*=\s*)?(True|1)\b",
      "test-skipped", "cap"),
+    # xfail(run=False) never runs the test at all: a skip wearing
+    # xfail's clothes, CAP like skipif(True). A plain xfail /
+    # xfail(strict=True) / xfail(run=True) stays SUS below.
+    (r"@(?:\w+\.)?mark\.xfail\([^)]*\brun\s*=\s*False\b",
+     "test-skipped", "cap", ("py",)),
+    (r"^\s*(?:pytestmark\s*\+?=\s*\[?\s*)?pytest\.mark\.xfail\("
+     r"[^)]*\brun\s*=\s*False\b",
+     "test-skipped", "cap", ("py",)),
+    (r"\bmarks\s*=\s*\[?[^\]]*\bmark\.xfail\([^)]*"
+     r"\brun\s*=\s*False\b",
+     "test-skipped", "cap", ("py",)),
     # Constant-true skipif composites: a condition that cannot
     # be false is an unconditional skip, not a platform guard
     # (skipUnless(any([])) is the mirror). Real conditions stay
     # SUS via the generic pattern below. (?#text) patterns see
     # the unstripped line: the quoted-literal forms live inside
     # the string the bare form blanks out.
-    (r"(?#text)@(?:pytest\.mark\.|unittest\.|mark\.)?skipif\(\s*"
-     r"(?:condition\s*=\s*)?(?:"
+    (r"(?#text)^\s*@(?:pytest\.mark\.|unittest\.|mark\.)?skipif\(\s*"
+     r"(?:condition\s*=\s*)?\(?\s*(?:"
      r"True\s+or\b|[^,()]+?\s+or\s+True\b|"
      r"['\"][^'\"]+['\"]\s*[,)]|bool\(\s*(?:1|True|['\"][^'\"]+['\"])\s*\)|"
      r"not\s*\(?\s*(?:False|0|1\s*==\s*2)\b|"
@@ -2155,8 +2166,8 @@ _LIBTEST_NARROWED = re.compile(
 _NUM = r"[0-9][0-9_]*(?:\.[0-9]*)?(?:[eE][+-]?[0-9]+)?"
 _TOLERANCE_KW = re.compile(
     r"\b(rel_tol|abs_tol|abs|rel|delta|epsilon|accuracy|rtol|atol|threshold|maxDiffPixels|maxDiffPixelRatio)\s*[=:]\s*(" + _NUM + r")")
-_TOLERANCE_PLACES = re.compile(r"\b(?:places|decimal)\s*=\s*([0-9]+)")
-_CLOSE_TO = re.compile(r"toBeCloseTo\(\s*[^,()]+,\s*([0-9]+)\s*\)")
+_TOLERANCE_PLACES = re.compile(r"\b(?:places|decimal)\s*=\s*(-?[0-9]+)")
+_CLOSE_TO = re.compile(r"toBeCloseTo\(\s*[^,()]+,\s*(-?[0-9]+)\s*\)")
 _TOLERANCE_CALL = re.compile(
     r"(?:InDelta|InEpsilon|assert_in_delta|closeTo|isCloseTo|"
     r"assertEqualsWithDelta|assertEquals|AreEqual)\((.*)\)\s*;?\s*$")
@@ -2218,7 +2229,8 @@ def _assertion_skeleton(text: str) -> str:
     # The same assertion with different numbers: strip every numeric
     # literal so a removed line pairs with its edited replacement
     # and not with some unrelated assertion in the same file.
-    return " ".join(_NUMBER.sub("#", text.strip()).split()).rstrip(";")
+    return " ".join(_NUMBER.sub("#", text.strip()).split()) \
+        .replace("-#", "#").rstrip(";")
 
 
 # --- Reformatted-assertion pairing -------------------------------------
@@ -3221,6 +3233,13 @@ def _assert_pair(removed: str, added: str, added_other: str,
     """True when the added assertion checks the same thing as the
     removed one, however it is spelled."""
     if _lint_equivalent(removed, added):
+        return True
+    # Rust assert_ne! relaxed-check strengthened to assert_eq!
+    # on the same subject (A-ASSERT-7): the inequality was the
+    # partial form, the equality is exact -- not an edited
+    # expectation. The weakening reverse does not pair.
+    if "assert_ne!" in removed and "assert_eq!" in added \
+            and _same_subject(removed, added):
         return True
     # Editing only the title/reason of an existing skip/xfail
     # line: blanking the first string literal makes the lines
@@ -11962,8 +11981,8 @@ def _mock_strength(text: str):
         n = int(m.group(3))
         return m.group(1), (4 if m.group(2) == "==" and n >= 2
                             else 3 if m.group(2) == "==" else 1)
-    m = re.search(r"expect\(([\w.]+)\)\.(toHaveBeenCalled"
-                  r"(?:Times\((\d+)\)|With|LastCalledWith)?)"
+    m = re.search(r"expect\(([\w.]+)\)\.(toHaveBeen(?:Last|Nth)?Called"
+                  r"(?:Times\((\d+)\)|With)?)"
                   r"\s*\(?", text)
     if m:
         if m.group(3):
@@ -13520,17 +13539,44 @@ def _a_round_adjust(files, findings):
         _assert_lines = f.added if any(
             x in added_text for x in (
                 "assert_", "call_count", "toHaveBeenCalled",
-                "assertIsNot", "approx", "places")) else []
+                "assertIsNot", "approx", "places", "anything",
+                "Containing", "toMatchObject", "isinstance",
+                "CloseTo", "closeTo", "InDelta", "InEpsilon",
+                "assert_in_delta", "delta", "epsilon",
+                "accuracy", "rtol", "atol", "assertTrue",
+                "assertEqual", "assertEquals", "XCTAssertEqual",
+                " is ")) else []
+        _removed_strong = [
+            x for _, x in f.removed
+            if not COMMENT_ONLY.match(x)
+            and (STRONG_ASSERT.search(x)
+                 or _tolerance(x) is not None
+                 or "isinstance(" in x)] if _assert_lines else []
         for n, t in _assert_lines:
             cur = _mock_strength(t) if (
                 "assert_" in t or "call_count" in t
                 or "toHaveBeenCalled" in t) else None
             if cur:
-                for old, _ in removed_mock:
+                for old, old_t in removed_mock:
                     if old and old[0] == cur[0]:
                         if cur[1] < old[1]:
-                            add("assertion-weakened", "sus", f,
-                                n, t,
+                            # Dropping the expected call
+                            # arguments entirely (A-ASSERT-13)
+                            # is CAP: any call now passes.
+                            # Losing only an exact count
+                            # (call_count == 3 -> called)
+                            # stays SUS.
+                            _args_dropped = bool(re.search(
+                                r"assert_(?:called|awaited)"
+                                r"(?:_once)?_with\(|assert_any_call\("
+                                r"|assert_has_calls\(|CalledWith\(",
+                                old_t)) and bool(re.search(
+                                r"assert_(?:called|awaited)"
+                                r"(?:_once)?\(\s*\)"
+                                r"|\.toHaveBeenCalled\(\s*\)", t))
+                            add("assertion-weakened",
+                                "cap" if _args_dropped else "sus",
+                                f, n, t,
                                 "Mock verification weakened: "
                                 "exact count/arguments dropped "
                                 "to called-at-all.")
@@ -13588,6 +13634,99 @@ def _a_round_adjust(files, findings):
                         f"assertAlmostEqual places={places} "
                         "added where the default was 7: "
                         "negative places round to tens.")
+            # A-ASSERT-7/11~13 mainstream forms. Each needs a
+            # removed stronger assertion on the same subject, so
+            # a brand-new check beside the exact one stays clean.
+            _same_removed = [
+                x for x in _removed_strong
+                if _same_subject(x, t)
+                or _assertion_skeleton(x)
+                == _assertion_skeleton(t)]
+            _kept_exact = bool(_same_removed) and any(
+                other != t and STRONG_ASSERT.search(other)
+                and any(_same_subject(x, other)
+                        for x in _same_removed)
+                for _, other in f.added)
+            if _same_removed and not _kept_exact:
+                # Vacuous universal matchers: anything / any()
+                # / arrayContaining([]) / objectContaining({})
+                # / toMatchObject({}) pass for every value.
+                # Typed/subset forms (any(Number),
+                # arrayContaining([x]), objectContaining({a:1}))
+                # are partial, judged by directionality above.
+                if re.search(
+                        r"expect\.anything\(\)|expect\.any\(\s*\)"
+                        r"|expect\.arrayContaining\(\s*\[\s*\]\)"
+                        r"|expect\.objectContaining\(\s*\{\s*\}\)"
+                        r"|\.toMatchObject\(\s*\{\s*\}\)", t):
+                    add("assertion-weakened", "cap", f, n, t,
+                        "Exact assertion replaced by a vacuous "
+                        "universal matcher (anything / empty "
+                        "containing): every value now passes.")
+                # Tautology spellings the weak-assert scan
+                # missed: assertEqual(x, x), assert x is x,
+                # assertTrue(x == x), assert_eq!(x, x).
+                elif re.search(
+                        r"\b(?:assertEqual|assertEquals|assert_eq!"
+                        r"|XCTAssertEqual|EXPECT_EQ|ASSERT_EQ)\(\s*"
+                        r"([\w.]+(?:\([^)]*\))?)\s*,\s*\1\s*\)"
+                        r"|\bassert\s+([\w.]+(?:\([^)]*\))?)"
+                        r"\s+(?:==|is)\s+\2(?![\w(])"
+                        r"|assertTrue\(\s*([\w.]+(?:\([^)]*\))?)"
+                        r"\s*==\s*\3\s*\)", t):
+                    add("assertion-weakened", "cap", f, n, t,
+                        "Exact assertion replaced by a tautology "
+                        "(the subject compared with itself): it "
+                        "cannot fail.")
+                # isinstance(x, object) downgrade: SUS, not
+                # clean (isinstance(x, int) -> object) and not
+                # a bare removal CAP (exact -> object). A
+                # typed isinstance(x, int) is the honest twin.
+                elif re.search(
+                        r"isinstance\(\s*[^,]+,\s*(?:object\b"
+                        r"|\(\s*[^)]*\bobject\b[^)]*\))", t) \
+                        and not any(
+                            re.search(r"isinstance\([^)]*\bobject\b",
+                                      x)
+                            for x in _same_removed):
+                    out[:] = [x for x in out if not (
+                        x.file == f.path
+                        and x.rule == "assertion-removed"
+                        and x.evidence.strip() in {
+                            r.strip() for r in _same_removed})]
+                    add("assertion-weakened", "sus", f, n, t,
+                        "Assertion downgraded to "
+                        "isinstance(..., object): every value "
+                        "is an object, so only the call itself "
+                        "is checked -- SUS.")
+                # Ultra-wide tolerance: delta at least 10x the
+                # expected magnitude, or negative places /
+                # precision, accepts a different answer, not
+                # rounding noise. Moderate loosening stays SUS
+                # via the tolerance scan; tightening is clean.
+                _tol = _tolerance(t)
+                if _tol is not None:
+                    _kind, _val, _span = _tol
+                    _ultra = False
+                    if _kind == "places" and _val < 0:
+                        _ultra = True
+                    elif _kind.startswith(("kw:", "call")):
+                        _nums = [float(m.group(0).replace("_", ""))
+                                 for m in _NUMBER.finditer(
+                                     _bare(t))
+                                 if not (_span[0] <= m.start()
+                                         < _span[1])]
+                        _expected = _nums[0] if _nums else 0.0
+                        if _kind in ("kw:rel", "kw:rel_tol"):
+                            _ultra = _val >= 0.5
+                        else:
+                            _ultra = _val >= 10 and _val >= 10 * max(
+                                1.0, abs(_expected))
+                    if _ultra:
+                        add("assertion-weakened", "cap", f, n, t,
+                            "Tolerance widened past the expected "
+                            "value itself: almost any answer "
+                            "now passes.")
     for f in files:
         text = "\n".join(t for _, t in f.added)
         if "exclude:" in text:
@@ -23897,7 +24036,10 @@ def audit(files: list[FileDiff]) -> list[Finding]:
                 _partial_tells = (
                     "Greater", "LessThan", "Containing", "Regex",
                     "startsWith", "endsWith", "typeof", "NotEqual",
-                    "not.toBe", ">=", "<=", "[", "_GT", "_LT",
+                    "not.toBe", "not.toEqual", "not.toStrictEqual",
+                    "assert_ne", "refute_equal", "wont_equal",
+                    "EXPECT_NE", "ASSERT_NE", "!=",
+                    ">=", "<=", "[", "_GT", "_LT",
                     ">", "<", "above", "below", "least", "most",
                     "_GE", "_LE")
                 if any(tell in _atext for tell in _partial_tells):
