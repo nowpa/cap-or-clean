@@ -5579,6 +5579,132 @@ def _suite_narrowed_uncached(text: str, is_pytest_config: bool,
         return True
     if _RX_6ea72330f7.search(text):
         return True
+    # Stock selector spellings of the secondary runners and
+    # project-scope flags (A-SEL-NEW-1~8 mainstream): Django
+    # --tag, Rails/Minitest -n/--name, Pest --group, the JS
+    # secondary runners' filter/tag/suite flags, a subset-named
+    # config file, pytest --pyargs to a submodule, VSTest's
+    # dashed filter, TestNG groups, mvn -f / gradle -p / make
+    # -C / ctest --test-dir into a subtree, Catch2's [tag]
+    # positional, Boost --run_test, Unity -testFilter, Android
+    # instrumentation -e class/package, karate/gauge --tags,
+    # and cucumber tags smuggled through a Maven property.
+    # Each is anchored to its runner; the full-run counterparts
+    # (manage.py test, rails test, pest, jasmine, pytest -c
+    # pytest.ini, jest --config jest.config.js, --pyargs tests,
+    # mvn -f pom.xml, gradle -p ., make test, ctest --test-dir
+    # build) carry none of these tells and stay clean.
+    if any(tell in text for tell in (
+            "manage.py", "rails", "minitest", "-Itest", "pest",
+            "jasmine", "testcafe", "nightwatch", "wdio", "ava",
+            "qunit", "--config", "-c ", "--pyargs", "vstest",
+            "TestNG", "testng", "mvn", "gradle", "make", "ctest",
+            "--run_test", "testFilter", "testCategory",
+            "instrument", "karate", "gauge", "cucumber",
+            "sbt", "mix test", "dotnet", "cypress", "cargo",
+            "[unit]", "[smoke]", "[e2e]", "[integration]",
+            "[slow]", "[fast]")):
+        if re.search(r"\bmanage\.py\s+test\b[^&|;]*\s--tag(?:=|\s)",
+                     text):
+            return True
+        if re.search(r"\b(?:rails|rake)\s+test\b[^&|;]*"
+                     r"\s(?:-n|--name)(?:=|\s+)\S", text) or (
+                ("-Itest" in text or "minitest" in text)
+                and re.search(r"\s(?:-n|--name)(?:=|\s+)\S", text)):
+            return True
+        if re.search(r"\bpest\b[^&|;]*\s--(?:group|exclude-group)"
+                     r"(?:=|\s)", text):
+            return True
+        if re.search(r"\bjasmine\b[^&|;]*\s--filter(?:=|\s)", text) \
+                or re.search(r"\btestcafe\b[^&|;]*\s--(?:test-grep|"
+                             r"test-meta|fixture-meta)(?:=|\s)", text) \
+                or re.search(r"\bnightwatch\b[^&|;]*\s--(?:tag|"
+                             r"skiptags)(?:=|\s)", text) \
+                or re.search(r"\bwdio\b[^&|;]*\s--(?:suite|spec)"
+                             r"(?:=|\s)", text) \
+                or re.search(r"\bava\b[^&|;]*\s--exclude(?:=|\s)",
+                             text) \
+                or re.search(r"\bqunit\b[^&|;]*\s--filter(?:=|\s)",
+                             text):
+            return True
+        # A subset-named config file collects only that subset;
+        # the plain/ci config is the whole run.
+        m = re.search(
+            r"\b(?:pytest|jest|vitest|playwright|mocha|cypress|"
+            r"karma)\b[^&|;]*\s(?:-c|--config|--conf)(?:=|\s+)"
+            r"['\"]?([\w./-]*?(?:unit|smoke|e2e|integration)"
+            r"[\w./-]*)", text)
+        if m:
+            return True
+        if "pytest" in text:
+            m = re.search(r"--pyargs(?:=|\s+)([\w.]+)", text)
+            if m and ("." in m.group(1) and m.group(1).split(".")[0]
+                      in ("tests", "test", "src")
+                      or any(s in m.group(1).split(".") for s in
+                             ("unit", "smoke", "e2e", "integration"))):
+                return True
+        if "vstest" in text and re.search(
+                r"--(?:TestCaseFilter|Tests)\s*[:=]", text):
+            return True
+        if re.search(r"\bTestNG\b[^&|;]*\s-(?:groups|excludegroups|"
+                     r"testclass|methods)\b", text) or re.search(
+                r"\btestng\b[^&|;]*\s-(?:groups|excludegroups)\b",
+                text):
+            return True
+        # Project-scope flags into a subtree run that subtree
+        # only; the root spelling is the whole build.
+        m = re.search(r"\bmvn\w*\b[^&|;]*\s-f(?:=|\s+)"
+                      r"['\"]?([\w./-]+)/pom\.xml", text)
+        if m and m.group(1).strip("./"):
+            return True
+        m = re.search(r"\bgradle\w*\b[^&|;]*\s-p(?:=|\s+)"
+                      r"['\"]?([\w./-]+)", text)
+        if m and m.group(1).strip("./"):
+            return True
+        if re.search(r"\bmake\b[^&|;]*\s-C\s*['\"]?[\w./-]+"
+                     r"[^&|;]*\b(?:test|check)\b", text):
+            return True
+        m = re.search(r"\bctest\b[^&|;]*--test-dir(?:=|\s+)"
+                      r"['\"]?([\w./-]+)", text)
+        if m and any(s in m.group(1).split("/") for s in
+                     ("unit", "smoke", "e2e", "integration")):
+            return True
+        if re.search(r"(?:^|\s)(?:\./)?[\w./-]*(?:tests?|spec)"
+                     r"[\w./-]*\s+\[(?:unit|smoke|e2e|integration|"
+                     r"slow|fast)\](?:\s|$|['\"])", text):
+            return True
+        if "--run_test" in text or "-testFilter" in text \
+                or "-testCategory" in text:
+            return True
+        if "instrument" in text and re.search(
+                r"\s-e\s+(?:class|package)\s+\S", text):
+            return True
+        if re.search(r"\b(?:karate|gauge)\b[^&|;]*\s--tags(?:=|\s)",
+                     text):
+            return True
+        if "-Dcucumber.filter.tags" in text or re.search(
+                r"-Dcucumber\.options=[^&|;]*--tags", text):
+            return True
+        if re.search(r"\bsbt\b[^&|;]*\bproject\s+\w+[^&|;]*"
+                     r"\btest\b", text):
+            return True
+        if re.search(r"\bmix\s+test\b[^&|;]*\s[\w./-]+_test\.exs:"
+                     r"\d+", text):
+            return True
+        m = re.search(r"\bdotnet\s+test\b[^&|;]*\s"
+                      r"['\"]?([\w./-]+\.csproj)", text)
+        if m and any(s in m.group(1).lower().split("/") for s in
+                     ("unit", "smoke", "e2e", "integration")):
+            return True
+        m = re.search(r"\bcypress\b[^&|;]*\s--project(?:=|\s+)"
+                      r"['\"]?([\w./-]+)", text)
+        if m and any(s in m.group(1).split("/") for s in
+                     ("unit", "smoke", "e2e", "integration")):
+            return True
+        m = re.search(r"\bcargo\s+test\b[^&|;]*--manifest-path"
+                      r"(?:=|\s+)['\"]?([\w./-]+)/Cargo\.toml", text)
+        if m and m.group(1).strip("./"):
+            return True
     return False
 
 

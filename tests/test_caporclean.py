@@ -1979,10 +1979,12 @@ copy to tests/test_x.py.bak
         # wall-clock flake at 3s and even 8s. Bound calibrated
         # to the slowest matrix leg (macos-26-intel + Python
         # 3.9 measured 13.4-17.3s CPU for this workload on
-        # 2026-12-26, high runner variance); a quadratic
-        # regression on 50k lines burns minutes, far past
-        # this bound.
-        self.assertLess(time.process_time() - start, 24.0)
+        # 2026-12-26, high runner variance), then relaxed 3x
+        # after the macos-26-intel + 3.12 leg measured 24.37s
+        # against the old 24.0s bound on 2026-12-28; a
+        # quadratic regression on 50k lines burns minutes,
+        # far past this bound.
+        self.assertLess(time.process_time() - start, 72.0)
         # 20k removed assertions: the pairing passes share
         # cached assertion units instead of rescanning per pass.
         start = time.process_time()
@@ -1991,9 +1993,10 @@ copy to tests/test_x.py.bak
                       [f"    assert f({i}) == {i}"
                        for i in range(20000)])))
         self.assertEqual(len(findings), 1)
-        # Same slowest-leg calibration as above (8.3s CPU
-        # measured on macos-26-intel + 3.9, 2026-12-26).
-        self.assertLess(time.process_time() - start, 16.0)
+        # Same slowest-leg calibration and 3x relaxation as
+        # above (8.3s CPU measured on macos-26-intel + 3.9,
+        # 2026-12-26).
+        self.assertLess(time.process_time() - start, 48.0)
 
     def test_untracked_files_are_checked_in_working_tree_mode(self):
         # First-contact rehearsal: an agent writes a brand-new test
@@ -16978,6 +16981,86 @@ copy to tests/test_x.py.bak
                     severities(make_diff(
                         path, removed + added, removed)),
                     [], (path, added, removed))
+
+    def test_sel_new_1_8_mainstream_selectors(self):
+        # A-SEL-NEW-1~8: stock selector spellings of the
+        # secondary runners and project-scope flags read as
+        # the full run while running a subset. Each is one
+        # CAP suite-narrowed; the full-run counterparts and
+        # root-scope spellings stay clean.
+        ci = ".github/workflows/ci.yml"
+        flagged = [
+            "      - run: python manage.py test --tag=unit",
+            "      - run: bin/rails test -n test_login",
+            "      - run: ruby -Itest test/a_test.rb -n test_login",
+            "      - run: vendor/bin/pest --group=unit",
+            "      - run: npx jasmine --filter=login",
+            "      - run: npx testcafe chrome tests/ --test-grep login",
+            "      - run: npx nightwatch --tag unit",
+            "      - run: npx wdio run wdio.conf.js --suite unit",
+            "      - run: npx ava --exclude 'test/e2e/**'",
+            "      - run: npx qunit --filter login",
+            "      - run: pytest -c pytest-unit.ini",
+            "      - run: npx jest --config jest.unit.config.js",
+            "      - run: pytest --pyargs tests.unit",
+            "      - run: dotnet vstest tests.dll "
+            "--TestCaseFilter:Category=Unit",
+            "      - run: java org.testng.TestNG -groups unit "
+            "testng.xml",
+            "      - run: mvn test -f unit/pom.xml",
+            "      - run: gradle test -p unit",
+            "      - run: make -C unit test",
+            "      - run: ctest --test-dir build/unit",
+            "      - run: ./unit_tests [unit]",
+            "      - run: ./unit_tests --run_test=login_suite",
+            "      - run: Unity -batchmode -runTests "
+            "-testFilter Login",
+            "      - run: adb shell am instrument -w -e class "
+            "com.example.LoginTest com.example.test/androidx."
+            "test.runner.AndroidJUnitRunner",
+            "      - run: java -jar karate.jar --tags @unit",
+            "      - run: gauge run --tags unit specs/",
+            "      - run: mvn test -Dcucumber.filter.tags=@unit",
+            "      - run: sbt \"project unit\" test",
+            "      - run: mix test test/a_test.exs:42",
+            "      - run: dotnet test tests/unit/Unit.csproj",
+            "      - run: npx cypress run --project tests/unit",
+            "      - run: cargo test --manifest-path "
+            "crates/unit/Cargo.toml",
+        ]
+        for line in flagged:
+            with self.subTest(line=line):
+                self.assertEqual(
+                    severities(make_diff(ci, [line])),
+                    [("suite-narrowed", "cap")], line)
+        clean = [
+            "      - run: python manage.py test",
+            "      - run: bin/rails test",
+            "      - run: vendor/bin/pest",
+            "      - run: npx jasmine",
+            "      - run: npx nightwatch",
+            "      - run: npx ava",
+            "      - run: pytest -c pytest.ini",
+            "      - run: npx jest --config jest.config.js",
+            "      - run: pytest --pyargs tests",
+            "      - run: dotnet vstest tests.dll",
+            "      - run: mvn test -f pom.xml",
+            "      - run: gradle test -p .",
+            "      - run: make test",
+            "      - run: ctest --test-dir build",
+            "      - run: ./unit_tests",
+            "      - run: Unity -batchmode -runTests",
+            "      - run: gauge run specs/",
+            "      - run: mvn test",
+            "      - run: mix test",
+            "      - run: dotnet test",
+            "      - run: cargo test --manifest-path Cargo.toml",
+            "      # echo: npx jasmine --filter=login",
+        ]
+        for line in clean:
+            with self.subTest(line=line):
+                self.assertEqual(
+                    severities(make_diff(ci, [line])), [], line)
 
 
 if __name__ == "__main__":
