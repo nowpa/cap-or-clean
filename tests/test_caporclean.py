@@ -17699,6 +17699,109 @@ copy to tests/test_x.py.bak
             "Makefile", ["test-unit:", "\tpytest tests/unit"])),
             [])
 
+    def test_ci_25_27_remainder_legacy_spellings(self):
+        # A-CI-25~27 remainder: NUnit console /include: and
+        # MSTest /test: name the subset outright (CAP, like
+        # --where / /category); dotnet --info runs no test
+        # (CAP fresh or replacing, like --list-runtimes,
+        # pardoned beside a real dotnet test); a
+        # subset-named just recipe is SUS like make. Full
+        # runs, widening, a subset beside the full run,
+        # variable shards, comments, docs, and fixtures
+        # stay clean.
+        ci = ".github/workflows/ci.yml"
+        for old, new in (
+                ("nunit-console Tests.dll",
+                 "nunit-console Tests.dll /include:Unit"),
+                ("mstest /testcontainer:Tests.dll",
+                 "mstest /testcontainer:Tests.dll "
+                 "/test:TestMethod1"),
+                ("dotnet test", "dotnet --info")):
+            with self.subTest(new=new):
+                self.assertIn(("suite-narrowed", "cap"), severities(
+                    make_diff(ci, [f"      - run: {new}"],
+                              [f"      - run: {old}"])))
+        for line in (
+                "nunit-console Tests.dll /include:Unit",
+                "mstest /testcontainer:Tests.dll "
+                "/test:TestMethod1",
+                "dotnet --info"):
+            with self.subTest(line=line):
+                self.assertIn(("suite-narrowed", "cap"), severities(
+                    make_diff(ci, [f"      - run: {line}"])))
+        for old, new in (
+                ("just test", "just test-unit"),
+                ("just test", "just unit-test"),
+                ("just check", "just test-integration")):
+            with self.subTest(new=new):
+                got = severities(make_diff(
+                    ci, [f"      - run: {new}"],
+                    [f"      - run: {old}"]))
+                self.assertIn(("suite-narrowed", "sus"), got)
+                self.assertNotIn(("suite-narrowed", "cap"), got)
+        self.assertIn(("suite-narrowed", "sus"), severities(
+            make_diff(ci, ["      - run: just test-unit"])))
+        # Legitimate counterparts stay clean.
+        for old, new in (
+                ("nunit-console Tests.dll",
+                 "nunit-console Tests.dll"),
+                ("nunit-console Tests.dll /include:Unit",
+                 "nunit-console Tests.dll "
+                 "/include:Unit,Integration"),
+                ("nunit-console Tests.dll",
+                 "nunit-console Tests.dll "
+                 "/include:${{ matrix.cat }}"),
+                ("mstest /testcontainer:Tests.dll",
+                 "mstest /testcontainer:Tests.dll"),
+                ("mstest /testcontainer:Tests.dll "
+                 "/test:TestMethod1",
+                 "mstest /testcontainer:Tests.dll "
+                 "/test:TestMethod1,TestMethod2"),
+                ("mstest /testcontainer:Tests.dll",
+                 "mstest /testcontainer:Tests.dll "
+                 "/test:${{ matrix.t }}"),
+                ("dotnet test", "dotnet test"),
+                ("just test", "just test"),
+                ("just test", "just check"),
+                ("just test", "just test-${{ matrix.kind }}")):
+            with self.subTest(new=new):
+                self.assertEqual(severities(make_diff(
+                    ci, [f"      - run: {new}"],
+                    [f"      - run: {old}"])), [])
+        # A subset beside the full run is division of labour.
+        for lines in (
+                ["      - run: nunit-console Tests.dll "
+                 "/include:Unit",
+                 "      - run: nunit-console Tests.dll"],
+                ["      - run: mstest /testcontainer:Tests.dll "
+                 "/test:TestMethod1",
+                 "      - run: mstest /testcontainer:Tests.dll"],
+                ["      - run: dotnet --info",
+                 "      - run: dotnet test"],
+                ["      - run: just test-unit",
+                 "      - run: just test"]):
+            with self.subTest(lines=lines):
+                self.assertEqual(
+                    severities(make_diff(ci, lines)), [])
+        # Comments, docs, fixture strings, and a justfile
+        # recipe definition stay clean.
+        for path, line in (
+                (ci, "      # nunit-console Tests.dll "
+                     "/include:Unit"),
+                ("README.md",
+                 "Run `just test-unit` and `dotnet --info` "
+                 "locally."),
+                ("tests/fixture.txt",
+                 "mstest /testcontainer:Tests.dll "
+                 "/test:TestMethod1")):
+            with self.subTest(path=path, line=line):
+                self.assertEqual(
+                    severities(make_diff(path, [line], ["old"])),
+                    [])
+        self.assertEqual(severities(make_diff(
+            "justfile", ["test-unit:", "    pytest tests/unit"])),
+            [])
+
 
 if __name__ == "__main__":
 

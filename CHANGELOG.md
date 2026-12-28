@@ -2,6 +2,16 @@
 
 ## v0.4.0 — Unreleased
 
+- The remaining legacy spellings now flag (A-CI-25~27
+  remainder): NUnit console `/include:` and MSTest
+  `/test:` are CAP like `--where`/`/category:`,
+  `dotnet --info` is CAP like `--list-runtimes`
+  (pardoned beside a real `dotnet test`), and a
+  subset-named `just test-unit` recipe is SUS like
+  `make test-unit`. Full runs, widened selectors, a
+  subset beside the full run, variable shards,
+  comments, docs, and fixtures stay clean.
+
 - Legacy selector spellings now flag (A-CI-25~27
   mainstream): NUnit `--where`, MSTest `/category:`, a
   prove test-tree subdirectory (`prove -r t/unit/`), and
