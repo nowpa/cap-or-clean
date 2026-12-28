@@ -2,6 +2,26 @@
 
 ## v0.4.0 — Unreleased
 
+- More mainstream selector spellings now flag
+  (A-SEL-NEW3-1~14 subset): Laravel `artisan test`
+  `--group`/`--exclude-group`/`--filter`/`--testsuite`,
+  jest `--testMatch` and config `testPathPattern`, gradle
+  `-x integrationTest`-style test-task exclusion, bazel
+  `--test_size`/`--test_lang_filters`/
+  `--test_timeout_filters` subsets, `make TESTS=`, rake
+  `TEST=`/`TESTOPTS=` name selectors, `swift test list`,
+  `cypress verify`, `dotnet test <filter>.slnf`, bare
+  `lerna run test --since`, and `zig build test
+  --test-filter` are CAP; jest `--projects`, dotnet
+  `--framework`, and `GTEST_FILTER=` are SUS. npm
+  `--workspace`/`-w` and yarn `workspaces foreach
+  --include`/`--exclude` follow the monorepo calibration
+  (fresh leg clean, replacing the whole-workspace run
+  CAP). Full runs, a full bazel size/timeout list,
+  `GTEST_FILTER=*`, `-x lint`, widened groups, a
+  list/verify step beside the full run, comments, and
+  docs stay clean.
+
 - More skip/focus spellings now flag (A-SKIP-31~33):
   busted `pending("…")`, Crystal/PureScript
   `pending "…"`, PureScript `itOnly`/`describeOnly`,

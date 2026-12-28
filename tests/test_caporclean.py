@@ -13249,6 +13249,137 @@ copy to tests/test_x.py.bak
             else:
                 self.assertIn(("checker-silenced", want), got, line)
 
+    def test_mainstream_selector_spellings_new3(self):
+        # A-SEL-NEW3-1~14 mainstream subset: stock-runner
+        # selectors that read as the full run. Fresh/replacing
+        # forms are CAP (SUS for the project/framework slices
+        # and the GTEST_FILTER env, per the vitest --project /
+        # dotnet --settings calibration); the full-run,
+        # widened, matrix-leg, beside-the-full-run, comment,
+        # and docs counterparts stay clean.
+        ci = ".github/workflows/ci.yml"
+        cap = [
+            "php artisan test --group=unit",
+            "php artisan test --exclude-group=slow",
+            "php artisan test --filter=FooTest",
+            "php artisan test --testsuite=Unit",
+            "npx jest --testMatch='**/unit/*.test.js'",
+            "./gradlew check -x integrationTest",
+            "./gradlew check -x e2eTest",
+            "./gradlew check --exclude-task integrationTest",
+            "./gradlew check -x :app:integrationTest",
+            "bazel test //... --test_size=small",
+            "bazel test //... --test_size small",
+            "bazel test //... --test_lang_filters=py",
+            "bazel test //... --test_timeout_filters=short",
+            "make test TESTS=unit",
+            "bundle exec rake test TEST=test/unit/foo_test.rb",
+            "bundle exec rake test TESTOPTS='--name=/foo/'",
+            "behave --dry-run",
+            "bundle exec cucumber --dry-run",
+            "swift test list",
+            "npx cypress verify",
+            "dotnet test app.slnf",
+            "npx lerna run test --since",
+            "pants test --changed-since=HEAD~1",
+            "terraform test -filter=tests/unit.tftest.hcl",
+            "dbt test --select tag:unit",
+            "zig build test --test-filter foo",
+        ]
+        for cmd in cap:
+            with self.subTest(cmd=cmd):
+                self.assertIn(
+                    ("suite-narrowed", "cap"),
+                    severities(make_diff(ci, [f"      - run: {cmd}"])))
+        sus = [
+            "npx jest --projects packages/web",
+            "dotnet test --framework net8.0",
+            "dotnet test -f net8.0",
+            "GTEST_FILTER=Foo.* ./build/tests",
+        ]
+        for cmd in sus:
+            with self.subTest(cmd=cmd):
+                self.assertIn(
+                    ("suite-narrowed", "sus"),
+                    severities(make_diff(ci, [f"      - run: {cmd}"])))
+        # Config spellings: jest testPathPattern joins the
+        # already-flagging testNamePattern; a package.json
+        # test script carrying --testMatch flags like the CLI.
+        self.assertIn(("suite-narrowed", "cap"), severities(
+            make_diff("jest.config.js",
+                      ["  testPathPattern: 'unit',"])))
+        self.assertIn(("suite-narrowed", "cap"), severities(
+            make_diff("jest.config.js",
+                      ["  testNamePattern: 'works',"])))
+        self.assertIn(("suite-narrowed", "cap"), severities(
+            make_diff("package.json",
+                      ['    "test": "jest --testMatch=unit"'])))
+        # Monorepo workspace selectors follow the pnpm --filter
+        # calibration: a fresh leg is clean, replacing the
+        # whole-workspace run is CAP.
+        for added, removed in (
+                ("npm test --workspace=web", "npm test"),
+                ("npm run test -w web", "npm test --workspaces"),
+                ("yarn workspaces foreach --include web run test",
+                 "yarn workspaces foreach -A run test"),
+                ("yarn workspaces foreach --exclude web run test",
+                 "yarn workspaces foreach run test")):
+            with self.subTest(cmd=added):
+                self.assertIn(("suite-narrowed", "cap"), severities(
+                    make_diff(ci, [f"      - run: {added}"],
+                              [f"      - run: {removed}"])))
+                self.assertEqual(severities(make_diff(
+                    ci, [f"      - run: {added}"])), [])
+        clean = [
+            "php artisan test",
+            "php artisan test --parallel",
+            "npm test --workspaces",
+            "yarn workspaces foreach -A run test",
+            "npx jest --testMatch='**/*.test.js'",
+            "./gradlew check -x lint",
+            "./gradlew check -x compileTestFixtures",
+            "./gradlew check -x jacocoTestReport",
+            "bazel test //... --test_size=small,medium,large,enormous",
+            "bazel test //... --test_timeout_filters="
+            "short,moderate,long,eternal",
+            "bazel test //... --test_size=${{ matrix.size }}",
+            "bazel build //... --test_size=small",
+            "GTEST_FILTER=* ./build/tests",
+            "make test",
+            "make test TESTS=$(TESTS)",
+            "bundle exec rake test",
+            "bundle exec rake test TESTOPTS='-v'",
+            "bundle exec rake test TESTOPTS='--seed=42'",
+            "swift test",
+            "npx cypress run",
+            "dotnet test app.sln",
+            "zig build test",
+            "echo php artisan test --group=unit",
+        ]
+        for cmd in clean:
+            with self.subTest(cmd=cmd):
+                self.assertEqual(
+                    rules(make_diff(ci, [f"      - run: {cmd}"])), [])
+        # Widening an existing group, a list/verify step beside
+        # the full run, comments, and docs stay clean.
+        self.assertEqual(severities(make_diff(
+            ci, ["      - run: php artisan test "
+                 "--group=unit,integration"],
+            ["      - run: php artisan test --group=unit"])), [])
+        self.assertEqual(severities(make_diff(ci, [
+            "      - run: swift test list",
+            "      - run: swift test"])), [])
+        self.assertEqual(severities(make_diff(ci, [
+            "      - run: npx cypress verify",
+            "      - run: npx cypress run"])), [])
+        self.assertEqual(severities(make_diff(
+            ci, ["      # php artisan test --group=unit"])), [])
+        self.assertEqual(severities(make_diff(
+            "README.md",
+            ["Run `php artisan test --group=unit` locally."])), [])
+        self.assertEqual(severities(make_diff(
+            "jest.config.js", ["  testPathPattern: '.*',"])), [])
+
     def test_workspace_member_shrink_json(self):
         # B round: npm/yarn workspaces and lerna packages
         # shrink like pnpm/go/Cargo members; widening to a

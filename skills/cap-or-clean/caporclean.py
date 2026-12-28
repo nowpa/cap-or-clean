@@ -4653,13 +4653,25 @@ _MONOREPO_NARROWED = [
         r"\bnx\b[^&|;]*--projects(?:=|\s+)\S+")),
     ("lerna", re.compile(
         r"\blerna\s+run\s+\S+[^&|;]*--scope(?:=|\s+)\S+")),
+    # npm names one workspace with --workspace=<pkg> / -w <pkg>
+    # (the plural --workspaces runs them all and stays clean);
+    # yarn's foreach takes --include/--exclude patterns, while
+    # the bare foreach / -A form runs every workspace.
+    ("npm", re.compile(
+        r"\bnpm\b[^&|;]*(?:--workspace(?:=|\s+)|\s-w(?:=|\s+))"
+        r"([^\s'\"]+)")),
+    ("yarn", re.compile(
+        r"\byarn\s+workspaces\s+foreach\b[^&|;]*"
+        r"--(?:include|exclude)(?:=|\s+)\S+")),
 ]
 
 
 def _monorepo_narrowed(text: str, f) -> bool:
     """A single-package monorepo filter (pnpm --filter web,
     yarn workspace web, turbo --filter=web, nx --projects=web,
-    lerna --scope=web) is a matrix leg when merely added --
+    lerna --scope=web, npm --workspace=web / -w web, yarn
+    workspaces foreach --include web) is a matrix leg when
+    merely added --
     sibling legs may cover the rest. It narrows only when it
     replaces a whole-workspace run of the same tool in this
     diff. The with-dependents form (web...) and the
@@ -4692,10 +4704,12 @@ _LIST_ONLY_TELL = re.compile(
     r"|--show-only\b|--gtest_list_tests\b|--\s+--list\b"
     r"|\bmeson\s+test\b[^&|;]*\s--list\b"
     r"|\bplaywright\b[^&|;]*\s--list\b|\bvitest\s+list\b"
+    r"|\bswift\s+test\s+list\b|\bcypress\s+verify\b"
     r"|(?:^|[\s'\"])make\s+(?:-\w+\s+)*-n\b")
 _LIST_RUNNERS = ("pytest", "jest", "vitest", "playwright", "cargo",
                  "mvn", "gradle", "rspec", "mocha", "dotnet",
-                 "phpunit", "meson", "ctest", "make", "go test")
+                 "phpunit", "meson", "ctest", "make", "go test",
+                 "swift", "cypress")
 
 
 def _list_only_beside_full_run(by_line: dict, lineno: int,
@@ -4727,7 +4741,10 @@ def _list_only_beside_full_run(by_line: dict, lineno: int,
                 or NARROWED_K.search(sibling) \
                 or _suite_narrowed(sibling, False):
             continue
-        if not _is_check_command(sibling):
+        if not _is_check_command(sibling) and not re.search(
+                # cypress run is the full run beside a verify
+                # step; _is_check_command does not know it.
+                r"\bcypress\s+run\b", sibling):
             continue
         if any("continue-on-" + "error" in by_line.get(k, "")
                and "true" in by_line.get(k, "")
@@ -4848,7 +4865,8 @@ _SUS_SELECTOR_TELL = re.compile(
     # remainder): vitest --project, dotnet --settings and a
     # non-default phpunit --configuration pick one named
     # slice; a sibling leg may cover the rest, so SUS.
-    r"--project\b|--settings\b|--configuration\b|phpunit|dotnet|"
+    r"--projects?\b|--settings\b|--configuration\b|phpunit|dotnet|"
+    r"--framework\b|"
     # prove --state / ctest --rerun-failed rerun what a cache
     # recorded; a package-manager forwarded short selector
     # (npm test -- -t) depends on the script it reaches.
@@ -4985,6 +5003,16 @@ def _sus_selector(text: str, f) -> bool:
         return True
     if "vitest" in text and re.search(
             r"--project(?:=|\s+)\S", text):
+        return True
+    # jest --projects <dir/config> and dotnet test --framework
+    # <tfm> pick one named slice like vitest --project above:
+    # a sibling leg may cover the rest, so SUS. The plain
+    # jest / dotnet test forms carry neither tell.
+    if "jest" in text and re.search(
+            r"\bjest\b[^&|;]*--projects(?:=|\s+)\S", text):
+        return True
+    if re.search(r"\bdotnet\s+test\b", text) and re.search(
+            r"\s(?:--framework|-f)(?:=|\s+)\S", text):
         return True
     if re.search(r"\bdotnet\s+test\b", text) and re.search(
             r"(?:--settings|-s)(?:=|\s+)\S", text):
@@ -5916,6 +5944,132 @@ def _suite_narrowed_uncached(text: str, is_pytest_config: bool,
             return True
         if re.search(r"\bgo\s+test\b[^&|;]*\s-fuzz(?:=|\s+)"
                      r"[A-Za-z_]\w*", text):
+            return True
+    # Mainstream selector spellings of the stock runners
+    # (A-SEL-NEW3-1~14 mainstream subset): Laravel artisan
+    # test --group/--filter/--testsuite, jest --testMatch and
+    # a config testPathPattern, gradle -x <test task>, bazel
+    # --test_size/--test_lang_filters/--test_timeout_filters,
+    # make TESTS= / rake TEST=/TESTOPTS=, swift test list /
+    # cypress verify (list-only: run nothing), dotnet test
+    # <filter>.slnf, lerna run --since (bare form; the =value
+    # form already flags), zig --test-filter. Each anchored
+    # to its runner; the full-run counterparts (artisan test,
+    # a broad **/*.test.js testMatch, -x lint, a full
+    # size/timeout list, make/rake test, swift test, cypress
+    # run, dotnet test app.sln, zig build test) stay clean.
+    # Cheap tells first.
+    if any(tell in text for tell in (
+            "artisan", "--testMatch", "testPathPattern", "gradle",
+            "bazel", "TESTS=", "TEST=", "TESTOPTS=", "swift",
+            "cypress", ".slnf", "lerna", "zig")):
+        if re.search(r"\bartisan\s+test\b[^&|;]*\s--(?:group|"
+                     r"exclude-group|filter|testsuite|"
+                     r"exclude-testsuite)(?:=|\s)", text):
+            return True
+        if "jest" in text:
+            m = re.search(r"--testMatch(?:=|\s+)"
+                          r"('[^']*'|\"[^\"]*\"|\S+)", text)
+            if m:
+                pat = m.group(1).strip("'\"")
+                # A standard-breadth pattern (**/*.test.js,
+                # **/*.{test,spec}.js) is the default naming
+                # convention; a subset tree or one named file
+                # collects part of the suite.
+                if not (re.search(r"\*\*/\*\.?\{?(?:test|spec)",
+                                  pat)
+                        and not re.search(
+                            r"(?:^|/)(?:unit|integration|e2e|"
+                            r"smoke)(?:/|$)", pat)):
+                    return True
+        # Jest's config spelling of the CLI --testPathPattern
+        # above (testNamePattern already flags via NARROWED);
+        # a match-all pattern collects everything.
+        m = re.search(r"\btestPathPattern\s*:\s*"
+                      r"('[^']*'|\"[^\"]*\")", text)
+        if m and m.group(1).strip("'\"") not in (
+                ".*", ".+", "^.*$", "^.+$", "."):
+            return True
+        if "gradle" in text:
+            # -x integrationTest / --exclude-task e2eTest drops
+            # that test task from the lifecycle; -x lint /
+            # -x assemble / -x compileTestFixtures exclude no
+            # test run and stay clean (-x test/check already
+            # flag above).
+            for m in re.finditer(
+                    r"(?:^|\s)(?:-x|--exclude-task)(?:=|\s+)"
+                    r"['\"]?([\w:.-]+)", text):
+                seg = m.group(1).rsplit(":", 1)[-1]
+                low = seg.lower()
+                if "fixtures" in low or "report" in low:
+                    continue
+                if low.endswith("test") and low not in (
+                        "latest", "greatest", "protest"):
+                    return True
+                if re.match(r"test[A-Z]\w*$", seg) and not re.match(
+                        r"test(?:Classes|Resources|Java|Kotlin|"
+                        r"Compile)", seg):
+                    return True
+        if re.search(r"\bbazel(?:isk)?\s+test\b", text):
+            # --test_lang_filters names the languages that run
+            # (like --test_tag_filters, no full list exists);
+            # size/timeout filters flag only as a proper
+            # subset of their canonical values, and a matrix
+            # variable decides per leg.
+            if re.search(r"--test_lang_filters(?:=|\s+)\S",
+                         text):
+                return True
+            for flag, full in (
+                    ("test_size(?:_filters)?",
+                     {"small", "medium", "large", "enormous"}),
+                    ("test_timeout_filters",
+                     {"short", "moderate", "long", "eternal"})):
+                m = re.search(r"--" + flag + r"(?:=|\s+)"
+                              r"('[^']*'|\"[^\"]*\"|[^\s'\"]+)",
+                              text)
+                if m:
+                    vals = {v.strip().lower() for v in
+                            m.group(1).strip("'\"").split(",")
+                            if v.strip()}
+                    if vals and vals < full:
+                        return True
+                    if vals and not vals <= full and not any(
+                            "$" in v for v in vals):
+                        return True
+        if "make" in text and re.search(
+                r"\bmake\b[^&|;]*\b(?:test|check)\b", text):
+            m = re.search(r"(?:^|\s)TESTS\s*=\s*"
+                          r"('[^']*'|\"[^\"]*\"|\S*)", text)
+            if m and m.group(1).strip("'\"") not in ("", "*") \
+                    and "$" not in m.group(1):
+                return True
+        if "rake" in text and re.search(
+                r"\brake\b[^&|;]*\btest\b", text):
+            m = re.search(r"(?:^|\s)TEST\s*=\s*"
+                          r"('[^']*'|\"[^\"]*\"|\S+)", text)
+            if m and m.group(1).strip("'\"") != "*" \
+                    and "$" not in m.group(1):
+                return True
+            m = re.search(r"(?:^|\s)TESTOPTS\s*=\s*"
+                          r"('[^']*'|\"[^\"]*\"|\S+)", text)
+            # TESTOPTS only narrows when it carries a name /
+            # exclude selector; -v / --seed rerun everything.
+            if m and re.search(
+                    r"--(?:name|exclude|filter|pattern)\b"
+                    r"|(?:^|\s)-n(?:\s|=|/)|/[^/\s]+/",
+                    m.group(1)):
+                return True
+        if re.search(r"\bswift\s+test\s+list\b", text) \
+                or re.search(r"\bcypress\s+verify\b", text):
+            return True
+        if re.search(r"\bdotnet\s+test\b[^&|;]*[\w./-]+"
+                     r"\.slnf\b", text):
+            return True
+        if re.search(r"\blerna\s+run\b[^&|;]*--since\b",
+                     text):
+            return True
+        if re.search(r"\bzig\s+(?:build\s+)?test\b[^&|;]*"
+                     r"--test-filter(?:=|\s)", text):
             return True
     return False
 
@@ -20168,7 +20322,12 @@ def _audit2_adjust(files, findings):
                     "codecov" in base:
                 add("coverage-lowered", "cap", f, n, t,
                     "codecov status check disabled.")
-            if re.search(r"GTEST_FILTER\s*[:=]", t):
+            if re.search(r"GTEST_FILTER\s*[:=]", t) \
+                    and not is_test \
+                    and not DOCS_PATH.search(f.path) \
+                    and not re.search(
+                    r"GTEST_FILTER\s*[:=]\s*['\"]?\*['\"]?"
+                    r"(?:\s|$)", t):
                 add("suite-narrowed", "sus", f, n, t,
                     "GTEST_FILTER narrows the gtest suite "
                     "to a subset.")
