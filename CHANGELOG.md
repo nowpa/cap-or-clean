@@ -2,6 +2,22 @@
 
 ## v0.4.0 — Unreleased
 
+- Legacy selector spellings now flag (A-CI-25~27
+  mainstream): NUnit `--where`, MSTest `/category:`, a
+  prove test-tree subdirectory (`prove -r t/unit/`), and
+  list-only `dotnet --list-runtimes`/`--list-sdks` are CAP
+  (Bazel `--test_arg=--gtest_filter=` and bats `--filter`
+  already were); a subset-named `make test-unit`/
+  `unit-test` target is SUS. The ambiguous pardons were
+  already caught and are now locked in by tests: quoted
+  `continue-on-error: 'true'` on a check step is CAP, and
+  `pytest | tee` without pipefail is SUS (the GitHub
+  default shell's pipefail, an explicit `set -o pipefail`,
+  quoted `'false'`, and plumbing steps stay clean). Full
+  runs, widened selectors, a subset beside the full run,
+  variable shards, comments, docs, and fixtures stay
+  clean.
+
 - The remaining mainstream selector spellings now flag
   (A-SEL-NEW3 remainder): JUnit/Gradle
   `includeTags`/`excludeTags` in the build file, behave

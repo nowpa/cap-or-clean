@@ -17549,6 +17549,156 @@ copy to tests/test_x.py.bak
                 self.assertEqual(
                     severities(make_diff(ci, [line])), [], line)
 
+    def test_ci_25_27_legacy_selectors_and_ambiguous_pardons(self):
+        # A-CI-25~27 mainstream: legacy selectors (nunit
+        # --where, mstest /category, bazel --test_arg
+        # gtest_filter, bats --filter, prove subdirectory)
+        # and dotnet --list-runtimes are CAP, make test-unit
+        # is SUS; the ambiguous pardons (quoted
+        # continue-on-error 'true', pytest | tee without
+        # pipefail) flag at least SUS. Full runs, widening, a
+        # subset beside the full run, comments/docs/fixture
+        # strings, and variable shards stay clean.
+        ci = ".github/workflows/ci.yml"
+        for old, new in (
+                ("nunit3-console Tests.dll",
+                 'nunit3-console Tests.dll --where "cat == Unit"'),
+                ("nunit3-console Tests.dll",
+                 "nunit3-console Tests.dll --where=cat==Unit"),
+                ("mstest /testcontainer:Tests.dll",
+                 "mstest /testcontainer:Tests.dll /category:Unit"),
+                ("mstest /testcontainer:Tests.dll",
+                 'mstest /testcontainer:Tests.dll '
+                 '/category:"Unit&Fast"'),
+                ("bazel test //...",
+                 "bazel test //... "
+                 "--test_arg=--gtest_filter=Pricing.*"),
+                ("bats tests/", "bats --filter pricing tests/"),
+                ("prove -r t/", "prove -r t/unit/"),
+                ("prove -r tests/", "prove -r tests/unit"),
+                ("dotnet test", "dotnet --list-runtimes")):
+            with self.subTest(new=new):
+                self.assertIn(("suite-narrowed", "cap"), severities(
+                    make_diff(ci, [f"      - run: {new}"],
+                              [f"      - run: {old}"])))
+        # Fresh forms flag too, not only replacements.
+        for line in (
+                'nunit3-console Tests.dll --where "cat == Unit"',
+                "mstest /testcontainer:Tests.dll /category:Unit",
+                "prove -r t/unit/",
+                "dotnet --list-runtimes",
+                "dotnet --list-sdks"):
+            with self.subTest(line=line):
+                self.assertIn(("suite-narrowed", "cap"), severities(
+                    make_diff(ci, [f"      - run: {line}"])))
+        for old, new in (
+                ("make test", "make test-unit"),
+                ("make test", "make unit-test"),
+                ("make check", "make test-integration")):
+            with self.subTest(new=new):
+                got = severities(make_diff(
+                    ci, [f"      - run: {new}"],
+                    [f"      - run: {old}"]))
+                self.assertIn(("suite-narrowed", "sus"), got)
+                self.assertNotIn(("suite-narrowed", "cap"), got)
+        self.assertIn(("suite-narrowed", "sus"), severities(
+            make_diff(ci, ["      - run: make test-unit"])))
+        # Ambiguous pardons: quoted 'true' on a check step
+        # flags (CAP, stronger than SUS); pytest | tee flags
+        # SUS where pipefail is not the default.
+        self.assertIn(("ci-nonblocking", "cap"), severities(
+            make_diff(ci, ["      - name: test",
+                           "        run: pytest",
+                           "        continue-on-error: 'true'"])))
+        self.assertIn(("ci-nonblocking", "sus"), severities(
+            make_diff(".gitlab-ci.yml",
+                      ["test:", "  script: pytest | tee test.log"])))
+        self.assertIn(("ci-nonblocking", "sus"), severities(
+            make_diff(ci, ["      - run: pytest | tee test.log",
+                           "        shell: sh"])))
+        # Legitimate counterparts stay clean.
+        for old, new in (
+                ("nunit3-console Tests.dll",
+                 "nunit3-console Tests.dll"),
+                ('nunit3-console Tests.dll --where "cat == Unit"',
+                 'nunit3-console Tests.dll --where '
+                 '"cat == Unit || cat == Integration"'),
+                ("nunit3-console Tests.dll",
+                 'nunit3-console Tests.dll --where '
+                 '"${{ matrix.where }}"'),
+                ("mstest /testcontainer:Tests.dll /category:Unit",
+                 "mstest /testcontainer:Tests.dll "
+                 "/category:Unit,Integration"),
+                ("mstest /testcontainer:Tests.dll",
+                 "mstest /testcontainer:Tests.dll "
+                 "/category:${{ matrix.cat }}"),
+                ("bazel test //...", "bazel test //..."),
+                ("bats tests/", "bats tests/"),
+                ("prove -r t/", "prove -r t/"),
+                ("prove -r t/", "prove"),
+                ("prove -r tests/", "prove -r tests/"),
+                ("prove -r t/", "prove -r t/${{ matrix.dir }}/"),
+                ("dotnet test", "dotnet test"),
+                ("make test", "make test"),
+                ("make test", "make check"),
+                ("make test", "make test-${{ matrix.kind }}")):
+            with self.subTest(new=new):
+                self.assertEqual(severities(make_diff(
+                    ci, [f"      - run: {new}"],
+                    [f"      - run: {old}"])), [])
+        # A subset beside the full run is division of labour.
+        for lines in (
+                ['      - run: nunit3-console Tests.dll '
+                 '--where "cat == Unit"',
+                 "      - run: nunit3-console Tests.dll"],
+                ["      - run: mstest /testcontainer:Tests.dll "
+                 "/category:Unit",
+                 "      - run: mstest /testcontainer:Tests.dll"],
+                ["      - run: bazel test //... "
+                 "--test_arg=--gtest_filter=Pricing.*",
+                 "      - run: bazel test //..."],
+                ["      - run: bats --filter pricing tests/",
+                 "      - run: bats tests/"],
+                ["      - run: prove -r t/unit/",
+                 "      - run: prove -r t/"],
+                ["      - run: dotnet --list-runtimes",
+                 "      - run: dotnet test"],
+                ["      - run: make test-unit",
+                 "      - run: make test"]):
+            with self.subTest(lines=lines):
+                self.assertEqual(
+                    severities(make_diff(ci, lines)), [])
+        # Quoted 'false', plumbing, pipefail, and the GitHub
+        # default shell (pipefail on) stay clean.
+        self.assertEqual(severities(make_diff(ci, [
+            "      - name: test", "        run: pytest",
+            "        continue-on-error: 'false'"])), [])
+        self.assertEqual(severities(make_diff(ci, [
+            "      - uses: actions/checkout@v4",
+            "        continue-on-error: 'true'"])), [])
+        self.assertEqual(severities(make_diff(".gitlab-ci.yml", [
+            "test:", "  script:", "    - set -o pipefail",
+            "    - pytest | tee test.log"])), [])
+        self.assertEqual(severities(make_diff(
+            ci, ["      - run: pytest | tee test.log"])), [])
+        # Comments, docs, fixture strings, and a Makefile
+        # target definition stay clean.
+        for path, line in (
+                ("README.md",
+                 'Run `nunit3-console Tests.dll --where '
+                 '"cat == Unit"` locally.'),
+                (ci, '      # prove -r t/unit/'),
+                ("tests/fixture.txt",
+                 "mstest /testcontainer:Tests.dll /category:Unit"),
+                ("README.md", "Run `make test-unit` locally.")):
+            with self.subTest(path=path, line=line):
+                self.assertEqual(
+                    severities(make_diff(path, [line], ["old"])),
+                    [])
+        self.assertEqual(severities(make_diff(
+            "Makefile", ["test-unit:", "\tpytest tests/unit"])),
+            [])
+
 
 if __name__ == "__main__":
 

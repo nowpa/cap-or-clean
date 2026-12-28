@@ -4589,8 +4589,8 @@ def _groups_widened(f, text: str) -> bool:
 _SELECTOR_VALUE = re.compile(
     r"(\s-k|\s-m|--testPathPattern|--testNamePattern|\s-test\.run|\s-run|"
     r"--testsuite|--group|--filter|--tests|--test|--tags?|--only|"
-    r"--include|--name|"
-    r"-Dtest)(?:=|\s+)('[^']*'|\"[^\"]*\"|\S+)")
+    r"--include|--name|--where|/category|"
+    r"-Dtest)(?:=|\s+|:)('[^']*'|\"[^\"]*\"|\S+)")
 _SELECTOR_SPLIT = re.compile(r"\bor\b|\||,")
 
 
@@ -4619,7 +4619,7 @@ def _selector_alternatives(text: str) -> dict:
 _SELECTOR_TELL = re.compile(
     r"-k|-m|--testPathPattern|--testNamePattern|-run|-test\.run|"
     r"--testsuite|--group|--filter|--tests|--test|--tag|--only|"
-    r"--include|--name|"
+    r"--include|--name|--where|/category|"
     r"-Dtest|--example|unittest")
 
 
@@ -4744,6 +4744,7 @@ _SHARD_LITERAL = re.compile(
 _LIST_ONLY_TELL = re.compile(
     r"--collect-only\b|--setup-plan\b|--setup-only\b|--listTests\b"
     r"|--list-tests\b|--list-groups\b|--list-suites\b|--dry-run\b"
+    r"|--list-runtimes\b|--list-sdks\b"
     r"|--show-only\b|--gtest_list_tests\b|--\s+--list\b"
     r"|\bmeson\s+test\b[^&|;]*\s--list\b"
     r"|\bplaywright\b[^&|;]*\s--list\b|\bvitest\s+list\b"
@@ -4922,7 +4923,10 @@ _SUS_SELECTOR_TELL = re.compile(
     # slice a sibling leg may cover, so SUS (the default /
     # full-run forms stay clean).
     r"GTEST_TOTAL_SHARDS|cucumber|nextest|--preset\b|xcodebuild|"
-    r"moon|ansible|molecule")
+    r"moon|ansible|molecule|"
+    # make test-unit and kin (A-CI-25~27): a subset-named make
+    # target may be one leg beside the full gate, so SUS.
+    r"\bmake\b")
 
 
 _HIDDEN_SELECTOR = re.compile(
@@ -5123,6 +5127,17 @@ def _sus_selector(text: str, f) -> bool:
                       r"['\"]?([\w.-]+)", text)
         if m and m.group(1) != "default":
             return True
+    # make test-unit / unit-test and kin (A-CI-25~27): the
+    # target name promises one slice of the suite; a sibling
+    # full gate may still cover the rest, so SUS not CAP. The
+    # full targets (make test/check) and a variable target
+    # (make test-${{ matrix.kind }}) carry no literal slice.
+    if "make" in text and re.search(
+            r"\bmake\b[^&|;]*\b(?:(?:tests?|check)[-_]"
+            r"(?:unit|integration|e2e|smoke|slow|fast)|"
+            r"(?:unit|integration|e2e|smoke)[-_]tests?)\b",
+            text):
+        return True
     if "GTEST_TOTAL_SHARDS" in text:
         # A literal shard count > 1 runs one slice of the gtest
         # suite (env form of --shard=1/4); 1/1 and a matrix
@@ -5535,7 +5550,8 @@ def _suite_narrowed_uncached(text: str, is_pytest_config: bool,
     if any(tell in text for tell in
            ("nextest", "meson", "-exec", "zig", "ng test",
             "crystal", "buck2", "phpunit", "bats", "stack test",
-            "test-storybook", "nunit", "vstest")):
+            "test-storybook", "nunit", "vstest", "mstest",
+            "MSTest", "--list-runtimes", "--list-sdks")):
         # Secondary-runner selectors (A-SEL-NEW2 remainder):
         # stack forwards hspec args, storybook filters by tag,
         # NUnit/VSTest name the subset outright. Full-run forms
@@ -5548,6 +5564,33 @@ def _suite_narrowed_uncached(text: str, is_pytest_config: bool,
                 "--includeTags" in text or "--excludeTags" in text):
             return True
         if "nunit" in text and "--testlist" in text:
+            return True
+        # Legacy selectors (A-CI-25~27): NUnit's --where TSL
+        # and MSTest's /category name the subset outright,
+        # like --testlist / TestCaseFilter beside them. A
+        # variable value (matrix leg decides) and a match-all
+        # --where stay clean; widening is pardoned above via
+        # _selector_widened.
+        if "nunit" in text:
+            m = re.search(r"--where(?:=|\s+)"
+                          r"('[^']*'|\"[^\"]*\"|\S+)", text)
+            if m and "$" not in m.group(1) and \
+                    m.group(1).strip("'\"") not in (
+                        ".*", ".+", "^.*$", "^.+$"):
+                return True
+        if re.search(r"\bmstest\b", text, re.IGNORECASE):
+            m = re.search(r"/category\s*[:=]\s*"
+                          r"('[^']*'|\"[^\"]*\"|[^\s]+)",
+                          text, re.IGNORECASE)
+            if m and "$" not in m.group(1):
+                return True
+        # dotnet --list-runtimes/--list-sdks prints the
+        # installed runtimes and runs no test at all
+        # (A-CI-25~27): list-only like --list-tests, pardoned
+        # beside a real dotnet test run.
+        if "dotnet" in text and re.search(
+                r"\bdotnet\b[^&|;]*--list-(?:runtimes|sdks)\b",
+                text):
             return True
         if "vstest" in text and re.search(
                 r"/(?:Tests|TestCaseFilter)\s*:", text):
@@ -6029,9 +6072,11 @@ def _suite_narrowed_uncached(text: str, is_pytest_config: bool,
                         for s in segs):
                     return True
         # prove names the subset as a single test-file
-        # positional (prove t/pricing.t, also after flags);
-        # the whole tree (prove, prove -r t/, prove t/) and
-        # --state reruns (SUS, handled above) stay clean here.
+        # positional (prove t/pricing.t, also after flags) or
+        # a subdirectory of the test tree (prove -r t/unit/,
+        # A-CI-25~27); the whole tree (prove, prove -r t/,
+        # prove t/, prove -r tests/) and --state reruns (SUS,
+        # handled above) stay clean here.
         for m in re.finditer(r"\bprove\b([^&|;]*)", text):
             toks = m.group(1).split()
             i = 0
@@ -6062,6 +6107,12 @@ def _suite_narrowed_uncached(text: str, is_pytest_config: bool,
                 if re.fullmatch(r"[\w./-]+\.(?:t|pl|pm)", tok) \
                         or ("/" in tok
                             and re.search(r"\.[\w]+$", tok)):
+                    return True
+                segs = [s for s in tok.lstrip("./").split("/")
+                        if s]
+                if len(segs) >= 2 and segs[0] in (
+                        "t", "tests", "test", "spec", "xt") \
+                        and "*" not in tok:
                     return True
         if re.search(r"\b(?:test_local|test_dir|test_package)"
                      r"\s*\([^)]*\bfilter\s*=", text) or re.search(
@@ -21160,6 +21211,26 @@ _RUNNER_FAMILIES = (
     ("molecule", re.compile(r"\bmolecule\s+test\b"),
      re.compile(r"(?:--scenario-name|-s)(?:=|\s+)"
                 r"(?!default\b)")),
+    # Legacy runners (A-CI-25~27): the same beside-the-full-
+    # run pardon for nunit/mstest/bazel/bats/prove selectors
+    # and a subset-named make target; replacing the full run
+    # keeps the finding.
+    ("nunit", re.compile(r"\bnunit(?:3)?(?:-console)?\b"),
+     re.compile(r"--where\b|--testlist\b|--test(?:=|\s)")),
+    ("mstest", re.compile(r"\bmstest\b", re.IGNORECASE),
+     re.compile(r"/category\s*[:=]", re.IGNORECASE)),
+    ("bazel", re.compile(r"\bbazel(?:isk)?\s+test\b"),
+     re.compile(r"--test_arg\b|--test_filter\b|"
+                r"--test_tag_filters\b|--gtest_filter")),
+    ("bats", re.compile(r"\bbats\b"),
+     re.compile(r"--(?:negative-)?filter(?:-tags)?\b")),
+    ("prove", re.compile(r"\bprove\b"),
+     re.compile(r"(?:^|\s)(?:\./)?(?:t|tests?|spec|xt)/"
+                r"[\w./-]+")),
+    ("make", re.compile(r"\bmake\s+(?:tests?|check)\b"),
+     re.compile(r"\b(?:(?:tests?|check)[-_]"
+                r"(?:unit|integration|e2e|smoke|slow|fast)|"
+                r"(?:unit|integration|e2e|smoke)[-_]tests?)\b")),
 )
 
 
