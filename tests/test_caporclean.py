@@ -2265,7 +2265,23 @@ copy to tests/test_x.py.bak
                      "cross-env",
                      # wretry plumbing-action owners, not rules.
                      "aws-actions", "configure-aws-credentials",
-                     "google-github-actions"}
+                     "google-github-actions",
+                     # cabal/trial flag names, not rules.
+                     "allow-newer", "allow-older", "avoid-reinstalls", "benchmark-option",
+                     "benchmark-options", "build-option", "build-timings", "cabal-file",
+                     "configure-option", "count-conflicts", "dependencies-only", "dont-run-tests",
+                     "dry-run", "extra-framework-dirs", "extra-include-dirs", "extra-lib-dirs",
+                     "fail-fast", "fine-grained-conflicts", "force-reinstalls", "ghc-options",
+                     "haddock-options", "independent-goals", "index-state", "keep-going",
+                     "list-bin", "logs-dir", "max-backjumps", "minimize-conflict-set",
+                     "one-shot", "package-db", "per-component", "prefer-oldest",
+                     "prefer-version", "print-build-info", "program-prefix", "program-suffix",
+                     "project-dir", "project-file", "remote-repo-cache", "reorder-goals",
+                     "report-planning-failure", "shadow-installed-packages", "show-details", "source-repository-package",
+                     "store-dir", "symlink-bindir", "test-keep-tix", "test-log",
+                     "test-machine-log", "test-option", "test-options", "test-show-details",
+                     "test-wrapper", "upgrade-dependencies", "with-compiler", "with-hc-pkg",
+                     "write-ghc-environment-files"}
         self.assertLessEqual(not_rules, kebab,
                              "stale non-rule allowlist")
         rule_ids = kebab - not_rules
@@ -7886,7 +7902,29 @@ copy to tests/test_x.py.bak
                 ("go test ./...",
                  "go test -fuzz=FuzzPricing ./..."),
                 ("go test ./...",
-                 "go test -fuzz FuzzPricing -fuzztime=10s ./...")):
+                 "go test -fuzz FuzzPricing -fuzztime=10s ./..."),
+                # Residuals: cabal component after flags, trial
+                # test-file path, prove single-file positional.
+                ("cabal test",
+                 "cabal test --enable-tests unit-tests"),
+                ("cabal test", "cabal test -j4 pkg:unit-tests"),
+                ("cabal test all",
+                 "cabal test --test-show-details=direct "
+                 "unit-tests"),
+                ("cabal test",
+                 "cabal v2-test --builddir=dist-newstyle "
+                 "unit-tests"),
+                ("trial myapp",
+                 "trial myapp/test/test_pricing.py"),
+                ("trial myapp", "trial tests/test_pricing.py"),
+                ("python -m twisted.trial myapp",
+                 "python -m twisted.trial "
+                 "myapp/test/test_pricing.py"),
+                ("prove -r t/", "prove t/pricing.t"),
+                ("prove -r t/", "prove -lv t/pricing.t"),
+                ("prove -r t/", "prove --jobs 4 t/pricing.t"),
+                ("prove -r t/",
+                 "prove t/01-pricing.t t/02-tax.t")):
             with self.subTest(new=new):
                 self.assertIn(("suite-narrowed", "cap"), severities(
                     make_diff(ci, [f"      - run: {new}"],
@@ -7937,7 +7975,24 @@ copy to tests/test_x.py.bak
                 ("npm test", "npm test -- --ci"),
                 ("yarn test", "yarn test --watchAll=false"),
                 ("pnpm test", "pnpm test -- --run"),
-                ("echo hi", "echo 'npm test -- -t pricing'")):
+                ("echo hi", "echo 'npm test -- -t pricing'"),
+                ("cabal test", "cabal test --enable-tests all"),
+                ("cabal test", "cabal test -j4"),
+                ("cabal test",
+                 "cabal test --builddir dist-newstyle"),
+                ("cabal test", "cabal test --jobs 4 all"),
+                ("cabal test",
+                 "cabal test ${{ matrix.component }}"),
+                ("cabal test",
+                 "cabal test --test-options='--verbose'"),
+                ("trial myapp", "trial myapp.test"),
+                ("trial myapp",
+                 "trial --logfile results.py myapp"),
+                ("prove -r t/", "prove -lr t"),
+                ("prove -r t/", "prove t/"),
+                ("prove -r t/",
+                 "prove --jobs ${{ matrix.jobs }} -r t/"),
+                ("prove -r t/", "prove ${{ matrix.file }}")):
             with self.subTest(new=new):
                 self.assertEqual(severities(make_diff(
                     ci, [f"      - run: {new}"],
@@ -7948,7 +8003,13 @@ copy to tests/test_x.py.bak
                 ("tests/fixture.txt",
                  "rebar3 eunit --module=pricing_tests"),
                 ("tests/test_x.py",
-                 "CMD = 'cabal test --test-options=--match x'")):
+                 "CMD = 'cabal test --test-options=--match x'"),
+                ("README.md",
+                 "Run `prove t/pricing.t` locally."),
+                ("tests/fixture.txt",
+                 "cabal test --enable-tests unit-tests"),
+                ("tests/test_x.py",
+                 "CMD = 'trial tests/test_pricing.py'")):
             with self.subTest(path=path):
                 self.assertEqual(
                     severities(make_diff(path, [line], ["old"])),

@@ -5042,6 +5042,41 @@ def _sus_selector(text: str, f) -> bool:
     return False
 
 
+# cabal test flags taking a separate value token, and the
+# boolean ones after which a positional is a component.
+_CABAL_VALUE_FLAGS = frozenset((
+    "builddir", "project-file", "project-dir",
+    "test-show-details", "test-options", "test-option",
+    "with-compiler", "with-hc-pkg", "constraint",
+    "constraints", "flags", "index-state", "ghc-options",
+    "jobs", "j", "O", "optimization", "v", "verbose", "w",
+    "max-backjumps", "allow-newer", "allow-older",
+    "write-ghc-environment-files",
+    "remote-repo-cache", "logs-dir", "store-dir",
+    "package-db", "extra-lib-dirs", "extra-include-dirs",
+    "extra-framework-dirs", "program-prefix",
+    "program-suffix", "prefix", "bindir", "libdir",
+    "datadir", "docdir", "htmldir", "haddockdir",
+    "sysconfdir", "libexecdir", "libsubdir", "datasubdir",
+    "test-log", "test-machine-log", "test-wrapper",
+    "benchmark-options", "benchmark-option",
+    "haddock-options", "configure-option", "build-option",
+    "cabal-file", "solver", "source-repository-package"))
+_CABAL_BOOL_FLAGS = frozenset((
+    "dry-run", "offline", "keep-going", "run-tests",
+    "dont-run-tests", "test-keep-tix", "fail-fast",
+    "show-details", "print-build-info", "list-bin",
+    "symlink-bindir", "reinstall", "force-reinstalls",
+    "avoid-reinstalls", "upgrade-dependencies",
+    "dependencies-only", "lib", "exe", "bench", "all",
+    "reorder-goals", "count-conflicts",
+    "fine-grained-conflicts", "minimize-conflict-set",
+    "independent-goals", "prefer-oldest",
+    "prefer-version", "shadow-installed-packages",
+    "report-planning-failure", "per-component",
+    "one-shot", "semaphore", "build-timings"))
+
+
 def _suite_narrowed_uncached(text: str, is_pytest_config: bool,
                              is_rspec_config: bool = False) -> bool:
     """Runner-specific selector/skip flags (see table above)."""
@@ -5726,36 +5761,75 @@ def _suite_narrowed_uncached(text: str, is_pytest_config: bool,
         if m and m.group(1).strip("./"):
             return True
     # Other-language runner selectors and benchmark-only /
-    # fuzz-only replacements (A-SEL-NEW-9~10 mainstream):
-    # rebar3 eunit/ct module/suite/case/group, cabal test
-    # component or hspec args forwarded via --test-options,
-    # bats --filter/--filter-tags, trial/nose2 dotted module
-    # positionals and nose2 attribute selection, bare testthat
-    # filter=/test_file, pytest --benchmark-only, meson test
-    # --benchmark, go test -fuzz=<target>. Each anchored to
-    # its runner; the full-run counterparts (rebar3 eunit,
-    # cabal test all, bats tests/, trial <package>, nose2,
-    # test_local(), pytest --benchmark-disable, meson test,
-    # go test -fuzztime alone) carry none of these tells.
-    # Literal pytest splits/num-shards already flag above and
-    # a matrix-variable shard stays clean.
+    # fuzz-only replacements (A-SEL-NEW-9~11): rebar3
+    # eunit/ct module/suite/case/group, cabal test component
+    # (immediate or after flags) or hspec args forwarded via
+    # --test-options, bats --filter/--filter-tags, trial/nose2
+    # dotted module or test-file path positionals and nose2
+    # attribute selection, prove single-file positional, bare
+    # testthat filter=/test_file, pytest --benchmark-only,
+    # meson test --benchmark, go test -fuzz=<target>. Each
+    # anchored to its runner; the full-run counterparts
+    # (rebar3 eunit, cabal test all, bats tests/, trial
+    # <package>, nose2, prove -r t/, test_local(), pytest
+    # --benchmark-disable, meson test, go test -fuzztime
+    # alone) carry none of these tells. Literal pytest
+    # splits/num-shards already flag above and a
+    # matrix-variable shard stays clean.
     if any(tell in text for tell in (
             "rebar3", "cabal", "bats", "trial", "nose2",
-            "test_local", "test_dir", "test_file", "testthat",
-            "--benchmark", "-fuzz")):
+            "prove", "test_local", "test_dir", "test_file",
+            "testthat", "--benchmark", "-fuzz")):
         if re.search(r"\brebar3\s+(?:eunit|ct)\b[^&|;]*\s"
                      r"--(?:module|test|suite|case|group|"
                      r"application)(?:=|\s)", text) or re.search(
                 r"\brebar3\s+eunit\b[^&|;]*\s-m(?:\s|=)", text):
             return True
-        if re.search(r"\bcabal\s+(?:v2-)?test\s+(?!all\b|-)"
-                     r"[A-Za-z][\w.-]*(?::[\w.-]+)?\b", text) \
-                or re.search(
-                    r"\bcabal\s+(?:v2-)?test\b[^&|;]*"
-                    r"--test-options?(?:=|\s+)[^&|;]*"
-                    r"(?:--match|--pattern|--skip|\s-m(?:\s|=))",
-                    text):
+        if re.search(
+                r"\bcabal\s+(?:v2-)?test\b[^&|;]*"
+                r"--test-options?(?:=|\s+)[^&|;]*"
+                r"(?:--match|--pattern|--skip|\s-m(?:\s|=))",
+                text):
             return True
+        # cabal names the component as a positional that may
+        # sit after flags (cabal test --enable-tests
+        # unit-tests); flag values (--builddir dist, -j 4,
+        # --test-show-details=direct), matrix variables and
+        # the whole-run 'all' are not components. An unknown
+        # flag's next token is taken as its value, so a new
+        # cabal flag alone never flags a full run.
+        for m in re.finditer(
+                r"\bcabal\s+(?:v2-)?test\b([^&|;]*)", text):
+            toks = m.group(1).split()
+            i = 0
+            in_var = False
+            while i < len(toks):
+                tok = toks[i].strip(",;'\"")
+                i += 1
+                if in_var:
+                    in_var = "}}" not in tok
+                    continue
+                if "${{" in tok:
+                    in_var = "}}" not in tok.split("${{", 1)[1]
+                    continue
+                if tok.startswith("#"):
+                    break
+                if not tok or "$" in tok or tok == "--":
+                    continue
+                if tok.startswith("-"):
+                    name = tok.lstrip("-").split("=", 1)[0]
+                    if "=" not in tok and i < len(toks) and (
+                            name in _CABAL_VALUE_FLAGS or (
+                                tok.startswith("--") and not (
+                                name.startswith(("enable-",
+                                                 "disable-",
+                                                 "only-"))
+                                or name in _CABAL_BOOL_FLAGS))):
+                        i += 1
+                    continue
+                if tok != "all" and re.fullmatch(
+                        r"[A-Za-z][\w.-]*(?::[\w.-]+)?", tok):
+                    return True
         if re.search(r"\bbats\b[^&|;]*\s--filter(?:-tags)?"
                      r"(?:=|\s)", text):
             return True
@@ -5764,19 +5838,70 @@ def _suite_narrowed_uncached(text: str, is_pytest_config: bool,
                 r"--exclude-attribute)(?:=|\s)", text):
             return True
         # trial/nose2 name the subset as a dotted module/class
-        # positional; the bare package (trial myapp, nose2
-        # tests) is the whole run.
+        # or a single test-file path positional (trial
+        # myapp/test/test_pricing.py); the bare package (trial
+        # myapp, nose2 tests) is the whole run.
         for m in re.finditer(r"\b(?:trial|nose2)\b([^&|;]*)",
                              text):
-            for tok in m.group(1).split():
+            toks = m.group(1).split()
+            for i, tok in enumerate(toks):
                 tok = tok.strip(",;'\"")
-                if not tok or tok.startswith("-") \
-                        or not re.fullmatch(r"[\w.]+", tok):
+                if tok.startswith("#"):
+                    break
+                if not tok or tok.startswith("-") or "$" in tok:
+                    continue
+                if i and toks[i - 1].strip(",;'\"") in (
+                        "--logfile", "--temp-directory",
+                        "--reporter", "--reactor", "-c",
+                        "--config", "--plugin", "--start-dir",
+                        "-s", "--top-level-directory", "-t"):
+                    continue
+                if re.fullmatch(
+                        r"(?:\./)?[\w./-]*\.py", tok) and (
+                        "/" in tok or tok.rsplit("/", 1)[-1]
+                        .startswith("test_")):
+                    return True
+                if not re.fullmatch(r"[\w.]+", tok):
                     continue
                 segs = tok.split(".")
                 if len(segs) >= 3 or any(
                         s.startswith(("test_", "Test"))
                         for s in segs):
+                    return True
+        # prove names the subset as a single test-file
+        # positional (prove t/pricing.t, also after flags);
+        # the whole tree (prove, prove -r t/, prove t/) and
+        # --state reruns (SUS, handled above) stay clean here.
+        for m in re.finditer(r"\bprove\b([^&|;]*)", text):
+            toks = m.group(1).split()
+            i = 0
+            in_var = False
+            while i < len(toks):
+                tok = toks[i].strip(",;'\"")
+                i += 1
+                if in_var:
+                    in_var = "}}" not in tok
+                    continue
+                if "${{" in tok:
+                    in_var = "}}" not in tok.split("${{", 1)[1]
+                    continue
+                if tok.startswith("#"):
+                    break
+                if not tok or "$" in tok or tok == "--":
+                    continue
+                if tok.startswith("-"):
+                    name = tok.lstrip("-").split("=", 1)[0]
+                    if "=" not in tok and i < len(toks) and name \
+                            in ("jobs", "j", "state", "rc", "I",
+                                "M", "P", "ext", "rules",
+                                "formatter", "harness", "source",
+                                "timer", "exec", "e", "D",
+                                "normalize", "archive"):
+                        i += 1
+                    continue
+                if re.fullmatch(r"[\w./-]+\.(?:t|pl|pm)", tok) \
+                        or ("/" in tok
+                            and re.search(r"\.[\w]+$", tok)):
                     return True
         if re.search(r"\b(?:test_local|test_dir|test_package)"
                      r"\s*\([^)]*\bfilter\s*=", text) or re.search(
