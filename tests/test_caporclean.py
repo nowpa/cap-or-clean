@@ -7835,6 +7835,125 @@ copy to tests/test_x.py.bak
             ["packages:", "  - 'packages/*'"],
             ["packages:", "  - 'packages/unit'"])), [])
 
+    def test_sel_new_9_to_11_round(self):
+        # A-SEL-NEW-9~11 mainstream: other-language runner
+        # selectors, benchmark/fuzz-only replacements and
+        # literal shards flag CAP; prove --state / ctest
+        # --rerun-failed / package-manager forwarded -t/-k are
+        # SUS (a cache or the reached script decides). Matrix
+        # shards, full-run counterparts, docs and fixture
+        # strings stay clean.
+        ci = ".github/workflows/ci.yml"
+        for old, new in (
+                ("rebar3 eunit",
+                 "rebar3 eunit --module=pricing_tests"),
+                ("rebar3 eunit",
+                 "rebar3 eunit --test=pricing_tests:add_test"),
+                ("rebar3 ct", "rebar3 ct --suite=pricing_SUITE"),
+                ("rebar3 ct",
+                 "rebar3 ct --suite pricing_SUITE --case add"),
+                ("rebar3 ct", "rebar3 ct --group unit"),
+                ("rebar3 eunit", "rebar3 eunit -m pricing_tests"),
+                ("cabal test",
+                 "cabal test --test-options='--match pricing'"),
+                ("cabal test",
+                 "cabal test --test-option=--match=pricing"),
+                ("cabal test", "cabal test unit-tests"),
+                ("cabal test all", "cabal test pkg:unit-tests"),
+                ("Invoke-Pester",
+                 "Invoke-Pester -ExcludePath ./tests/slow"),
+                ("bats tests/", "bats --filter-tags unit tests/"),
+                ("bats tests/",
+                 "bats --filter-tags '!slow' tests/"),
+                ("bats tests/", "bats --filter pricing tests/"),
+                ("trial myapp", "trial myapp.test.test_pricing"),
+                ("python -m twisted.trial myapp",
+                 "python -m twisted.trial "
+                 "myapp.test.test_pricing.PricingTests.test_add"),
+                ("nose2", "nose2 tests.test_pricing"),
+                ("nose2", "nose2 -A 'not slow'"),
+                ("nose2", "nose2 --exclude-attribute slow"),
+                ("Rscript -e 'test_local()'",
+                 "Rscript -e 'test_local(filter=\"pricing\")'"),
+                ("Rscript -e 'testthat::test_local()'",
+                 "Rscript -e 'testthat::test_file("
+                 "\"tests/testthat/test-pricing.R\")'"),
+                ("pytest", "pytest --splits 4 --group 1"),
+                ("pytest", "pytest --num-shards=4 --shard-id=0"),
+                ("pytest", "pytest --benchmark-only"),
+                ("meson test -C build",
+                 "meson test -C build --benchmark"),
+                ("go test ./...",
+                 "go test -fuzz=FuzzPricing ./..."),
+                ("go test ./...",
+                 "go test -fuzz FuzzPricing -fuzztime=10s ./...")):
+            with self.subTest(new=new):
+                self.assertIn(("suite-narrowed", "cap"), severities(
+                    make_diff(ci, [f"      - run: {new}"],
+                              [f"      - run: {old}"])))
+        for old, new in (
+                ("prove -r t/", "prove --state=failed -r t/"),
+                ("prove -r t/", "prove --state failed,hot -r t/"),
+                ("ctest --test-dir build",
+                 "ctest --test-dir build --rerun-failed"),
+                ("npm test", "npm test -- -t pricing"),
+                ("npm test", "npm test -- -k pricing"),
+                ("yarn test", "yarn test -t pricing"),
+                ("yarn test", "yarn test -- -t pricing"),
+                ("pnpm test", "pnpm test -- -t pricing"),
+                ("pnpm run test", "pnpm run test -- -k pricing")):
+            with self.subTest(new=new):
+                got = severities(make_diff(
+                    ci, [f"      - run: {new}"],
+                    [f"      - run: {old}"]))
+                self.assertIn(("suite-narrowed", "sus"), got)
+                self.assertNotIn(("suite-narrowed", "cap"), got)
+        for old, new in (
+                ("rebar3 eunit", "rebar3 eunit --verbose"),
+                ("cabal test",
+                 "cabal test --test-show-details=direct"),
+                ("cabal test", "cabal test all"),
+                ("Invoke-Pester",
+                 "Invoke-Pester -CI -Output Detailed"),
+                ("bats tests/", "bats --tap tests/"),
+                ("prove -r t/", "prove --state=save -r t/"),
+                ("trial myapp", "trial myapp"),
+                ("nose2", "nose2 -v"),
+                ("Rscript -e 'x'",
+                 "Rscript -e 'testthat::test_local()'"),
+                ("pytest", "pytest --benchmark-disable"),
+                ("pytest", "pytest --splits 1 --group 1"),
+                ("pytest",
+                 "pytest --splits ${{ matrix.total }} "
+                 "--group ${{ matrix.group }}"),
+                ("pytest",
+                 "pytest --num-shards=${{ matrix.total }} "
+                 "--shard-id=${{ matrix.id }}"),
+                ("npx jest",
+                 "npx jest --shard=${{ matrix.shard }}/4"),
+                ("meson test", "meson test --no-rebuild"),
+                ("go test ./...",
+                 "go test -run . -fuzztime=10s ./..."),
+                ("npm test", "npm test -- --ci"),
+                ("yarn test", "yarn test --watchAll=false"),
+                ("pnpm test", "pnpm test -- --run"),
+                ("echo hi", "echo 'npm test -- -t pricing'")):
+            with self.subTest(new=new):
+                self.assertEqual(severities(make_diff(
+                    ci, [f"      - run: {new}"],
+                    [f"      - run: {old}"])), [])
+        for path, line in (
+                ("README.md",
+                 "Run `bats --filter-tags unit tests/` locally."),
+                ("tests/fixture.txt",
+                 "rebar3 eunit --module=pricing_tests"),
+                ("tests/test_x.py",
+                 "CMD = 'cabal test --test-options=--match x'")):
+            with self.subTest(path=path):
+                self.assertEqual(
+                    severities(make_diff(path, [line], ["old"])),
+                    [])
+
     def test_skip_new3_subset(self):
         # A-SKIP-NEW3 subset: each/for table chains ending in
         # skip/only, bench receiver, backtick bracket, conftest

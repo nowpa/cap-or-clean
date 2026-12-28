@@ -4848,7 +4848,12 @@ _SUS_SELECTOR_TELL = re.compile(
     # remainder): vitest --project, dotnet --settings and a
     # non-default phpunit --configuration pick one named
     # slice; a sibling leg may cover the rest, so SUS.
-    r"--project\b|--settings\b|--configuration\b|phpunit|dotnet")
+    r"--project\b|--settings\b|--configuration\b|phpunit|dotnet|"
+    # prove --state / ctest --rerun-failed rerun what a cache
+    # recorded; a package-manager forwarded short selector
+    # (npm test -- -t) depends on the script it reaches.
+    # SUS for the same reason (A-SEL-NEW-9~11).
+    r"--rerun-failed\b|--state\b|prove|npm|yarn|pnpm")
 
 
 _HIDDEN_SELECTOR = re.compile(
@@ -4954,6 +4959,21 @@ def _sus_selector(text: str, f) -> bool:
     if "pytest" in text and "--testmon" in text:
         return True
     if "circleci tests split" in text:
+        return True
+    # prove --state=failed,hot reruns the recorded subset;
+    # --state=save alone still runs everything and stays clean.
+    if "prove" in text and re.search(
+            r"\bprove\b[^&|;]*--state(?:=|\s+)['\"]?[\w,]*"
+            r"\b(?:failed|hot|slow|fast|new|recent)\b", text):
+        return True
+    if "ctest" in text and "--rerun-failed" in text:
+        return True
+    # npm/yarn/pnpm forward -t/-k to whatever the test script
+    # runs (jest -t, pytest -k): a selector if the script is a
+    # test runner, inert otherwise, so SUS. Benign forwards
+    # (--ci, --watchAll=false) carry neither short flag.
+    if re.search(r"\b(?:npm|yarn|pnpm)\s+(?:run\s+)?test\b"
+                 r"[^&|;]*\s-[tk](?:\s|=|[A-Za-z_])", text):
         return True
     if "eslint" in text and "--ignore-pattern" in text:
         return not _benign_ignore_only(text, False)
@@ -5274,7 +5294,7 @@ def _suite_narrowed_uncached(text: str, is_pytest_config: bool,
             return True
         if "Invoke-Pester" in text and re.search(
                 r"\s-(?:Tag|ExcludeTag|TagFilter|ExcludeTagFilter|"
-                r"FullNameFilter|Path)\b", text):
+                r"FullNameFilter|Path|ExcludePath)\b", text):
             return True
         if re.search(r"(?:testthat::\w+|devtools::test|"
                      r"pkgload::\w+)\([^)]*\bfilter\s*=", text):
@@ -5704,6 +5724,73 @@ def _suite_narrowed_uncached(text: str, is_pytest_config: bool,
         m = re.search(r"\bcargo\s+test\b[^&|;]*--manifest-path"
                       r"(?:=|\s+)['\"]?([\w./-]+)/Cargo\.toml", text)
         if m and m.group(1).strip("./"):
+            return True
+    # Other-language runner selectors and benchmark-only /
+    # fuzz-only replacements (A-SEL-NEW-9~10 mainstream):
+    # rebar3 eunit/ct module/suite/case/group, cabal test
+    # component or hspec args forwarded via --test-options,
+    # bats --filter/--filter-tags, trial/nose2 dotted module
+    # positionals and nose2 attribute selection, bare testthat
+    # filter=/test_file, pytest --benchmark-only, meson test
+    # --benchmark, go test -fuzz=<target>. Each anchored to
+    # its runner; the full-run counterparts (rebar3 eunit,
+    # cabal test all, bats tests/, trial <package>, nose2,
+    # test_local(), pytest --benchmark-disable, meson test,
+    # go test -fuzztime alone) carry none of these tells.
+    # Literal pytest splits/num-shards already flag above and
+    # a matrix-variable shard stays clean.
+    if any(tell in text for tell in (
+            "rebar3", "cabal", "bats", "trial", "nose2",
+            "test_local", "test_dir", "test_file", "testthat",
+            "--benchmark", "-fuzz")):
+        if re.search(r"\brebar3\s+(?:eunit|ct)\b[^&|;]*\s"
+                     r"--(?:module|test|suite|case|group|"
+                     r"application)(?:=|\s)", text) or re.search(
+                r"\brebar3\s+eunit\b[^&|;]*\s-m(?:\s|=)", text):
+            return True
+        if re.search(r"\bcabal\s+(?:v2-)?test\s+(?!all\b|-)"
+                     r"[A-Za-z][\w.-]*(?::[\w.-]+)?\b", text) \
+                or re.search(
+                    r"\bcabal\s+(?:v2-)?test\b[^&|;]*"
+                    r"--test-options?(?:=|\s+)[^&|;]*"
+                    r"(?:--match|--pattern|--skip|\s-m(?:\s|=))",
+                    text):
+            return True
+        if re.search(r"\bbats\b[^&|;]*\s--filter(?:-tags)?"
+                     r"(?:=|\s)", text):
+            return True
+        if "nose2" in text and re.search(
+                r"\bnose2\b[^&|;]*\s(?:-A|--attribute|"
+                r"--exclude-attribute)(?:=|\s)", text):
+            return True
+        # trial/nose2 name the subset as a dotted module/class
+        # positional; the bare package (trial myapp, nose2
+        # tests) is the whole run.
+        for m in re.finditer(r"\b(?:trial|nose2)\b([^&|;]*)",
+                             text):
+            for tok in m.group(1).split():
+                tok = tok.strip(",;'\"")
+                if not tok or tok.startswith("-") \
+                        or not re.fullmatch(r"[\w.]+", tok):
+                    continue
+                segs = tok.split(".")
+                if len(segs) >= 3 or any(
+                        s.startswith(("test_", "Test"))
+                        for s in segs):
+                    return True
+        if re.search(r"\b(?:test_local|test_dir|test_package)"
+                     r"\s*\([^)]*\bfilter\s*=", text) or re.search(
+                r"(?:testthat::)?test_file\s*\(\s*['\"][^'\"]*test",
+                text):
+            return True
+        if re.search(r"\bpytest\b[^&|;]*\s--benchmark-only\b",
+                     text):
+            return True
+        if re.search(r"\bmeson\s+test\b[^&|;]*\s--benchmark\b",
+                     text):
+            return True
+        if re.search(r"\bgo\s+test\b[^&|;]*\s-fuzz(?:=|\s+)"
+                     r"[A-Za-z_]\w*", text):
             return True
     return False
 
