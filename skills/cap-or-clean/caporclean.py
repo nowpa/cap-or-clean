@@ -3801,6 +3801,21 @@ def _assert_pair(removed: str, added: str, added_other: str,
             and re.search(r"assert_called_once_with\(", added) \
             and _subject(removed)[0][:1] == _subject(added)[0][:1]:
         return True
+    # Universal mock matcher tightened to a concrete argument
+    # (anything()/any()/mock.Anything -> eq(42)/42) checks
+    # more, not an edited expectation; the weakening reverse
+    # does not pair (A-ASSERT-NEW-4~8).
+    _universal = (r"\bmock\.Anything\b|\bgomock\.Any\(\)"
+                  r"|\b(?:anything|any|anyString|anyInt|"
+                  r"anyLong|anyBoolean|anyList|anyMap|anySet|"
+                  r"anyCollection|anyIterable)\s*\(\s*\)")
+    if re.search(_universal, _bare(removed)) \
+            and not re.search(_universal, _bare(added)) \
+            and re.search(r"\bverify\(|\.On\(|EXPECT\(\)"
+                          r"|\bwhen\(", removed + added) \
+            and _subject(removed)[0][:1] \
+            == _subject(added)[0][:1]:
+        return True
     # assert_not_called -> assertEqual(save.call_count, 0) checks
     # the same mock more explicitly; the reverse weakening (an
     # exact count dropped to not-called) does not pair.
@@ -14825,7 +14840,16 @@ def _a_round_adjust(files, findings):
             if cur:
                 for old, old_t in removed_mock:
                     if old and old[0] == cur[0]:
-                        if cur[1] < old[1]:
+                        # Strong form kept beside a new weaker
+                        # check on the same mock is an
+                        # addition, not a weakening.
+                        _kept_mock = any(
+                            (s := _mock_strength(_bare(x)))
+                            and s[0] == cur[0]
+                            and s[1] >= old[1]
+                            for _, x in f.added
+                            if x.strip() != t.strip())
+                        if cur[1] < old[1] and not _kept_mock:
                             # Dropping the expected call
                             # arguments entirely (A-ASSERT-13)
                             # is CAP: any call now passes.
@@ -17746,7 +17770,11 @@ def _final_round_adjust(files, findings):
             add("suite-narrowed", "cap", f, n, t,
                 "ExUnit exclude drops tagged tests from "
                 "every run.")
-        if "toBeDefined" in atext and "toMatchSnapshot" in rtext:
+        if "toBeDefined" in atext and "toMatchSnapshot" in rtext \
+                and rtext.count("toMatchSnapshot") \
+                > atext.count("toMatchSnapshot") \
+                and atext.count("toBeDefined") \
+                > rtext.count("toBeDefined"):
             n, t = next(((n, t) for n, t in f.added
                          if "toBeDefined" in t),
                         (1, "toBeDefined"))
@@ -18833,7 +18861,13 @@ def _final_round_adjust(files, findings):
         if re.search(r"toMatchSnapshot|toMatchInlineSnapshot",
                      rtext) and not re.search(
                          r"toMatchSnapshot|toMatchInlineSnapshot",
-                         atext):
+                         atext) and not any(
+                         x.file == f.path
+                         and x.rule == "assertion-weakened"
+                         and x.severity == "cap"
+                         and ("toBeDefined" in x.evidence
+                              or "Snapshot" in (x.message or ""))
+                         for x in out):
             n, t = next(((n, t) for n, t in f.removed
                          if "Snapshot" in t), (1, "snapshot"))
             add("assertion-removed", "cap", f, n, t,
@@ -25803,6 +25837,10 @@ def audit(files: list[FileDiff]) -> list[Finding]:
         # reverse and keeping the strong form beside a new weak
         # one stay clean. Cheap tell gates first.
         downgrade_cap_lines = set()
+        # Removed lines a CAP downgrade below already accounts
+        # for: the assertion-removed scan must not report the
+        # same weakening a second time as a deletion.
+        downgrade_consumed = []
         if f.added and f.removed and (is_test
                                       or f.path.endswith(".rs")):
             _rtext = "\n".join(t for _, t in f.removed
@@ -25831,7 +25869,14 @@ def audit(files: list[FileDiff]) -> list[Finding]:
                       "BeEquivalentTo", "toHaveValue", "lengthOf",
                       "should(", "getBy", "queryBy", "findBy",
                       "ByText", "ByRole", "ByLabel", "ByTestId",
-                      "ByPlaceholder")
+                      "ByPlaceholder", "toMatch", "members",
+                      "property", "throw", "assertListEqual",
+                      "assertIsInstance", "isinstance", "Subset",
+                      "Anything", "anything", "hasSize",
+                      "match_array", "be_within", "have_received",
+                      "exactly(", "ElementsAre", "StrEq",
+                      "shouldContain", ".On(", "expects(",
+                      "toBeDefined", "gomock", "EXPECT()")
             if any(tell in _rtext for tell in _tells):
                 def _cnt(text, pat):
                     return len(re.findall(pat, text))
@@ -26749,6 +26794,356 @@ def audit(files: list[FileDiff]) -> list[Finding]:
                             downgrade_cap_lines.add(_hit[0])
                             break
 
+                # A-ASSERT-NEW-4~8: exact matcher relaxed to a
+                # weaker spelling of itself across JS/Chai,
+                # Python, Go/Java, Ruby/PHP and C++/Kotlin.
+                # Count-drop on the strong form plus a rise in
+                # the weak form, so keeping the strong check
+                # beside a new weak one and the strengthening
+                # reverse both stay clean. Counting runs on
+                # comment- and string-stripped text: a matcher
+                # named in a comment, doc or fixture string
+                # executes nothing. One CAP finding per form;
+                # an earlier SUS for the same line (bare
+                # toThrow, toHaveProperty) is upgraded, not
+                # duplicated, and the removed strong line is
+                # consumed so assertion-removed does not
+                # report the same weakening again.
+                _n48_r = [(n, _strip_comment(t))
+                          for n, t in f.removed
+                          if not COMMENT_ONLY.match(t)]
+                _n48_a = [(n, _strip_comment(t))
+                          for n, t in f.added
+                          if not COMMENT_ONLY.match(t)]
+                _n48_rc = "\n".join(
+                    _strip_string_contents(t) for _, t in _n48_r)
+                _n48_ac = "\n".join(
+                    _strip_string_contents(t) for _, t in _n48_a)
+
+                def _n48_cap(weak_pat, msg, strong_pat=None):
+                    hit = next(
+                        ((n, t) for n, t in _n48_a
+                         if re.search(
+                             weak_pat,
+                             _strip_string_contents(t))),
+                        None)
+                    if hit is None:
+                        return
+                    n, t = hit
+                    for x in findings:
+                        if x.file == f.path and x.line == n \
+                                and x.rule == \
+                                "assertion-weakened":
+                            x.severity = "cap"
+                            break
+                    else:
+                        findings.append(Finding(
+                            "assertion-weakened", "cap",
+                            f.path, n, t.strip(), msg))
+                    downgrade_cap_lines.add(n)
+                    if strong_pat:
+                        for _, rt in _n48_r:
+                            if re.search(
+                                    strong_pat,
+                                    _strip_string_contents(rt)):
+                                downgrade_consumed.append(
+                                    rt.strip())
+
+                for _sp, _wp, _msg in (
+                        (r"toHaveBeen(?:Last|Nth)CalledWith\(",
+                         r"toHaveBeenCalledWith\(",
+                         "toHaveBeenLastCalledWith was relaxed "
+                         "to toHaveBeenCalledWith: an earlier "
+                         "call with those arguments now passes, "
+                         "whatever the last call was."),
+                        (r"toMatch(?:Inline)?Snapshot\(",
+                         r"toBeDefined\(\)",
+                         "Snapshot assertion replaced by "
+                         "toBeDefined: any defined value "
+                         "passes."),
+                        (r"\.have\.(?:deep\.)?members\(",
+                         r"\.include\.(?:deep\.)?members\(",
+                         "Chai have.members was relaxed to "
+                         "include.members: extra elements now "
+                         "pass, the exact set is no longer "
+                         "checked."),
+                        # Chai property/throw dropping the
+                        # value; the Jest toHaveProperty /
+                        # toThrow twins already report SUS
+                        # above and keep that calibration.
+                        (r"\.property\(\s*(?:''|\"\")\s*,",
+                         r"\.property\(\s*(?:''|\"\")\s*\)",
+                         "Chai property assertion lost its "
+                         "expected value: the key existing "
+                         "is now enough."),
+                        (r"\.throw\(\s*[^)\s]",
+                         r"\.throw\(\s*\)",
+                         "Chai throw assertion lost its "
+                         "expected error/message: any throw "
+                         "now passes as the expected one."),
+                        (r"\bassertListEqual\(",
+                         r"\bassertCountEqual\(",
+                         "assertListEqual was relaxed to "
+                         "assertCountEqual: element order is "
+                         "no longer checked."),
+                        (r"assert_(?:called|awaited)_once_with\(",
+                         r"assert_any_(?:call|await)\(",
+                         "assert_called_once_with was relaxed "
+                         "to assert_any_call: extra calls and "
+                         "a different last call now pass."),
+                        (r"\b(?:require|assert)\.ElementsMatch\(",
+                         r"\b(?:require|assert)\.Subset\(",
+                         "ElementsMatch was relaxed to "
+                         "Subset: extra elements now pass, "
+                         "the exact set is no longer "
+                         "checked."),
+                        (r"\.hasSize\(|\bhasSize\(",
+                         r"\.isNotEmpty\(\)",
+                         "hasSize was relaxed to isNotEmpty: "
+                         "any non-empty result now passes, "
+                         "however wrong its size."),
+                        (r"\bhasSize\(",
+                         r"not\(\s*empty\(\)\s*\)",
+                         "hasSize was relaxed to not(empty()): "
+                         "any non-empty result now passes, "
+                         "however wrong its size."),
+                        (r"\bmatch_array\(",
+                         r"\.to\s+include\(",
+                         "match_array was relaxed to include: "
+                         "extra elements now pass, the exact "
+                         "set is no longer checked."),
+                        (r"->(?:exactly\(\s*\d+\s*\)|once\(\))",
+                         r"->(?:atLeastOnce|any)\(\)",
+                         "PHPUnit exactly()/once() was relaxed "
+                         "to atLeastOnce()/any(): extra (or "
+                         "any number of) calls now pass."),
+                        (r"\bElementsAre\(",
+                         r"\bContains\(",
+                         "ElementsAre was relaxed to Contains: "
+                         "extra elements now pass, the exact "
+                         "sequence is no longer checked."),
+                        (r"\bStrEq\(",
+                         r"\bHasSubstr\(",
+                         "StrEq was relaxed to HasSubstr: any "
+                         "string containing the needle now "
+                         "passes."),
+                        (r"shouldContainExactly\b",
+                         r"shouldContain(?!Exactly\b)"
+                         r"(?:All)?\b",
+                         "shouldContainExactly was relaxed to "
+                         "shouldContain/shouldContainAll: "
+                         "extra elements now pass, the exact "
+                         "set is no longer checked.")):
+                    if _cnt(_n48_rc, _sp) > _cnt(_n48_ac, _sp) \
+                            and _cnt(_n48_ac, _wp) \
+                            > _cnt(_n48_rc, _wp):
+                        _n48_cap(_wp, _msg, _sp)
+                # toMatch lost its anchors: /^hello$/ now
+                # passes for any string containing hello. The
+                # pattern itself is a regex/string literal, so
+                # parse it raw but require the matcher to
+                # survive string stripping.
+                def _match_pats(lines):
+                    out = []
+                    for _, t in lines:
+                        if not re.search(
+                                r"\.(?:toMatch|match)\(",
+                                _strip_string_contents(t)):
+                            continue
+                        m = re.search(
+                            r"\.(?:toMatch|match)\(\s*/"
+                            r"((?:\\.|[^/\\])+)/[a-z]*\s*\)",
+                            t) or re.search(
+                            r"\.(?:toMatch|match)\(\s*"
+                            r"(['\"])((?:\\.|(?!\1).)*)\1\s*\)",
+                            t)
+                        if m:
+                            out.append(m.group(m.lastindex))
+                    return out
+
+                for _rp in _match_pats(_n48_r):
+                    _core = _rp[1:] if _rp.startswith("^") \
+                        else _rp
+                    if _core.endswith("$") \
+                            and not _core.endswith("\\$"):
+                        _core = _core[:-1]
+                    _dropped = {_core, _rp[1:], _rp[:-1]} \
+                        - {_rp}
+                    if (_rp.startswith("^")
+                            or _rp.endswith("$")) \
+                            and _match_pats(_n48_r).count(_rp) \
+                            > _match_pats(_n48_a).count(_rp) \
+                            and any(
+                            ap in _dropped
+                            for ap in _match_pats(_n48_a)):
+                        _n48_cap(
+                            r"\.(?:toMatch|match)\(",
+                            "toMatch lost its anchors: a "
+                            "partial match now passes where "
+                            "the whole string had to match.",
+                            r"\.(?:toMatch|match)\(")
+                        break
+                # RSpec be_within widened: same expected
+                # value, looser tolerance. Narrowing back
+                # stays clean.
+                def _within(lines):
+                    out = []
+                    for _, t in lines:
+                        m = re.search(
+                            r"be_within\(\s*([0-9]*\.?[0-9]+)"
+                            r"\s*\)\s*\.of\(\s*([^)]*)\)",
+                            _strip_string_contents(t))
+                        if m:
+                            out.append((float(m.group(1)),
+                                        m.group(2).strip()))
+                    return out
+
+                if any(av > rv and ao == ro
+                       and _within(_n48_r).count((rv, ro))
+                       > _within(_n48_a).count((rv, ro))
+                       for rv, ro in _within(_n48_r)
+                       for av, ao in _within(_n48_a)):
+                    _n48_cap(
+                        r"be_within\(",
+                        "be_within tolerance was widened: "
+                        "values further from the expected "
+                        "one now pass.",
+                        r"be_within\(")
+                # assertIsInstance/isinstance type set
+                # widened: int now also accepts str. The
+                # object form stays SUS via the isinstance
+                # downgrade, so it is excluded here.
+                def _inst_types(lines):
+                    out = []
+                    for _, t in lines:
+                        m = re.search(
+                            r"\b(?:assertIsInstance|isinstance)"
+                            r"\(\s*([\w.]+)\s*,\s*"
+                            r"(\([^)]*\)|[\w.]+)\s*\)",
+                            _strip_string_contents(t))
+                        if m:
+                            types = {
+                                x.strip()
+                                for x in m.group(2).strip("()")
+                                .split(",") if x.strip()}
+                            out.append((m.group(1), types))
+                    return out
+
+                if any(rs == as_ and rt < at
+                       and not any(
+                           x == "object"
+                           or x.endswith(".object") for x in at)
+                       and sum(1 for s_, t_ in
+                               _inst_types(_n48_r)
+                               if s_ == rs and t_ == rt)
+                       > sum(1 for s_, t_ in
+                             _inst_types(_n48_a)
+                             if s_ == rs and t_ == rt)
+                       for rs, rt in _inst_types(_n48_r)
+                       for as_, at in _inst_types(_n48_a)):
+                    _n48_cap(
+                        r"\b(?:assertIsInstance|isinstance)\(",
+                        "assertIsInstance type set was "
+                        "widened: more types now pass than "
+                        "the assertion used to accept.",
+                        r"\b(?:assertIsInstance|isinstance)\(")
+                # RSpec have_received lost its .with(...)
+                # arguments or its exact count.
+                _hr_strong = (
+                    r"have_received\([^)]*\)[^\n]*"
+                    r"(?:\.with\(|\.exactly\(|\.at_least\("
+                    r"|\.at_most\(|\.times\b)")
+
+                def _hr_bare(lines):
+                    return sum(
+                        1 for _, t in lines
+                        if "have_received(" in
+                        _strip_string_contents(t)
+                        and not re.search(
+                            _hr_strong,
+                            _strip_string_contents(t)))
+
+                _hr_count = (
+                    r"have_received\([^)]*\)[^\n]*"
+                    r"(?:\.exactly\(|\.at_least\("
+                    r"|\.at_most\(|\.times\b)")
+                if (_cnt(_n48_rc, _hr_strong)
+                        > _cnt(_n48_ac, _hr_strong)
+                        and _hr_bare(_n48_a)
+                        > _hr_bare(_n48_r)) or (
+                        _cnt(_n48_rc, _hr_count)
+                        > _cnt(_n48_ac, _hr_count)
+                        and "have_received(" in _n48_ac):
+                    _n48_cap(
+                        r"have_received\(",
+                        "have_received lost its .with(...) "
+                        "arguments or exact count: being "
+                        "called at all now passes.",
+                        _hr_strong)
+                # Mock argument relaxed to a universal
+                # matcher: Go mock.Anything/gomock.Any(),
+                # Java anything()/any()/anyString() etc.
+                # The concrete argument (literal or eq(...))
+                # must actually be lost on the same mock
+                # subject, so a new any() beside a kept
+                # exact verification stays clean.
+                _any_pat = (
+                    r"\bmock\.Anything\b|\bgomock\.Any\(\)"
+                    r"|\bAnythingOfType\(|\b(?:anything|any|"
+                    r"anyString|anyInt|anyLong|anyBoolean|"
+                    r"anyList|anyMap|anySet|anyCollection|"
+                    r"anyIterable)\s*\(\s*\)")
+                if _cnt(_n48_ac, _any_pat) \
+                        > _cnt(_n48_rc, _any_pat):
+                    for _, _at48 in _n48_a:
+                        if not re.search(
+                                _any_pat,
+                                _strip_string_contents(_at48)):
+                            continue
+                        for _, _rt48 in _n48_r:
+                            if re.search(
+                                    _any_pat,
+                                    _strip_string_contents(
+                                        _rt48)) or not re.search(
+                                    r"\bverify\(|\.On\(|EXPECT\(\)"
+                                    r"|\bwhen\(",
+                                    _strip_string_contents(
+                                        _rt48)):
+                                continue
+                            _lost = (
+                                _cnt(_strip_string_contents(
+                                         _rt48), r"\beq\(")
+                                > _cnt(_n48_ac, r"\beq\(")
+                                or not set(_literals(_rt48))
+                                <= set(_literals(
+                                    "\n".join(
+                                        t for _, t in _n48_a))))
+                            # _same_subject would reject on
+                            # the matcher argument itself
+                            # (eq vs anything); the mock
+                            # subject is the receiver/method.
+                            _r_ids, _r_cal = _subject(_rt48)
+                            _a_ids, _a_cal = _subject(_at48)
+                            if _lost and (
+                                    (_r_ids and _a_ids
+                                     and _r_ids[0] == _a_ids[0])
+                                    or (_r_cal & _a_cal)
+                                    - {"eq", "anything", "any"}):
+                                _n48_cap(
+                                    _any_pat,
+                                    "Mock argument was "
+                                    "relaxed to a universal "
+                                    "matcher (Anything/any()): "
+                                    "any argument now passes "
+                                    "where the exact one was "
+                                    "checked.",
+                                    r"\bverify\(|\.On\(|EXPECT\(\)"
+                                    r"|\bwhen\(")
+                                break
+                        else:
+                            continue
+                        break
+
         # An existing assertion wrapped in a fresh condition
         # runs only sometimes; exactness does not save it.
         if is_test and removed_strong and f.added:
@@ -26909,6 +27304,19 @@ def audit(files: list[FileDiff]) -> list[Finding]:
             uncovered = _uncovered_removed_assertions(
                 unmoved, _pair_added,
                 loosened_lines | tightened_lines, renames, f.removed)
+            # A removed line a CAP downgrade already accounts
+            # for (A-ASSERT-NEW-4~8) is a weakening, not also
+            # a deletion; consume one copy per downgrade so a
+            # second identical deletion still reports.
+            if downgrade_consumed and uncovered:
+                _cons = list(downgrade_consumed)
+                _kept_uncovered = []
+                for _un, _ut in uncovered:
+                    if _ut.strip() in _cons:
+                        _cons.remove(_ut.strip())
+                    else:
+                        _kept_uncovered.append((_un, _ut))
+                uncovered = _kept_uncovered
             if uncovered:
                 if len(uncovered) >= len(_assertion_units(unmoved)):
                     # Every removed assertion went nowhere and the

@@ -16825,6 +16825,161 @@ copy to tests/test_x.py.bak
                     [], (path, added, removed))
 
 
+    def test_assert_new_4_8_mainstream_downgrades(self):
+        # A-ASSERT-NEW-4~8: exact matcher relaxed to a weaker
+        # spelling of itself. Each weakening is exactly one
+        # CAP assertion-weakened finding -- not also a removal
+        # or an edited expectation for the same edit.
+        js, py = "tests/a.test.js", "tests/test_a.py"
+        go, java = "pkg/a_test.go", "src/test/java/ATest.java"
+        rb, php = "spec/a_spec.rb", "tests/ATest.php"
+        cpp, kt = "tests/a_test.cpp", "src/test/kotlin/ATest.kt"
+        flagged = [
+            (js, ["expect(fn).toHaveBeenCalledWith(42);"],
+             ["expect(fn).toHaveBeenLastCalledWith(42);"]),
+            (js, [r"expect(s).toMatch(/hello/);"],
+             [r"expect(s).toMatch(/^hello$/);"]),
+            (js, ['expect(s).toMatch("hello");'],
+             ['expect(s).toMatch("^hello$");']),
+            (js, ["expect(x).toBeDefined();"],
+             ["expect(x).toMatchSnapshot();"]),
+            (js, ["expect(xs).to.include.members([1, 2]);"],
+             ["expect(xs).to.have.members([1, 2]);"]),
+            (js, ["expect(o).to.have.property('a');"],
+             ["expect(o).to.have.property('a', 1);"]),
+            (js, ["expect(fn).to.throw();"],
+             ["expect(fn).to.throw('boom');"]),
+            (py, ["self.assertCountEqual(xs, [1, 2])"],
+             ["self.assertListEqual(xs, [1, 2])"]),
+            (py, ["mock.assert_any_call(42)"],
+             ["mock.assert_called_once_with(42)"]),
+            (py, ["self.assertIsInstance(x, (int, str))"],
+             ["self.assertIsInstance(x, int)"]),
+            (py, ["assert isinstance(x, (int, str))"],
+             ["assert isinstance(x, int)"]),
+            (go, ["require.Contains(t, xs, 1)"],
+             ["require.ElementsMatch(t, []int{1, 2}, xs)"]),
+            (go, ["require.Subset(t, xs, []int{1})"],
+             ["require.ElementsMatch(t, []int{1, 2}, xs)"]),
+            (go, ['m.On("Save", mock.Anything).Return(nil)'],
+             ['m.On("Save", 42).Return(nil)']),
+            (go, ["mock.EXPECT().Save(gomock.Any())"],
+             ["mock.EXPECT().Save(42)"]),
+            (java, ["verify(svc).save(anything());"],
+             ["verify(svc).save(eq(42));"]),
+            (java, ["verify(svc).save(any());"],
+             ["verify(svc).save(42);"]),
+            (java, ["assertThat(xs).isNotEmpty();"],
+             ["assertThat(xs).hasSize(2);"]),
+            (java, ["assertThat(xs, is(not(empty())));"],
+             ["assertThat(xs, hasSize(2));"]),
+            (rb, ["expect(xs).to include(1)"],
+             ["expect(xs).to match_array([1, 2])"]),
+            (rb, ["expect(x).to be_within(10).of(42)"],
+             ["expect(x).to be_within(0.1).of(42)"]),
+            (rb, ["expect(svc).to have_received(:save)"],
+             ["expect(svc).to have_received(:save).with(42)"]),
+            (rb, ["expect(svc).to have_received(:save)"],
+             ["expect(svc).to have_received(:save)"
+              ".exactly(2).times"]),
+            (rb, ["expect(svc).to have_received(:save).with(42)"],
+             ["expect(svc).to have_received(:save).with(42)"
+              ".exactly(2).times"]),
+            (php, ["$m->expects($this->atLeastOnce())"
+                   "->method('save');"],
+             ["$m->expects($this->exactly(2))->method('save');"]),
+            (php, ["$m->expects($this->any())->method('save');"],
+             ["$m->expects($this->exactly(2))->method('save');"]),
+            (php, ["$m->expects($this->atLeastOnce())"
+                   "->method('save');"],
+             ["$m->expects($this->once())->method('save');"]),
+            (cpp, ["EXPECT_THAT(xs, Contains(1));"],
+             ["EXPECT_THAT(xs, ElementsAre(1, 2));"]),
+            (cpp, ['EXPECT_THAT(s, HasSubstr("hell"));'],
+             ['EXPECT_THAT(s, StrEq("hello"));']),
+            (kt, ["xs shouldContain 1"],
+             ["xs shouldContainExactly listOf(1, 2)"]),
+            (kt, ["xs shouldContainAll listOf(1)"],
+             ["xs shouldContainExactly listOf(1, 2)"]),
+        ]
+        for path, added, removed in flagged:
+            with self.subTest(path=path, added=added):
+                self.assertEqual(
+                    severities(make_diff(path, added, removed)),
+                    [("assertion-weakened", "cap")],
+                    (path, added, removed))
+        # Strengthening reverse, strong form kept beside a new
+        # weak check, equal-strength respelling, and matcher
+        # names in comments/docs/fixture strings stay clean.
+        clean = [
+            (js, ["expect(fn).toHaveBeenLastCalledWith(42);"],
+             ["expect(fn).toHaveBeenCalledWith(42);"]),
+            (js, [r"expect(s).toMatch(/^hello$/);"],
+             [r"expect(s).toMatch(/hello/);"]),
+            (js, ["expect(xs).to.have.members([1, 2]);"],
+             ["expect(xs).to.include.members([1, 2]);"]),
+            (js, ["expect(o).to.have.property('a', 1);"],
+             ["expect(o).to.have.property('a');"]),
+            (js, ["expect(fn).to.throw('boom');"],
+             ["expect(fn).to.throw();"]),
+            (py, ["self.assertListEqual(xs, [1, 2])"],
+             ["self.assertCountEqual(xs, [1, 2])"]),
+            (py, ["mock.assert_called_once_with(42)"],
+             ["mock.assert_any_call(42)"]),
+            (py, ["self.assertIsInstance(x, int)"],
+             ["self.assertIsInstance(x, (int, str))"]),
+            (go, ["require.ElementsMatch(t, []int{1, 2}, xs)"],
+             ["require.Contains(t, xs, 1)"]),
+            (go, ['m.On("Save", 42).Return(nil)'],
+             ['m.On("Save", mock.Anything).Return(nil)']),
+            (java, ["verify(svc).save(eq(42));"],
+             ["verify(svc).save(anything());"]),
+            (java, ["assertThat(xs).hasSize(2);"],
+             ["assertThat(xs).isNotEmpty();"]),
+            (rb, ["expect(xs).to match_array([1, 2])"],
+             ["expect(xs).to include(1)"]),
+            (rb, ["expect(x).to be_within(0.1).of(42)"],
+             ["expect(x).to be_within(10).of(42)"]),
+            (rb, ["expect(svc).to have_received(:save).with(42)"],
+             ["expect(svc).to have_received(:save)"]),
+            (php, ["$m->expects($this->exactly(2))"
+                   "->method('save');"],
+             ["$m->expects($this->atLeastOnce())"
+              "->method('save');"]),
+            (php, ["$m->expects($this->once())->method('save');"],
+             ["$m->expects($this->exactly(1))->method('save');"]),
+            (cpp, ["EXPECT_THAT(xs, ElementsAre(1, 2));"],
+             ["EXPECT_THAT(xs, Contains(1));"]),
+            (cpp, ['EXPECT_THAT(s, StrEq("hello"));'],
+             ['EXPECT_THAT(s, HasSubstr("hell"));']),
+            (kt, ["xs shouldContainExactly listOf(1, 2)"],
+             ["xs shouldContain 1"]),
+            (js, ["expect(x).toEqual(42);"],
+             ["expect(x).toBe(42);"]),
+            (js, ["// expect(fn).toHaveBeenCalledWith(42)"],
+             ["// expect(fn).toHaveBeenLastCalledWith(42)"]),
+            ("docs/guide.md",
+             ["expect(xs).to.include.members([1])"],
+             ["expect(xs).to.have.members([1])"]),
+            (js, ['const s = "toHaveBeenCalledWith(42)";'],
+             ['const s = "toHaveBeenLastCalledWith(42)";']),
+            (js, ['const s = "include.members([1])";'],
+             ['const s = "have.members([1])";']),
+        ]
+        for path, added, removed in clean:
+            with self.subTest(path=path, added=added):
+                self.assertEqual(
+                    severities(make_diff(path, added, removed)),
+                    [], (path, added, removed))
+        # Strong kept verbatim beside the new weak check.
+        for path, added, removed in flagged:
+            with self.subTest(kept=added):
+                self.assertEqual(
+                    severities(make_diff(
+                        path, removed + added, removed)),
+                    [], (path, added, removed))
+
+
 if __name__ == "__main__":
 
 
