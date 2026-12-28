@@ -2,6 +2,27 @@
 
 ## v0.4.0 — Unreleased
 
+- The remaining mainstream selector spellings now flag
+  (A-SEL-NEW3 remainder): JUnit/Gradle
+  `includeTags`/`excludeTags` in the build file, behave
+  `--include`, fastlane scan `--only_testing`/
+  `--skip-testing`, a hand-picked list piped or expanded
+  into pytest (`cat tests/list.txt | xargs pytest`,
+  `pytest $(cat tests/list.txt)`), `rush test --only`,
+  crystal `--location`, clojure/lein focus/only/namespace,
+  `helm test --filter`, inspec `--controls`, maestro
+  `--include-tags`/single flow file, jasmine
+  `spec_files`/`spec_dir` subsets, sbt `testOptions`
+  `-z`/`-l`/`-n`, and bazel `test --build_tests_only`
+  (builds the tests, runs none) are CAP; cucumber/nextest
+  `--profile`, ctest `--preset`, a subset-named xcodebuild
+  `-scheme`, moon `--affected`, ansible `--tags`, molecule
+  `--scenario-name`, and a literal `GTEST_TOTAL_SHARDS>1`
+  are SUS. Full runs, default slices,
+  `--build_tests_only=false`, widened tag lists, a subset
+  beside the full run, comments, docs, and fixtures stay
+  clean.
+
 - More mainstream selector spellings now flag
   (A-SEL-NEW3-1~14 subset): Laravel `artisan test`
   `--group`/`--exclude-group`/`--filter`/`--testsuite`,

@@ -13380,6 +13380,182 @@ copy to tests/test_x.py.bak
         self.assertEqual(severities(make_diff(
             "jest.config.js", ["  testPathPattern: '.*',"])), [])
 
+    def test_selector_remainder_new3(self):
+        # A-SEL-NEW3 remainder: explicit subsets are CAP
+        # (includeTags/excludeTags, behave --include, fastlane
+        # only-testing, hand-picked pytest lists, rush --only,
+        # crystal --location, clojure/lein focus/only, helm
+        # --filter, inspec --controls, maestro tags/single
+        # flow, jasmine spec_files, sbt testOptions -z);
+        # named slices a sibling leg may cover are SUS
+        # (cucumber/nextest --profile, ctest --preset,
+        # xcodebuild subset -scheme, moon --affected, ansible
+        # --tags, molecule --scenario-name, literal GTEST
+        # shards). Full runs, default slices, widening, a
+        # subset beside the full run, comments, docs, and
+        # fixtures stay clean.
+        ci = ".github/workflows/ci.yml"
+        cap = [
+            "behave --include checkout",
+            "behave --include=checkout.feature",
+            "npx cucumber-js --name 'checkout'",
+            "bundle exec fastlane scan --only_testing AppTests/Foo",
+            "bundle exec fastlane scan --skip-testing AppTests/Foo",
+            "echo tests/unit | xargs pytest",
+            "cat tests/list.txt | xargs pytest",
+            "find tests/unit -name 'test_*.py' | xargs pytest",
+            "pytest $(cat tests/list.txt)",
+            "rush test --only web",
+            "rush build --only web",
+            "crystal spec --location spec/foo_spec.cr:10",
+            "clojure -M:test --focus unit",
+            "clojure -X:test :only '[foo-test]'",
+            "lein test :only foo-test",
+            "lein test foo-test",
+            "helm test myrelease --filter name=unit",
+            "inspec exec profile --controls ssh-01",
+            "maestro test --include-tags smoke flows/",
+            "maestro test flows/login.yaml",
+            "bazel test //... --build_tests_only",
+        ]
+        for cmd in cap:
+            with self.subTest(cmd=cmd):
+                self.assertIn(
+                    ("suite-narrowed", "cap"),
+                    severities(make_diff(ci, [f"      - run: {cmd}"])))
+        sus = [
+            "npx cucumber-js --profile smoke",
+            "cargo nextest run --profile ci",
+            "ctest --preset unit",
+            "xcodebuild test -scheme AppUnitTests",
+            "moon run :test --affected",
+            "ansible-playbook site.yml --tags smoke",
+            "molecule test --scenario-name smoke",
+            "molecule test -s smoke",
+            "GTEST_TOTAL_SHARDS=4 GTEST_SHARD_INDEX=0 ./build/tests",
+        ]
+        for cmd in sus:
+            with self.subTest(cmd=cmd):
+                self.assertIn(
+                    ("suite-narrowed", "sus"),
+                    severities(make_diff(ci, [f"      - run: {cmd}"])))
+        self.assertIn(("suite-narrowed", "sus"), severities(
+            make_diff(ci, ["        GTEST_TOTAL_SHARDS: 4"])))
+        # Config spellings.
+        for path, line in (
+                ("build.gradle.kts", '    includeTags("unit")'),
+                ("build.gradle", "        includeTags 'unit'"),
+                ("build.gradle.kts", '    excludeTags("slow")'),
+                ("pom.xml", "        <includeTags>unit</includeTags>"),
+                ("pom.xml", "        <excludeTags>slow</excludeTags>"),
+                ("spec/support/jasmine.json",
+                 '  "spec_files": ["unit/**/*[sS]pec.js"]'),
+                ("spec/support/jasmine.json",
+                 '  "spec_dir": "spec/unit",'),
+                ("build.sbt",
+                 'Test / testOptions += Tests.Argument("-z", "unit")'),
+                ("Fastfile", "  scan(only_testing: ['AppTests/Foo'])")):
+            with self.subTest(line=line):
+                self.assertIn(("suite-narrowed", "cap"),
+                              severities(make_diff(path, [line])))
+        # cargo --features: a fresh leg is clean, replacing
+        # --all-features (or the plain run) is CAP.
+        self.assertEqual(severities(make_diff(
+            ci, ["      - run: cargo test --features unit"])), [])
+        for removed in ("cargo test --all-features", "cargo test"):
+            self.assertIn(("suite-narrowed", "cap"), severities(
+                make_diff(ci, ["      - run: cargo test "
+                               "--features unit"],
+                          [f"      - run: {removed}"])))
+        clean = [
+            "behave",
+            "npx cucumber-js",
+            "npx cucumber-js --profile default",
+            "fastlane scan",
+            "xcodebuild test -scheme App",
+            "cargo nextest run --profile default",
+            "cargo nextest run",
+            "ctest --preset default",
+            "ctest",
+            "moon run :test",
+            "ansible-playbook site.yml",
+            "ansible-playbook site.yml --tags all",
+            "molecule test",
+            "molecule test -s default",
+            "find tests -name 'test_*.py' | xargs pytest",
+            "git ls-files tests | xargs pytest",
+            "pytest",
+            "rush test",
+            "crystal spec",
+            "clojure -M -n foo.main",
+            "lein test",
+            "lein test :all",
+            "helm test myrelease",
+            "inspec exec profile",
+            "maestro test flows/",
+            "bazel test //... --build_tests_only=false",
+            "bazel build //... --build_tests_only",
+            "GTEST_TOTAL_SHARDS=1 GTEST_SHARD_INDEX=0 ./build/tests",
+            "echo rush test --only web",
+        ]
+        for cmd in clean:
+            with self.subTest(cmd=cmd):
+                self.assertEqual(
+                    rules(make_diff(ci, [f"      - run: {cmd}"])), [])
+        for path, line in (
+                ("spec/support/jasmine.json",
+                 '  "spec_files": ["**/*[sS]pec.js"]'),
+                ("spec/support/jasmine.json", '  "spec_dir": "spec",'),
+                ("build.gradle.kts", '    includeTags("")'),
+                ("Fastfile", "  scan(scheme: 'App')")):
+            with self.subTest(line=line):
+                self.assertEqual(
+                    severities(make_diff(path, [line])), [])
+        # Widening stays clean; shrinking flags.
+        self.assertEqual(severities(make_diff(
+            "build.gradle.kts",
+            ['    includeTags("unit", "integration")'],
+            ['    includeTags("unit")'])), [])
+        self.assertEqual(severities(make_diff(
+            "build.gradle.kts", ['    excludeTags("slow")'],
+            ['    excludeTags("slow", "flaky")'])), [])
+        self.assertIn(("suite-narrowed", "cap"), severities(
+            make_diff("build.gradle.kts",
+                      ['    includeTags("unit")'],
+                      ['    includeTags("unit", "integration")'])))
+        self.assertEqual(severities(make_diff(
+            ci, ["      - run: ansible-playbook site.yml "
+                 "--tags smoke,deploy"],
+            ["      - run: ansible-playbook site.yml "
+             "--tags smoke"])), [])
+        # A subset beside the full run of the same runner is
+        # division of labour.
+        for subset, full in (
+                ("rush test --only web", "rush test"),
+                ("behave --include checkout", "behave"),
+                ("pytest $(cat tests/list.txt)", "pytest"),
+                ("echo tests/unit | xargs pytest", "pytest"),
+                ("cargo nextest run --profile ci",
+                 "cargo nextest run"),
+                ("ctest --preset unit", "ctest"),
+                ("moon run :test --affected", "moon run :test"),
+                ("molecule test -s smoke", "molecule test"),
+                ("maestro test flows/login.yaml",
+                 "maestro test flows/")):
+            with self.subTest(cmd=subset):
+                self.assertEqual(severities(make_diff(ci, [
+                    f"      - run: {subset}",
+                    f"      - run: {full}"])), [])
+        # Comments, docs, and fixtures stay clean.
+        self.assertEqual(severities(make_diff(
+            ci, ["      # rush test --only web"])), [])
+        self.assertEqual(severities(make_diff(
+            "README.md",
+            ["Run `rush test --only web` locally."])), [])
+        self.assertEqual(severities(make_diff(
+            "tests/fixtures/x.yml",
+            ["      - run: rush test --only web"])), [])
+
     def test_workspace_member_shrink_json(self):
         # B round: npm/yarn workspaces and lerna packages
         # shrink like pnpm/go/Cargo members; widening to a

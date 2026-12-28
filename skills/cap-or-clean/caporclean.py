@@ -2520,6 +2520,7 @@ CONFIG_PATH = re.compile(
     r"stryker\.conf\w*\.\w+|\.stryker\.conf\w*\.\w+|"
     r"\.revive\.toml|\.gosec\.json|"
     r"wdio\.conf\.\w+|codecept\.conf\.\w+|dart_test\.ya?ml|"
+    r"jasmine\.json|jasmine\.config\.\w+|"
     r"sonar-project\.properties|[\w.-]+\.csproj|"
     r"BUILD(?:\.bazel)?)$", re.IGNORECASE)
 # Running less of the suite than the command claims to run. Bare "-k"
@@ -4527,9 +4528,49 @@ def _cargo_positional_filter(text: str) -> bool:
     return False
 
 
+def _tag_list(text: str, name: str):
+    """The tag set of an includeTags/excludeTags spelling
+    (Gradle DSL call, assignment, or surefire XML element), or
+    None when the line carries no such list."""
+    m = re.search(r"<" + name + r">([^<]*)</" + name + r">", text)
+    if m:
+        return {x.strip() for x in re.split(r"[,|]", m.group(1))
+                if x.strip()}
+    m = re.search(r"\b" + name + r"\b\s*(?:=|:)?\s*"
+                  r"(\[[^\]]*\]|\([^)]*\)|'[^']*'|\"[^\"]*\")",
+                  text)
+    if not m:
+        return None
+    blob = m.group(1)
+    if blob[:1] in ("'", '"'):
+        # Groovy space form: includeTags 'unit', 'smoke'
+        tail = re.match(r"(?:\s*,\s*(?:'[^']*'|\"[^\"]*\"))+",
+                        text[m.end():])
+        if tail:
+            blob += tail.group(0)
+    return {x.strip() for x in re.findall(r"'([^']+)'|\"([^\"]+)\"",
+            blob) for x in x if x.strip()}
+
+
 def _groups_widened(f, text: str) -> bool:
     """<groups> gaining entries (Unit -> Unit,Integration) widens
-    the run; only a fresh or shrunk groups list narrows it."""
+    the run; only a fresh or shrunk groups list narrows it.
+    Same for includeTags gaining tags, and the mirror image for
+    excludeTags losing exclusions."""
+    if "includeTags" in text or "excludeTags" in text:
+        for name in ("includeTags", "excludeTags"):
+            added = _tag_list(text, name)
+            if not added:
+                continue
+            for _, t in f.removed:
+                removed = _tag_list(t, name)
+                if removed is None:
+                    continue
+                if name == "includeTags" and removed <= added:
+                    return True
+                if name == "excludeTags" and added <= removed:
+                    return True
+        return False
     if "<groups>" not in text:
         return False
     m = _RX_b269826d9a.search(text)
@@ -4548,6 +4589,7 @@ def _groups_widened(f, text: str) -> bool:
 _SELECTOR_VALUE = re.compile(
     r"(\s-k|\s-m|--testPathPattern|--testNamePattern|\s-test\.run|\s-run|"
     r"--testsuite|--group|--filter|--tests|--test|--tags?|--only|"
+    r"--include|--name|"
     r"-Dtest)(?:=|\s+)('[^']*'|\"[^\"]*\"|\S+)")
 _SELECTOR_SPLIT = re.compile(r"\bor\b|\||,")
 
@@ -4577,6 +4619,7 @@ def _selector_alternatives(text: str) -> dict:
 _SELECTOR_TELL = re.compile(
     r"-k|-m|--testPathPattern|--testNamePattern|-run|-test\.run|"
     r"--testsuite|--group|--filter|--tests|--test|--tag|--only|"
+    r"--include|--name|"
     r"-Dtest|--example|unittest")
 
 
@@ -4871,7 +4914,15 @@ _SUS_SELECTOR_TELL = re.compile(
     # recorded; a package-manager forwarded short selector
     # (npm test -- -t) depends on the script it reaches.
     # SUS for the same reason (A-SEL-NEW-9~11).
-    r"--rerun-failed\b|--state\b|prove|npm|yarn|pnpm")
+    r"--rerun-failed\b|--state\b|prove|npm|yarn|pnpm|"
+    # Named-slice selectors (A-SEL-NEW3 remainder): a cucumber
+    # --profile, nextest --profile, ctest --preset, xcodebuild
+    # -scheme, moon --affected, ansible --tags, molecule
+    # --scenario-name, and a literal GTEST shard count pick one
+    # slice a sibling leg may cover, so SUS (the default /
+    # full-run forms stay clean).
+    r"GTEST_TOTAL_SHARDS|cucumber|nextest|--preset\b|xcodebuild|"
+    r"moon|ansible|molecule")
 
 
 _HIDDEN_SELECTOR = re.compile(
@@ -5024,6 +5075,63 @@ def _sus_selector(text: str, f) -> bool:
                 not in ("phpunit.xml", "phpunit.xml.dist",
                         "phpunit.dist.xml"):
             return True
+    # Named-slice selectors (A-SEL-NEW3 remainder): each picks
+    # one named slice a sibling leg may cover, like vitest
+    # --project above, so SUS. The default-named slice and the
+    # bare full run stay clean.
+    if "cucumber" in text:
+        m = re.search(r"\bcucumber(?:-js)?\b[^&|;]*--profile"
+                      r"(?:=|\s+)['\"]?([\w.-]+)", text)
+        if m and m.group(1) != "default":
+            return True
+    if "nextest" in text:
+        m = re.search(r"\bnextest\s+run\b[^&|;]*--profile"
+                      r"(?:=|\s+)['\"]?([\w.-]+)", text)
+        if m and m.group(1) != "default":
+            return True
+    if "ctest" in text:
+        m = re.search(r"\bctest\b[^&|;]*--preset(?:=|\s+)"
+                      r"['\"]?([\w.-]+)", text)
+        if m and m.group(1) != "default":
+            return True
+    if "xcodebuild" in text:
+        # A scheme is how xcodebuild names what to test at all,
+        # so a plain -scheme App is the full run; a subset-named
+        # scheme, or swapping the scheme the diff removed for
+        # another one, is the narrowing slice.
+        m = re.search(r"\bxcodebuild\b[^&|;]*\s-scheme(?:=|\s+)"
+                      r"['\"]?([\w.-]+)", text)
+        if m and (re.search(r"(?i)unit|smoke|e2e|integration",
+                            m.group(1))
+                  or any("xcodebuild" in t and re.search(
+                      r"\s-scheme(?:=|\s+)['\"]?([\w.-]+)", t)
+                      and re.search(
+                          r"\s-scheme(?:=|\s+)['\"]?([\w.-]+)",
+                          t).group(1) != m.group(1)
+                      for _, t in f.removed)):
+            return True
+    if re.search(r"\bmoon\b[^&|;]*--affected\b", text):
+        return True
+    if "ansible" in text:
+        m = re.search(r"\bansible(?:-playbook)?\b[^&|;]*"
+                      r"--tags(?:=|\s+)['\"]?([\w,.-]+)", text)
+        if m and m.group(1) not in ("all", "always"):
+            return True
+    if "molecule" in text:
+        m = re.search(r"\bmolecule\s+test\b[^&|;]*"
+                      r"(?:--scenario-name|-s)(?:=|\s+)"
+                      r"['\"]?([\w.-]+)", text)
+        if m and m.group(1) != "default":
+            return True
+    if "GTEST_TOTAL_SHARDS" in text:
+        # A literal shard count > 1 runs one slice of the gtest
+        # suite (env form of --shard=1/4); 1/1 and a matrix
+        # variable deciding per leg are the full run, like
+        # GTEST_FILTER above this is SUS, not CAP.
+        m = re.search(r"GTEST_TOTAL_SHARDS\s*[:=]\s*['\"]?(\d+)",
+                      text)
+        if m and int(m.group(1)) > 1:
+            return True
     def _pos(line, tool):
         # Subcommands (ruff check/format) and ./ vs . are not
         # paths: a verbatim or path-normalized full-tree command
@@ -5117,6 +5225,30 @@ def _suite_narrowed_uncached(text: str, is_pytest_config: bool,
             benign in text for benign in
             ("__pycache__", "node_modules", ".venv", "build/")):
         return True
+    if "xargs" in text and "pytest" in text:
+        # A subset piped into xargs pytest: echo/cat/ls of a
+        # subset path, or find rooted in a subset tree. Checked
+        # here because the segment filter below drops the echo
+        # segment and rejoins pipes as &&. Enumerating the
+        # whole tree (find tests, ls tests) stays clean, as
+        # does a quoted echo hint (the path must be unquoted
+        # and pipe straight into xargs).
+        m = re.search(
+            r"\b(echo|printf|cat|ls|find)\s+"
+            r"([\w./*-]+)[^|&;]*"
+            r"\|\s*xargs\b[^|&;]*\bpytest\b", text)
+        if m and not re.search(
+                r"(?:echo|printf)\s+['\"]",
+                text[:m.start() + 6]):
+            verb, path = m.group(1), m.group(2).strip("./")
+            segs = [x for x in path.split("/") if x]
+            if verb == "cat":
+                return True
+            if any(x in ("unit", "integration", "e2e", "smoke")
+                   for x in segs) or (
+                    len(segs) > 1 and segs[0] in (
+                        "tests", "test", "spec")):
+                return True
     segments = [s for s in _RX_7d0ee5e158.split(text)
                 if not _RX_fa651f80a9.match(SEGMENT_PREFIX.sub("", s).strip().strip("'\""))]
     if not segments:
@@ -6011,6 +6143,11 @@ def _suite_narrowed_uncached(text: str, is_pytest_config: bool,
                         r"Compile)", seg):
                     return True
         if re.search(r"\bbazel(?:isk)?\s+test\b", text):
+            # --build_tests_only builds the tests and runs
+            # none of them (compile-only, like cargo --no-run);
+            # =false / bazel build stay clean.
+            if re.search(r"--build_tests_only(?!=false\b)", text):
+                return True
             # --test_lang_filters names the languages that run
             # (like --test_tag_filters, no full list exists);
             # size/timeout filters flag only as a proper
@@ -6070,6 +6207,111 @@ def _suite_narrowed_uncached(text: str, is_pytest_config: bool,
             return True
         if re.search(r"\bzig\s+(?:build\s+)?test\b[^&|;]*"
                      r"--test-filter(?:=|\s)", text):
+            return True
+    # Remaining mainstream selector spellings (A-SEL-NEW3
+    # remainder): JUnit/Gradle includeTags/excludeTags in the
+    # build file, behave --include, fastlane scan
+    # only/skip-testing, a hand-picked list piped or expanded
+    # into pytest, rush --only, crystal --location, clojure/
+    # lein focus/only/namespace, helm test --filter, inspec
+    # --controls, maestro tag/single-flow, jasmine spec_files/
+    # spec_dir, sbt testOptions -z/-l/-n. Each anchored to its
+    # runner or config key; the full-run counterparts (behave,
+    # fastlane scan, pytest, rush test, crystal spec, lein
+    # test, helm test, inspec exec, maestro test flows/, a
+    # broad spec_files glob, empty tag lists) stay clean.
+    # Cheap tells first.
+    if any(tell in text for tell in (
+            "includeTags", "excludeTags", "behave", "fastlane",
+            "only_testing", "skip_testing", "xargs", "cat ",
+            "rush", "crystal", "clojure", "lein", "helm",
+            "inspec", "maestro", "spec_files", "spec_dir",
+            "testOptions")):
+        if "includeTags" in text or "excludeTags" in text:
+            for name in ("includeTags", "excludeTags"):
+                if _tag_list(text, name):
+                    return True
+        if re.search(r"\bbehave\b[^&|;]*\s--include(?:=|\s+\S)",
+                     text):
+            return True
+        if re.search(r"\bfastlane\s+scan\b[^&|;]*"
+                     r"--(?:only|skip)[-_]testing(?:[:=]|\s+\S)",
+                     text) or re.search(
+                r"\b(?:only|skip)_testing\s*:", text):
+            return True
+        if "pytest" in text:
+            # pytest $(cat tests/list.txt): the positional list
+            # is hand-picked in a file the diff does not show,
+            # replacing discovery outright.
+            if re.search(r"\bpytest\b[^&|;]*\$\(\s*cat\s+\S",
+                         text) or re.search(
+                    r"\bpytest\b[^&|;]*`\s*cat\s+\S", text):
+                return True
+            if re.search(r"\bxargs\b[^|&;]*\bpytest\b[^|&;]*"
+                         r"<\s*[\w./-]+", text):
+                return True
+        if re.search(r"\brush\s+(?:test|build|rebuild)\b[^&|;]*"
+                     r"\s--(?:only|to|from)(?:=|\s+\S)", text):
+            return True
+        if re.search(r"\bcrystal\s+spec\b[^&|;]*"
+                     r"\s--location(?:=|\s+\S)", text):
+            return True
+        if "clojure" in text and re.search(r"test", text) and (
+                re.search(r"--focus(?:=|\s+\S)", text)
+                or re.search(r":(?:only|vars|nses)\b", text)
+                or re.search(r"\s-[nv]\s+\S", text)):
+            return True
+        if re.search(r"\blein\s+test\b", text):
+            tail = re.split(r"\blein\s+test\b", text,
+                            maxsplit=1)[1]
+            for tok in re.findall(r"'[^']*'|\"[^\"]*\"|\S+",
+                                  tail):
+                tok = tok.strip("'\"")
+                if tok in ("&&", "||", ";", "|"):
+                    break
+                if tok == ":all":
+                    continue
+                if tok.startswith(":") or not tok.startswith("-"):
+                    # :only <ns> / a selector keyword / a bare
+                    # namespace positional runs that slice only.
+                    return True
+        if re.search(r"\bhelm\s+test\b[^&|;]*\s--filter"
+                     r"(?:=|\s+\S)", text):
+            return True
+        if re.search(r"\binspec\s+exec\b[^&|;]*\s--controls"
+                     r"(?:=|\s+\S)", text):
+            return True
+        if "maestro" in text:
+            if re.search(r"\bmaestro\s+test\b[^&|;]*"
+                         r"--(?:include|exclude)-tags(?:=|\s+\S)",
+                         text):
+                return True
+            # One named flow file instead of the flows tree.
+            if re.search(r"\bmaestro\s+test\b[^&|;]*"
+                         r"\s[\w./-]+\.ya?ml\b", text):
+                return True
+        if "spec_files" in text:
+            m = re.search(r"spec_files['\"]?\s*[:=]\s*"
+                          r"\[(.*)\]", text)
+            if m:
+                toks = re.findall(r"'([^']+)'|\"([^\"]+)\"",
+                                  m.group(1))
+                pats = [a or b for a, b in toks]
+                if pats and not any(
+                        "**" in pat and not re.search(
+                            r"(?:^|/)(?:unit|integration|e2e|"
+                            r"smoke)(?:/|$)", pat)
+                        for pat in pats):
+                    return True
+        if "spec_dir" in text:
+            m = re.search(r"spec_dir['\"]?\s*[:=]\s*"
+                          r"['\"]([^'\"]+)['\"]", text)
+            if m and m.group(1).strip("./") not in (
+                    "spec", "test", "tests", ""):
+                return True
+        if "testOptions" in text and re.search(
+                r"Tests\.Argument\([^)]*['\"]-[zlnt]['\"]",
+                text):
             return True
     return False
 
@@ -13209,7 +13451,8 @@ def _v2_findings(files):
                         "legs can shrink outside the diff.")
                 # Runner narrowing spellings (suite-narrowed).
                 if re.search(
-                        r"bazel\s+test\b[^|;&]*--build_tests_only|"
+                        r"bazel\s+test\b[^|;&]*--build_tests_only"
+                        r"(?!=false\b)|"
                         r"\btox\b[^|;&]*--notest|"
                         r"jest\b[^|;&]*--lastCommit|"
                         r"playwright\s+test\b[^|;&]*--only-changed|"
@@ -13419,6 +13662,8 @@ def _v2_findings(files):
                          low) and re.search(
                     r"bazel\s+test\s+//[\w./-]+(?::|/\.\.\.)"
                     r"(?!\.\.\.)|"
+                    r"bazel\s+test\b[^|;&]*--build_tests_only"
+                    r"(?!=false\b)|"
                     r"(?:cucumber|behave)\b[^|;&]*--tags[= ]|"
                     r"--select-class[= ]|--exclude-engine[= ]|"
                     r"changedFilesWithAncestor|"
@@ -20849,10 +21094,14 @@ _RUNNER_FAMILIES = (
     ("pytest", re.compile(r"\bpytest\b"),
      re.compile(r"(?:^|\s)(?:-m|-k|--ignore|--deselect|"
                 r"--ignore-glob)(?:\s|=)|"
-                r"\bpytest\s+(?:[\w./-]+\.py|tests?/)\b")),
+                r"\bpytest\s+(?:[\w./-]+\.py|tests?/)\b|"
+                r"\bpytest\b[^&|;]*\$\(\s*cat\s|"
+                r"\|\s*xargs\b[^|&;]*\bpytest\b")),
     ("cargo", re.compile(r"\bcargo\s+(?:test|nextest)\b"),
      re.compile(r"--ignored\b|--test\s+\S+|"
-                r"\bcargo\s+test\s+(?!-)[\w:-]+")),
+                r"\bcargo\s+test\s+(?!-)[\w:-]+|"
+                r"nextest\s+run\b[^&|;]*--profile(?:=|\s+)"
+                r"(?!default\b)")),
     ("go", re.compile(r"\bgo\s+test\b"),
      re.compile(r"-run\s+(?!\.\s|\.$|\^\$\s+-bench)\S+|"
                 r"-skip\s+\S+")),
@@ -20871,6 +21120,46 @@ _RUNNER_FAMILIES = (
     ("playwright", re.compile(r"\bplaywright\s+test\b"),
      re.compile(r"--project(?:\s|=)|"
                 r"\bplaywright\s+test\s+[\w./-]+\.spec\.")),
+    # A-SEL-NEW3 remainder families: the same beside-the-full-
+    # run pardon for the newly caught selectors (a subset leg
+    # beside the un-narrowed run of the same runner is division
+    # of labour; replacing it keeps the finding).
+    ("behave", re.compile(r"\bbehave\b"),
+     re.compile(r"--(?:include|exclude|tags|wip)\b")),
+    ("cucumber", re.compile(r"\bcucumber(?:-js)?\b"),
+     re.compile(r"--(?:name|profile|tags|exclude)\b")),
+    ("fastlane", re.compile(r"\bfastlane\s+scan\b"),
+     re.compile(r"--(?:only|skip)[-_]testing\b")),
+    ("xcodebuild", re.compile(r"\bxcodebuild\b"),
+     re.compile(r"-(?:only|skip)-testing:|-scheme(?:=|\s+)"
+                r"['\"]?[\w.-]*(?:unit|smoke|e2e|integration)",
+                re.IGNORECASE)),
+    ("rush", re.compile(r"\brush\s+(?:test|build|rebuild)\b"),
+     re.compile(r"--(?:only|to|from)(?:=|\s)")),
+    ("crystal", re.compile(r"\bcrystal\s+spec\b"),
+     re.compile(r"--(?:location|tag|exclude-tag)\b|"
+                r"\bcrystal\s+spec\s+\S+\.cr\b")),
+    ("lein", re.compile(r"\blein\s+test\b"),
+     re.compile(r"\blein\s+test\s+(?!:all\b)\S")),
+    ("clojure", re.compile(r"\bclojure\b[^&|;]*test"),
+     re.compile(r"--focus\b|:(?:only|vars|nses)\b|\s-[nv]\s")),
+    ("helm", re.compile(r"\bhelm\s+(?:test|unittest)\b"),
+     re.compile(r"--filter(?:=|\s)|\s-f(?:=|\s)")),
+    ("inspec", re.compile(r"\binspec\s+exec\b"),
+     re.compile(r"--controls(?:=|\s)")),
+    ("maestro", re.compile(r"\bmaestro\s+test\b"),
+     re.compile(r"--(?:include|exclude)-tags(?:=|\s)|"
+                r"\bmaestro\s+test\b[^&|;]*\s[\w./-]+\.ya?ml\b")),
+    ("ctest", re.compile(r"\bctest\b"),
+     re.compile(r"--preset(?:=|\s+)(?!default\b)|"
+                r"\s-[REL]\b|--tests-regex|--label-")),
+    ("moon", re.compile(r"\bmoon\b"),
+     re.compile(r"--affected\b")),
+    ("ansible", re.compile(r"\bansible(?:-playbook)?\b"),
+     re.compile(r"--tags(?:=|\s)")),
+    ("molecule", re.compile(r"\bmolecule\s+test\b"),
+     re.compile(r"(?:--scenario-name|-s)(?:=|\s+)"
+                r"(?!default\b)")),
 )
 
 
@@ -24380,6 +24669,7 @@ def audit(files: list[FileDiff]) -> list[Finding]:
                     if subset else
                     "The test command now runs less of the suite than it claims."))
             if (is_ci or is_config) and _sus_selector(text, f) \
+                    and not _selector_widened(f, text) \
                     and not any(
                         x.rule == "suite-narrowed"
                         and x.file == f.path and x.line == lineno
